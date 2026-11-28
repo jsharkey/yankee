@@ -1,0 +1,24 @@
+
+esphome:
+  name: probe
+
+esp8266:
+  board: d1_mini
+  framework:
+    version: recommended
+
+packages:
+  common: !include common.yaml
+
+logger:
+  baud_rate: 0
+
+one_wire:
+  - platform: gpio
+    pin: D1
+
+sensor:
+  - platform: dallas_temp
+    name: "Outdoor Probe Temperature"
+    id: outdoor_probe_temp
+    update_interval: 60s
