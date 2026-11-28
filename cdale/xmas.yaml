@@ -1,0 +1,321 @@
+# Xmas: the IOTBTCC3 "Dazzle Bright" Christmas string (Zengge product 197),
+# driven straight from an ESP32 over BLE, like ha/custom_components/dazzle_bright.
+#
+# Entities:
+#   Lights (RGB light): on/off and brightness for the whole string. Picking a
+#     colour shows it on every LED and sets Color Pattern to "Custom".
+#   Color Pattern (select): Custom, or one of the patterns below, each shown as
+#     the lights' "random" mode (dazzle_multicolor.py "random ..."): its colours
+#     scattered along the string. Picking a pattern turns the lights on.
+#
+# Commands (as dazzle_multicolor.py sends them):
+#   pattern : EC 07 00 <brightness> <n> + n x [hs_hi hs_lo v 00 00]   ("random")
+#   custom  : EC 01 00 <brightness> + string_leds x [hs_hi hs_lo v 00 00] ("static")
+#   off     : EC 01 with every LED black. The string is never really powered
+#             off, because a real power-on shows all-white before the pattern.
+#
+# The ESP32 keeps a permanent connection to the string, reconnects on its own
+# and re-sends the current state on every (re)connect. The string accepts only
+# one BLE connection: remove it from the dazzle_bright / lednetwf_ble
+# integrations and close the phone app.
+
+substitutions:
+  friendly_name: Xmas
+  xmas_mac: "08:65:F0:41:5C:C3"
+  string_leds: "100"        # LEDs the "static" (custom colour / off) command covers
+  packet_size: "240"        # BLE packet size; the 504-byte custom/off command goes
+                            # out in 3 packets ("20" if the MTU is only 23)
+
+esphome:
+  name: xmas
+  friendly_name: ${friendly_name}
+  on_boot:
+    # after the light and select have restored their states: from now on a
+    # colour change means "Custom" and a pattern pick turns the lights on
+    priority: -100
+    then:
+      - lambda: |-
+          auto &cv = id(xmas_light).current_values;
+          id(last_rgb) = {cv.get_red(), cv.get_green(), cv.get_blue()};
+          id(xmas_ready) = true;
+
+esp32:
+  board: wemos_d1_mini32
+  framework:
+    type: esp-idf
+    version: recommended
+
+logger:
+
+packages:
+  common: !include common.yaml
+
+esp32_ble:
+  max_connections: 1
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: false
+
+ble_client:
+  - id: xmas_ble
+    mac_address: ${xmas_mac}
+    on_connect:
+      # runs before ESPHome frees the discovered services, so no delay first
+      - script.execute: xmas_find_ff01
+      - delay: 1s
+      - script.execute: xmas_push
+    on_disconnect:
+      - lambda: id(xmas_handle) = 0;
+      - logger.log: "xmas disconnected; reconnecting"
+
+globals:
+  - id: xmas_ready       # boot restore finished
+    type: bool
+    initial_value: "false"
+  - id: last_rgb         # light colour last seen, to spot colour changes
+    type: std::array<float, 3>
+    initial_value: "{0, 0, 0}"
+  - id: xmas_internal    # xmas_changed is switching the pattern to Custom
+    type: bool
+    initial_value: "false"
+  - id: xmas_seq         # packet sequence number
+    type: uint8_t
+    initial_value: "0"
+  - id: xmas_frames      # BLE packets of the command being sent
+    type: std::vector<std::vector<uint8_t>>
+  - id: xmas_frame_idx
+    type: size_t
+    initial_value: "0"
+  - id: xmas_handle      # handle of the ff01 write characteristic (0 = unknown)
+    type: uint16_t
+    initial_value: "0"
+
+script:
+  # At connect: find ff01 (in whichever service holds it) and keep its handle.
+  # Must run synchronously in on_connect, before ESPHome releases the service
+  # list. If it's missing, log what the string offers and reconnect.
+  - id: xmas_find_ff01
+    then:
+      - lambda: |-
+          auto *client = id(xmas_ble);
+          const auto FF01 = esp32_ble::ESPBTUUID::from_uint16(0xFF01);
+          auto *chr = client->get_characteristic(0xFFFF, 0xFF01);
+          for (uint16_t h = 1; chr == nullptr && h < 0x200; h++) {
+            auto *c = client->get_characteristic(h);
+            if (c != nullptr && c->uuid == FF01) chr = c;
+          }
+          if (chr != nullptr) {
+            id(xmas_handle) = chr->handle;
+            char su[esp32_ble::UUID_STR_LEN];
+            chr->service->uuid.to_str(su);
+            ESP_LOGI("xmas", "ff01 is handle 0x%04x in service %s", chr->handle, su);
+            return;
+          }
+          id(xmas_handle) = 0;
+          ESP_LOGE("xmas", "characteristic ff01 not found; reconnecting. Found:");
+          for (uint16_t h = 1; h < 0x200; h++) {
+            auto *c = client->get_characteristic(h);
+            if (c == nullptr || c->handle != h) continue;
+            char cu[esp32_ble::UUID_STR_LEN], su[esp32_ble::UUID_STR_LEN];
+            c->uuid.to_str(cu);
+            c->service->uuid.to_str(su);
+            ESP_LOGE("xmas", "  service %s char %s handle 0x%04x props 0x%02x", su, cu, h, c->properties);
+          }
+          esp_ble_gattc_cache_clean(client->get_remote_bda());
+          client->disconnect();
+
+  # A light or pattern change: wait a moment so the three RGB channel writes of
+  # one change go out as one command, switch the pattern to Custom if the
+  # colour changed, then send.
+  - id: xmas_changed
+    mode: restart
+    then:
+      - delay: 20ms
+      - lambda: |-
+          auto &cv = id(xmas_light).current_values;
+          const std::array<float, 3> rgb = {cv.get_red(), cv.get_green(), cv.get_blue()};
+          if (id(xmas_ready) && cv.is_on() && rgb != id(last_rgb) && !(id(xmas_pattern).current_option() == "Custom")) {
+            id(xmas_internal) = true;  // its on_value must not restart this script
+            id(xmas_pattern).make_call().set_option("Custom").perform();
+            id(xmas_internal) = false;
+          }
+          id(last_rgb) = rgb;
+      - script.execute: xmas_push
+
+  # Build the command for the current state and send it.
+  - id: xmas_push
+    mode: restart
+    then:
+      - lambda: |-
+          auto &cv = id(xmas_light).current_values;
+          const bool on = cv.is_on();
+          const int bri = std::max(1, (int) nearbyint(cv.get_brightness() * 100.0));
+          const std::string pattern = id(xmas_pattern).current_option().str();
+
+          // Pattern colours, as dazzle_multicolor.py's named colours / RRGGBB.
+          static const std::map<std::string, std::vector<uint32_t>> PATTERNS = {
+              {"Christmas", {0xFF0000, 0x00FF00, 0x0000FF, 0xFF6400, 0xA000FF}},  // red green blue orange purple
+              {"Valentines", {0xFF0000, 0xFFFFFF, 0xFF1493}},
+              {"Autumn", {0xFF0000, 0xFF4400, 0xFF8800}},
+              {"Patriotic", {0xFF0000, 0xFFFFFF, 0x0000FF}},
+              {"Winter", {0x2222FF, 0x8888FF, 0xFFFFFF}},
+              {"NYE", {0x000000, 0xFFFFFF, 0xFF6600}},
+              {"Easter", {0xFF2222, 0x22FF22, 0x2222FF, 0xFF22FF}},
+              {"Summer", {0xFFFF00, 0x00FF00, 0x0000FF, 0x00FFFF}},  // yellow green blue 00ffff
+          };
+
+          // 5-byte colour: hs_hi hs_lo v 00 00, hs = (hue << 7) | sat, v = 0..100
+          // (nearbyint = round-half-even, matching dazzle_multicolor.py)
+          auto color5 = [](std::vector<uint8_t> &out, uint32_t rgb) {
+            const double r = ((rgb >> 16) & 0xFF) / 255.0, g = ((rgb >> 8) & 0xFF) / 255.0, b = (rgb & 0xFF) / 255.0;
+            const double mx = std::max(r, std::max(g, b)), mn = std::min(r, std::min(g, b)), d = mx - mn;
+            double h = 0;
+            if (d > 0) {
+              if (mx == r) h = fmod((g - b) / d, 6.0);
+              else if (mx == g) h = (b - r) / d + 2.0;
+              else h = (r - g) / d + 4.0;
+              h *= 60.0;
+              if (h < 0) h += 360.0;
+            }
+            const int hue = ((int) nearbyint(h)) % 360;
+            const int sat = mx > 0 ? (int) nearbyint(d / mx * 100.0) : 0;
+            const int val = (int) nearbyint(mx * 100.0);
+            const uint16_t hs = ((hue & 0x1FF) << 7) | (sat & 0x7F);
+            out.insert(out.end(), {(uint8_t) (hs >> 8), (uint8_t) (hs & 0xFF), (uint8_t) val, 0x00, 0x00});
+          };
+
+          std::vector<uint8_t> p;
+          auto it = PATTERNS.find(pattern);
+          if (on && it != PATTERNS.end()) {
+            // random: EC 07 00 <brightness> <n> + n colours
+            p = {0xEC, 0x07, 0x00, (uint8_t) bri, (uint8_t) it->second.size()};
+            for (uint32_t c : it->second) color5(p, c);
+          } else {
+            // static: EC 01 00 <brightness> + one colour per LED (the light's
+            // colour for Custom; black, at brightness 100, for off)
+            uint32_t rgb = 0;
+            if (on) {
+              rgb = ((uint32_t) nearbyint(cv.get_red() * 255.0) << 16) |
+                    ((uint32_t) nearbyint(cv.get_green() * 255.0) << 8) | (uint32_t) nearbyint(cv.get_blue() * 255.0);
+            }
+            p = {0xEC, 0x01, 0x00, (uint8_t) (on ? bri : 100)};
+            for (int i = 0; i < ${string_leds}; i++) color5(p, rgb);
+          }
+          ESP_LOGD("xmas", "%s, brightness %d%%", on ? pattern.c_str() : "off", bri);
+
+          // Framing (Zengge "v0", ble_version < 8): single packet
+          // "00 seq 80 00 len_hi len_lo len+1 cmd", or first "40 seq 00 00 len_hi
+          // len_lo max-7 cmd" + "40 seq idx_hi idx_lo n" (last idx | 0x8000).
+          const uint8_t cmd = 0x0B;
+          const int max_len = ${packet_size};
+          const int L = p.size();
+          const uint8_t seq = ++id(xmas_seq);
+          auto &frames = id(xmas_frames);
+          frames.clear();
+          if (L <= max_len - 8) {
+            std::vector<uint8_t> f = {0x00, seq, 0x80, 0x00, (uint8_t) (L >> 8), (uint8_t) L, (uint8_t) (L + 1), cmd};
+            f.insert(f.end(), p.begin(), p.end());
+            frames.push_back(f);
+          } else {
+            const int first = max_len - 8;
+            std::vector<uint8_t> f = {0x40, seq, 0x00, 0x00, (uint8_t) (L >> 8), (uint8_t) L, (uint8_t) (max_len - 7), cmd};
+            f.insert(f.end(), p.begin(), p.begin() + first);
+            frames.push_back(f);
+            int pos = first, idx = 1;
+            while (pos < L) {
+              const int n = std::min(L - pos, max_len - 5);
+              const uint16_t seg = (pos + n >= L) ? (idx | 0x8000) : idx;
+              std::vector<uint8_t> cf = {0x40, seq, (uint8_t) (seg >> 8), (uint8_t) seg, (uint8_t) n};
+              cf.insert(cf.end(), p.begin() + pos, p.begin() + pos + n);
+              frames.push_back(cf);
+              pos += n;
+              idx++;
+            }
+          }
+          id(xmas_frame_idx) = 0;
+      # write the packets 30 ms apart, like the phone app / dazzle_multicolor.py
+      - while:
+          condition:
+            lambda: return id(xmas_frame_idx) < id(xmas_frames).size();
+          then:
+            - lambda: |-
+                const size_t i = id(xmas_frame_idx)++;
+                if (!id(xmas_ble).connected() || id(xmas_handle) == 0) {
+                  if (i == 0) ESP_LOGW("xmas", "not connected; will update on reconnect");
+                  id(xmas_frame_idx) = id(xmas_frames).size();
+                  return;
+                }
+                auto &f = id(xmas_frames)[i];
+                if (i == 0) {
+                  char hex[format_hex_pretty_size(24)];
+                  ESP_LOGD("xmas", "send %u packets, first %s...", (unsigned) id(xmas_frames).size(),
+                           format_hex_pretty_to(hex, f.data(), std::min<size_t>(f.size(), 24), ' '));
+                }
+                esp_ble_gattc_write_char(id(xmas_ble)->get_gattc_if(), id(xmas_ble)->get_conn_id(), id(xmas_handle),
+                                         f.size(), f.data(), ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
+            - delay: 30ms
+
+output:
+  - platform: template
+    id: xmas_red
+    type: float
+    write_action:
+      - script.execute: xmas_changed
+  - platform: template
+    id: xmas_green
+    type: float
+    write_action:
+      - script.execute: xmas_changed
+  - platform: template
+    id: xmas_blue
+    type: float
+    write_action:
+      - script.execute: xmas_changed
+
+# The outputs only signal a change; the colour and brightness are read from
+# the light itself. gamma_correct 1.0 so HA's values map straight through.
+light:
+  - platform: rgb
+    name: Lights
+    id: xmas_light
+    icon: mdi:string-lights
+    red: xmas_red
+    green: xmas_green
+    blue: xmas_blue
+    gamma_correct: 1.0
+    default_transition_length: 0s
+    restore_mode: RESTORE_DEFAULT_OFF
+
+select:
+  - platform: template
+    name: Color Pattern
+    id: xmas_pattern
+    icon: mdi:palette
+    optimistic: true
+    restore_value: true
+    options: [Custom, Christmas, Valentines, Autumn, Patriotic, Winter, NYE, Easter, Summer]
+    initial_option: Christmas
+    on_value:
+      - lambda: |-
+          if (!id(xmas_ready) || id(xmas_internal)) return;  // boot restore / set by xmas_changed
+          if (!(x == "Custom") && !id(xmas_light).current_values.is_on()) {
+            id(xmas_light).turn_on().perform();  // shows the pattern via xmas_changed
+            return;
+          }
+          id(xmas_changed).execute();
+
+binary_sensor:
+  - platform: template
+    name: Xmas Connected
+    device_class: connectivity
+    entity_category: diagnostic
+    lambda: return id(xmas_ble).connected();
+
+sensor:
+  - platform: ble_client
+    type: rssi
+    ble_client_id: xmas_ble
+    name: Xmas RSSI
+    entity_category: diagnostic
+    update_interval: 60s
