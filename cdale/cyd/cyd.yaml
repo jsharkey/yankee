@@ -27,7 +27,7 @@ font:
     id: font_small
     size: 18
     bpp: 4
-    glyphs: "!\"%()+=,-_.:°0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZÅÄÖ abcdefghijklmnopqrstuvwxyzåäö"
+    glyphs: "!\"%&()+=,-_.:°0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZÅÄÖ abcdefghijklmnopqrstuvwxyzåäö"
     extras:
       - file:
           type: gfonts
@@ -296,11 +296,17 @@ lvgl:
             widgets:
               - label:
                   id: text_asleep
-                  text: "House in Away Mode\nTouch to Wake"
+                  text: "House in Away Mode\nTouch & Hold to Wake"
                   text_font: font_small
                   text_color: grey
                   text_align: CENTER
-            on_click:
+            on_long_press:
+              - homeassistant.action:
+                  action: logbook.log
+                  data:
+                    name: House Awake
+                    message: "woken by ${zone_friendly} panel"
+                    entity_id: input_boolean.house_awake
               - homeassistant.action:
                   action: input_boolean.turn_on
                   data:
@@ -602,6 +608,12 @@ lvgl:
                         text_color: white
                         text_align: CENTER
                         on_click:
+                          - homeassistant.action:
+                              action: logbook.log
+                              data:
+                                name: House Awake
+                                message: "put to sleep by ${zone_friendly} panel"
+                                entity_id: input_boolean.house_awake
                           - homeassistant.action:
                               action: input_boolean.turn_off
                               data:
