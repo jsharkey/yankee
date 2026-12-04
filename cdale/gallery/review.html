@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Review picks</title>
+<!--
+  Keyboard-only rating of an `export` folder. Open this file in a browser,
+  choose the folder, then for each photo type "<1-5> optional note" + Enter.
+  Everything stays on this computer; "save" writes a zip with ratings.csv and
+  1024 px copies of the photos. Progress is kept in the browser
+  (localStorage) per folder, so closing the tab loses nothing.
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 15px system-ui, sans-serif; overflow: hidden; }
+  #start { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; }
+  #start label { padding: 12px 22px; background: #2a5bd7; color: #fff; border-radius: 6px; cursor: pointer; font-size: 17px; }
+  #start input { display: none; }
+  #start p { color: #999; max-width: 560px; line-height: 1.5; margin: 0; }
+  #view { position: absolute; inset: 0; display: none; }
+  #img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  #bar { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 16px 14px; background: linear-gradient(transparent, rgba(0,0,0,.85) 35%); }
+  #info { color: #aaa; font-size: 13px; margin-bottom: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #info b { color: #fff; }
+  #note { width: 100%; box-sizing: border-box; padding: 9px 12px; font-size: 18px; background: rgba(20,20,20,.85); color: #fff; border: 1px solid #555; border-radius: 6px; outline: none; }
+  #note.bad { border-color: #e33; }
+  #note.ok { border-color: #3c6; }
+  #legend { position: absolute; top: 10px; right: 12px; background: rgba(0,0,0,.7); padding: 8px 12px; border-radius: 6px; font-size: 13px; line-height: 1.6; color: #ccc; }
+  #legend kbd { display: inline-block; min-width: 1.2em; text-align: center; color: #fff; }
+  #legend.hide { display: none; }
+  #rated { position: absolute; top: 10px; left: 12px; font-size: 34px; font-weight: 700; color: #fff; text-shadow: 0 0 6px #000; }
+  #done { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: rgba(0,0,0,.9); text-align: center; }
+  #done button { padding: 10px 20px; font-size: 16px; border: 0; border-radius: 6px; background: #2a5bd7; color: #fff; cursor: pointer; }
+  #status { color: #aaa; min-height: 1.4em; }
+</style>
+</head>
+<body>
+<div id="start">
+  <h2>Review gallery picks</h2>
+  <label>Choose an export folder<input id="dir" type="file" webkitdirectory multiple></label>
+  <p>Then type a rating 1&ndash;5 and an optional note, and press Enter, e.g. <code>4 dramatic sunset colors</code>.<br>
+     Ratings are kept in this browser, so you can stop and pick the same folder again later.</p>
+</div>
+
+<div id="view">
+  <img id="img" alt="">
+  <div id="rated"></div>
+  <div id="legend">
+    <kbd>5</kbd> wow, absolutely amazing<br>
+    <kbd>4</kbd> good, belongs in the gallery<br>
+    <kbd>3</kbd> meh: some good things, wouldn't make the cut<br>
+    <kbd>2</kbd> weak<br>
+    <kbd>1</kbd> unremarkable, shouldn't have been picked<br>
+    <span style="color:#888">Enter: save &amp; next &nbsp; &uarr;/&darr;: prev/next &nbsp; Ctrl+S: save zip<br>
+    F: fullscreen &nbsp; ?: hide this (with an empty field)</span>
+  </div>
+  <div id="bar">
+    <div id="info"></div>
+    <input id="note" autocomplete="off" spellcheck="false" placeholder="1-5 and a note, then Enter">
+  </div>
+  <div id="done">
+    <h2 id="donetitle">All rated</h2>
+    <div id="summary"></div>
+    <button id="save">Save zip (Enter)</button>
+    <div id="status"></div>
+    <div style="color:#888;font-size:13px">&uarr; to go back and change something</div>
+  </div>
+</div>
+
+<script>
+'use strict';
+const TIERS = {1: 'unremarkable', 2: 'weak', 3: 'meh', 4: 'good', 5: 'wow'};
+const PHOTO_W = 1024, PHOTO_Q = 0.8;
+const $ = id => document.getElementById(id);
+
+let files = [];          // [{name, file, meta}]
+let ratings = {};        // name -> {rating, note}
+let idx = 0;
+let folder = '';
+let atEnd = false;
+let urls = new Map();    // name -> object URL (current and preloaded only)
+
+// --- start -------------------------------------------------------------------
+
+$('dir').addEventListener('change', async e => {
+  const all = [...e.target.files];
+  if (!all.length) return;
+  folder = (all[0].webkitRelativePath || all[0].name).split('/')[0];
+  const csv = all.find(f => f.name === 'picks.csv');
+  const meta = csv ? parseCsv(await csv.text()) : {};
+  files = all.filter(f => /\.jpe?g$/i.test(f.name))
+             .sort((a, b) => a.name.localeCompare(b.name))
+             .map(f => ({name: f.name, file: f, meta: meta[f.name] || {}}));
+  if (!files.length) { alert('No .jpg files in that folder.'); return; }
+  ratings = JSON.parse(localStorage.getItem(key()) || '{}');
+  // Resume at the first unrated photo.
+  idx = Math.max(0, files.findIndex(f => !ratings[f.name]));
+  if (files.every(f => ratings[f.name])) idx = files.length - 1;
+  $('start').style.display = 'none';
+  $('view').style.display = 'block';
+  fullscreen();
+  show();
+});
+
+function key() { return 'review:' + folder + ':' + files.length; }
+function persist() { localStorage.setItem(key(), JSON.stringify(ratings)); }
+
+function fullscreen() {
+  const el = document.documentElement;
+  if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen().catch(() => {});
+}
+
+function parseCsv(text) {
+  const rows = [];
+  let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (c === '"') q = false;
+      else cell += c;
+    } else if (c === '"') q = true;
+    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell); rows.push(row); row = []; cell = '';
+    } else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  const head = rows.shift() || [];
+  const out = {};
+  for (const r of rows) {
+    if (r.length < head.length) continue;
+    const o = {};
+    head.forEach((h, k) => o[h] = r[k]);
+    out[o.file] = o;
+  }
+  return out;
+}
+
+// --- viewing -----------------------------------------------------------------
+
+function url(i) {
+  const f = files[i];
+  if (!urls.has(f.name)) urls.set(f.name, URL.createObjectURL(f.file));
+  return urls.get(f.name);
+}
+
+function show() {
+  atEnd = false;
+  $('done').style.display = 'none';
+  const f = files[idx];
+  $('img').src = url(idx);
+  // Keep only nearby images decoded; preload the next two.
+  for (const [n, u] of urls) {
+    const k = files.findIndex(x => x.name === n);
+    if (Math.abs(k - idx) > 2) { URL.revokeObjectURL(u); urls.delete(n); }
+  }
+  for (const k of [idx + 1, idx + 2]) if (k < files.length) new Image().src = url(k);
+
+  const r = ratings[f.name];
+  const m = f.meta;
+  const done = files.filter(x => ratings[x.name]).length;
+  $('info').innerHTML = `<b>${idx + 1}/${files.length}</b> &nbsp; ${esc(f.name)}`
+    + (m.score ? ` &nbsp; score <b>${esc(m.score)}</b> (#${esc(m.rank)})` : '')
+    + ` &nbsp; ${done} rated` + (m.parts ? ` &nbsp; <span style="color:#777">${esc(m.parts)}</span>` : '');
+  $('rated').textContent = r ? `${r.rating} · ${TIERS[r.rating]}` : '';
+  const note = $('note');
+  note.value = r ? (r.rating + (r.note ? ' ' + r.note : '')) : '';
+  note.className = '';
+  note.focus();
+}
+
+function showEnd() {
+  atEnd = true;
+  const done = files.filter(x => ratings[x.name]);
+  const counts = [5, 4, 3, 2, 1].map(t => `${t}: ${done.filter(x => ratings[x.name].rating === t).length}`);
+  $('donetitle').textContent = done.length === files.length ? 'All rated' : `${done.length} of ${files.length} rated`;
+  $('summary').textContent = counts.join('   ');
+  $('status').textContent = '';
+  $('done').style.display = 'flex';
+  $('note').blur();
+}
+
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c])); }
+
+function flash(cls) {
+  const n = $('note');
+  n.className = cls;
+  setTimeout(() => { if (n.className === cls) n.className = ''; }, 350);
+}
+
+function go(step) {
+  if (atEnd) { if (step < 0) show(); return; }
+  const k = idx + step;
+  if (k < 0) return;
+  if (k >= files.length) { showEnd(); return; }
+  idx = k;
+  show();
+}
+
+document.addEventListener('keydown', e => {
+  if ($('view').style.display !== 'block') return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); return; }
+  if (atEnd) {
+    if (e.key === 'Enter') { e.preventDefault(); save(); }
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'Backspace') { e.preventDefault(); go(-1); }
+    return;
+  }
+  const note = $('note');
+  if (e.key === 'ArrowUp') { e.preventDefault(); go(-1); return; }
+  if (e.key === 'ArrowDown') { e.preventDefault(); go(1); return; }
+  if (note.value === '' && (e.key === '?' || e.key === 'f' || e.key === 'F')) {
+    e.preventDefault();
+    if (e.key === '?') $('legend').classList.toggle('hide');
+    else if (document.fullscreenElement) document.exitFullscreen(); else fullscreen();
+    return;
+  }
+  if (e.key !== 'Enter') { if (document.activeElement !== note) note.focus(); return; }
+  e.preventDefault();
+  const text = note.value.trim();
+  const f = files[idx];
+  if (!text) {                       // Enter on an empty field: keep any rating, move on
+    if (ratings[f.name]) go(1); else flash('bad');
+    return;
+  }
+  const m = text.match(/^([1-5])(?:\s+|$|(?=[^\d]))(.*)$/s);
+  if (!m) { flash('bad'); return; }
+  ratings[f.name] = {rating: +m[1], note: m[2].trim()};
+  persist();
+  flash('ok');
+  go(1);
+});
+
+// --- saving ------------------------------------------------------------------
+
+async function save() {
+  const rated = files.filter(f => ratings[f.name]);
+  if (!rated.length) { alert('Nothing rated yet.'); return; }
+  if (!atEnd) showEnd();
+  const status = $('status');
+  const entries = [];
+  const head = ['file', 'rating', 'tier', 'note', 'day', 'name', 'score', 'rank', 'elev', 'parts'];
+  const lines = [head.join(',')];
+  for (const f of files) {
+    const r = ratings[f.name];
+    if (!r) continue;
+    const m = f.meta;
+    const day = m.day || (f.name.match(/\d{4}-\d{2}-\d{2}/) || [''])[0];
+    const nm = m.name || (f.name.match(/\d{2}-\d{2}-\d{2}\.jpe?g$/i) || [''])[0];
+    lines.push([f.name, r.rating, TIERS[r.rating], r.note, day, nm, m.score || '', m.rank || '',
+                m.elev || '', m.parts || ''].map(csvCell).join(','));
+  }
+  entries.push({name: 'ratings.csv', data: new TextEncoder().encode(lines.join('\n') + '\n')});
+  entries.push({name: 'review.json', data: new TextEncoder().encode(JSON.stringify({
+    folder, created: new Date().toISOString(), photos: files.length, rated: rated.length,
+    tiers: TIERS}, null, 1))});
+  for (let i = 0; i < rated.length; i++) {
+    status.textContent = `shrinking photos ${i + 1}/${rated.length}...`;
+    try {
+      entries.push({name: 'photos/' + rated[i].name, data: await shrink(rated[i].file)});
+    } catch (err) {
+      console.warn('skip', rated[i].name, err);
+    }
+  }
+  status.textContent = 'writing zip...';
+  const blob = zip(entries);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `review_${folder}.zip`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  status.textContent = `saved review_${folder}.zip (${(blob.size / 1e6).toFixed(1)} MB, ${rated.length} photos)`;
+}
+
+function csvCell(v) {
+  v = String(v);
+  return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+}
+
+async function shrink(file) {
+  const bmp = await createImageBitmap(file);
+  const s = Math.min(1, PHOTO_W / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * s);
+  c.height = Math.round(bmp.height * s);
+  const g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close();
+  const blob = await new Promise(res => c.toBlob(res, 'image/jpeg', PHOTO_Q));
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+// Minimal zip writer (stored, no compression: JPEGs don't compress anyway).
+const CRC = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(d) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < d.length; i++) c = CRC[(c ^ d[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+function zip(entries) {
+  const now = new Date();
+  const dtime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+  const ddate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  const parts = [], central = [];
+  let offset = 0;
+  for (const e of entries) {
+    const name = new TextEncoder().encode(e.name);
+    const crc = crc32(e.data), size = e.data.length;
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true);
+    h.setUint16(8, 0, true); h.setUint16(10, dtime, true); h.setUint16(12, ddate, true);
+    h.setUint32(14, crc, true); h.setUint32(18, size, true); h.setUint32(22, size, true);
+    h.setUint16(26, name.length, true); h.setUint16(28, 0, true);
+    parts.push(h.buffer, name, e.data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true);
+    c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true); c.setUint16(12, dtime, true);
+    c.setUint16(14, ddate, true); c.setUint32(16, crc, true); c.setUint32(20, size, true);
+    c.setUint32(24, size, true); c.setUint16(28, name.length, true);
+    c.setUint32(42, offset, true);
+    central.push(c.buffer, name);
+    offset += 30 + name.length + size;
+  }
+  const csize = central.reduce((s, b) => s + b.byteLength, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, entries.length, true);
+  end.setUint16(10, entries.length, true); end.setUint32(12, csize, true); end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end.buffer], {type: 'application/zip'});
+}
+</script>
+</body>
+</html>

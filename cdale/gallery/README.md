@@ -52,6 +52,26 @@ as `rank` (`--per-day`, `--min-score`, `--prominence`, ...).
 `check` and `report` use whatever is cached. Run `extract` first for the days
 in `labels.txt` (`--since`/`--until` covering them all is easiest).
 
+## Rating the picks
+
+Open `review.html` in a browser (double-click it; nothing to install), press
+the button and choose an `export` folder. Each photo fills the screen; type a
+rating and an optional note, then press Enter to go to the next:
+
+```
+1 lens flare in middle
+4 dramatic sunset colors
+```
+
+5 = wow, 4 = good, belongs in the gallery, 3 = meh: some good things but
+wouldn't make the cut, 2 = weak, 1 = unremarkable, shouldn't have been
+picked. Up/Down move without rating, Enter on an unchanged field keeps the
+rating, Ctrl+S saves. Ratings are kept in the browser, so choosing the same
+folder again resumes where you stopped. Saving downloads
+`review_FOLDER.zip`: `ratings.csv` (rating, note, score and its components)
+plus 1024 px copies of the rated photos. Like everything with photos in it,
+never commit it.
+
 ## Bundles for review
 
 ```bash
