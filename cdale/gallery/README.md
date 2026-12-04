@@ -183,6 +183,11 @@ frame's moment was picked (a pick within `--gap` minutes) and whether every
 `never` frame was excluded. Add frames whenever the picker gets something
 wrong; it is the regression test for tuning `score.py`.
 
+Grades judge the scene as if no vehicles or people were there, so `check`
+leaves the `driveway` penalty out when comparing (`--ignore`, default
+`driveway`; `--ignore ''` keeps it). How hard vehicles are penalised is a
+separate choice, made in `WEIGHTS`, not fitted to the grades.
+
 A line `[name]` starts a section. Grades from different passes aren't on the
 same scale (a "good" July alpenglow from one pass vs a "mid" vivid sunset from
 a review), so `check` only compares pairs within a section, and prints a

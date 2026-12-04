@@ -549,6 +549,15 @@ def cmd_check(args):
     labels = read_labels(args.labels, section)
     args.day = {d for d, _ in labels}
     S = scored(args)
+    # Grades describe the scene as if no vehicles or people were there, so
+    # those penalties are taken out before comparing (--ignore '' keeps them).
+    ignore = [k for k in (args.ignore or '').split(',') if k]
+    if ignore:
+        ok = S.total >= 0
+        S.total = S.total - sum(S.parts[k] for k in ignore if k in S.parts)
+        S.total[~ok] = -1.0
+        for k in ignore:
+            S.parts.pop(k, None)
     row = {(d, n): i for i, (d, n) in enumerate(zip(S.days, S.names))}
     picks = set(pick(S.days, S.ts, S.total, args.per_day, args.gap, args.min_score, args.prominence))
     by_day = {}
@@ -912,6 +921,9 @@ def main():
     sp.add_argument('labels', help='file of "YYYY-MM-DD/HH-MM-SS.jpg GRADE" lines (see labels.txt)')
     sp.add_argument('--show', type=int, default=15, help='out-of-order pairs to list (default: %(default)s)')
     sp.add_argument('-v', '--verbose', action='store_true', help='show what was picked instead of misses')
+    sp.add_argument('--ignore', default='driveway',
+                    help="score components left out, comma-separated: grades ignore vehicles and people "
+                         "(default: %(default)s; '' keeps everything)")
     picking(sp)
     sp.set_defaults(fn=cmd_check)
 
