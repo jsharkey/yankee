@@ -135,7 +135,7 @@ def select(S, picks, args):
 
     # Herds (score.herd): the busiest frame of each day with one, most
     # sustained days first, to check what it finds.
-    herd = score.herd(S.m, S.elev, S.days, S.minutes)
+    herd = S.parts['herd'] / score.WEIGHTS['herd']
     herd_days = {}
     for i in np.flatnonzero(ok & (herd > 0.5)):
         herd_days.setdefault(S.days[i], []).append(i)

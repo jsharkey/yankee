@@ -265,6 +265,9 @@ count per section. Ratings from `review.html` go in their own section
   below the valley band. `herd` needs many qualifying frames within ±10
   minutes, and at least a few centred off the driveway within ±30 minutes.
   People shovelling or moving cars give the first but stay on the gravel.
+  People unloading a car just off the gravel can give both, so a vehicle
+  parked through the same 20 minutes (the parked check's median, since elk
+  on the gravel trip it in odd frames) vetoes a herd.
   Cloud shadows and haze change the valley band, which is left out. While
   `herd` fires, moving change on the driveway isn't penalised, since that is
   the herd. A parked vehicle still is. It works until the IR switch at dusk
@@ -320,6 +323,14 @@ to share when tuning.
   winter grade order went from 230 to 249 of 320 pairs. The busiest other
   days (Christmas, 12-30, 01-03) had up to 12 qualifying frames within ±10
   minutes, but at most 2 off the gravel.
+* February 2025: the herd score's one hit (02-18 10:20-10:35) was people
+  unloading cars, now vetoed by the parked check; the morning sun on the
+  left-edge tree was correctly dropped as recurring. The parked check
+  misfires on snow: a driveway whose snow has melted into patches, or fresh
+  snow with tyre tracks, differs from the reference days as much as 3-4 cars
+  do (10-14 changed blocks), so 2 of 5 penalised February frames had no car.
+  Brightness alone can't separate them; per-block colour could (bare dirt is
+  brown, cars are grey/black/white).
 * Scale: rated 2 average ~1.8, 3 ~3.7, 4-5 ~5.4. With `--min-score 3`, all
   4-5s and most 3s of the review are kept, and 4 of 66 2s.
 * The parked-vehicle check was tuned on only ~100 sample photos; on those it
