@@ -12,6 +12,7 @@ Photo categories, in priority order (manifest: photos.csv):
   moment   neighbours of the best moments, a few minutes either side, to
            design "best of a burst of good frames"
   motion   strongest motion hints / detections, plus a full-res crop
+  herd     the busiest frame of each day score.herd fires on
   driveway, flare  frames those penalties hit, to check them
   edge     frames near the night/IR cutoff, partly hidden mountain, fog
   strata   random daylight frames across the whole score range, so bad and
@@ -131,6 +132,15 @@ def select(S, picks, args):
     for i in hot[:args.motion]:
         add('motion', i)
         add('motion-crop', i, (float(S.m[i, col['chg_x']]), float(S.m[i, col['chg_y']])))
+
+    # Herds (score.herd): the busiest frame of each day with one, most
+    # sustained days first, to check what it finds.
+    herd = score.herd(S.m, S.elev, S.days, S.minutes)
+    herd_days = {}
+    for i in np.flatnonzero(ok & (herd > 0.5)):
+        herd_days.setdefault(S.days[i], []).append(i)
+    for d in sorted(herd_days, key=lambda d: -len(herd_days[d]))[:args.motion]:
+        add('herd', max(herd_days[d], key=lambda i: (herd[i], S.m[i, col['chg_blocks']])))
 
     # The driveway and flare penalties, to check them.
     for part, k in (('driveway', 5), ('flare', 3)):
