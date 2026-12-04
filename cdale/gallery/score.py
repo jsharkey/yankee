@@ -34,7 +34,7 @@ WEIGHTS = {
     'animal': 2.5,     # detector (gallery.py detect) found an animal
     'motion': 0.5,     # compact change vs neighbouring frames, not yet run
                        # through the detector: a hint only
-    'driveway': -2.0,  # vehicle parked or person/vehicle moving on the gravel
+    'driveway': -1.0,  # vehicle parked or person/vehicle moving on the gravel
     'flare': -2.0,     # lens flare: red ghost over the land, or glow up the left edge
     'dark': -1.5,      # underexposed
     'fog': -2.0,       # whole valley fogged in
@@ -231,8 +231,10 @@ def score(m, elev, am, days, det=None, minutes=None):
     # Brightness alone can't tell: bare rock in sun is as bright as dim snow.
     parts['snowcap'] = ramp(day_level(g('cap_std'), days, elev), 0.045, 0.09) * visible
     # A snowy peak at dawn/dusk is the classic shot even when the sky's
-    # colour is too pale for 'sunset' to see.
-    parts['snowlight'] = parts['snowcap'] * np.maximum(parts['light'], ramp(elev, 12, 6))
+    # colour is too pale for 'sunset' to see, but it needs some: a snowy
+    # dawn under a plain grey or blue sky was rated "not very interesting".
+    warm_hint = ramp(np.maximum(g('sky_warm'), g('sky_hi_warm')), 0.0, 0.08)
+    parts['snowlight'] = parts['snowcap'] * np.maximum(parts['light'], ramp(elev, 12, 6)) * warm_hint
     # Bright dry dirt and grass in summer reach ~0.06; snow cover is 0.1+.
     parts['snow'] = ramp(day_level(g('fg_white'), days, elev), 0.08, 0.30)
     # Clouds: large-scale light/dark variation plus fine structure. Overcast

@@ -148,3 +148,37 @@
 2025-11-13/16-28-16.jpg low  # 2
 2025-11-14/07-19-16.jpg low  # 2
 2025-11-14/16-36-16.jpg good  # 4
+
+[review 2024-12-15..2025-01-14]
+# Winter review pass (review.html, 2/3/4 scale): 5/4 -> good, 3 -> mid, 2 -> low.
+2024-12-15/15-54-16.jpg good  # 4
+2024-12-17/07-46-16.jpg low  # 2
+2024-12-17/16-26-16.jpg good  # 4
+2024-12-18/07-02-16.jpg mid  # 3
+2024-12-19/16-45-16.jpg mid  # 3
+2024-12-23/08-02-16.jpg low  # 2
+2024-12-23/15-55-16.jpg low  # 2
+2024-12-27/07-56-16.jpg good  # 4
+2024-12-28/08-04-16.jpg good  # 4
+2024-12-28/16-41-16.jpg low  # 2
+2024-12-28/17-14-16.jpg low  # 2
+2024-12-29/07-54-16.jpg mid  # 3
+2024-12-29/16-16-16.jpg mid  # 3
+2024-12-31/16-22-16.jpg mid  # 3
+2025-01-01/07-05-16.jpg low  # 2
+2025-01-01/16-53-16.jpg good  # 5
+2025-01-02/08-05-16.jpg low  # 2
+2025-01-02/16-27-16.jpg mid  # 3
+2025-01-02/17-16-16.jpg mid  # 3
+2025-01-05/08-05-16.jpg low  # 2
+2025-01-05/16-12-16.jpg mid  # 3
+2025-01-06/08-10-17.jpg low  # 2
+2025-01-07/07-43-16.jpg low  # 2
+2025-01-07/08-26-16.jpg low  # 2
+2025-01-07/15-50-16.jpg good  # 5: this has deer throughout the driveway and meadow, lets try using this to work on our anima
+2025-01-07/17-22-16.jpg good  # 5: another example of deer in the meadow, the remainder of the photo is completely boring, bu
+2025-01-09/15-53-16.jpg mid  # 3
+2025-01-10/16-37-16.jpg mid  # 3
+2025-01-11/16-30-17.jpg good  # 4
+2025-01-12/16-54-16.jpg good  # 4
+2025-01-13/16-41-16.jpg good  # 4
