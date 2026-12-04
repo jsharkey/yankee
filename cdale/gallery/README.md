@@ -236,8 +236,8 @@ count per section. Ratings from `review.html` go in their own section
   `sunlit` (crisp daytime shadows), `drama` (textured clouds over sunlit
   land), `snowcap`, `snowlight` (snowy peak at dawn/dusk), `snow`, `clouds`,
   `litclouds` (clouds while the sun is low enough to light them),
-  `contrast`, `animal` (detector), and `motion` (an unconfirmed
-  change, only a hint). Penalties are `dark`, `fog` (valley detail gone),
+  `contrast`, `animal` (detector), `herd` (grazing animals, see below)
+  and `motion` (an unconfirmed compact change, only a hint). Penalties are `dark`, `fog` (valley detail gone),
   `hidden` (no texture where the mountain should be), `flare` and
   `driveway`. A cloud partly over the peak costs little.
 
@@ -257,6 +257,19 @@ count per section. Ratings from `review.html` go in their own section
   Motion that recurs at the same spot and time of day on two or more other
   days is light moving over the scenery (sunrise on a tree), not an animal,
   and is ignored.
+
+  `herd` finds grazing elk or deer from change alone. A herd changes dozens
+  of foreground blocks spread over the meadow, in every frame, for an hour
+  or more, and it wanders onto the gravel too. So `motion`, which wants one
+  compact change, misses it. A frame qualifies when its change is large and
+  below the valley band. `herd` needs many qualifying frames within ±10
+  minutes, and at least a few centred off the driveway within ±30 minutes.
+  People shovelling or moving cars give the first but stay on the gravel.
+  Cloud shadows and haze change the valley band, which is left out. While
+  `herd` fires, moving change on the driveway isn't penalised, since that is
+  the herd. A parked vehicle still is. It works until the IR switch at dusk
+  (sun ~-7°), because the elk graze late. It needs every frame of the day
+  cached, so it can't fire on a sparse sample.
 
   `flare` catches the red ghost the sun throws over the land when it is in
   the frame, and the glow up the left edge when it is just outside.
@@ -301,8 +314,12 @@ to share when tuning.
   parked-vehicle check found real cars in 5 of 7 penalised frames; the other
   2 were patchy melting snow on the gravel, compared with snowier days. An
   elk herd in the meadow and on the driveway (rated 5) scored no motion at
-  all: the motion hint looks for one compact change, and a herd changes the
-  whole foreground.
+  all, which led to `herd`. In that month's per-minute data, `herd` fires on
+  the two elk afternoons (2025-01-07 14:10-17:35 and 2025-01-10 14:15-15:20,
+  both checked by eye). On every other day it stays at or below 0.25. The
+  winter grade order went from 230 to 249 of 320 pairs. The busiest other
+  days (Christmas, 12-30, 01-03) had up to 12 qualifying frames within ±10
+  minutes, but at most 2 off the gravel.
 * Scale: rated 2 average ~1.8, 3 ~3.7, 4-5 ~5.4. With `--min-score 3`, all
   4-5s and most 3s of the review are kept, and 4 of 66 2s.
 * The parked-vehicle check was tuned on only ~100 sample photos; on those it
