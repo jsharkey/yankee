@@ -65,8 +65,10 @@ rating and an optional note, then press Enter to go to the next:
 
 5 = wow, 4 = good, belongs in the gallery, 3 = meh: some good things but
 wouldn't make the cut, 2 = weak, 1 = unremarkable, shouldn't have been
-picked. Up/Down move without rating, Enter on an unchanged field keeps the
-rating, Ctrl+S saves. Ratings are kept in the browser, so choosing the same
+picked. Rated photos drop out of the rotation: Enter and Up/Down only visit
+photos still unrated (wrapping around), so you can skim, rate what stands
+out, and keep going round until nothing is left. Shift+Up/Down steps through
+every photo, to change a rating. Ctrl+S saves. Ratings are kept in the browser, so choosing the same
 folder again resumes where you stopped. Saving downloads
 `review_FOLDER.zip`: `ratings.csv` (rating, note, score and its components)
 plus 1024 px copies of the rated photos. Like everything with photos in it,
