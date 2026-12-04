@@ -22,7 +22,6 @@ WEIGHTS = {
     'drama': 1.5,      # textured clouds while the land is sunlit
     'snowcap': 1.0,    # snow on the peak, visible (not fogged in)
     'snow': 0.5,       # snow on the ground
-    'snowfall': 1.0,   # flakes falling, only as a bonus on an already good frame
     'clouds': 1.0,     # structure in the sky rather than flat blue/grey
     'contrast': 0.7,   # tonal range: storm light works without any colour
     'animal': 2.5,     # detector (gallery.py detect) found an animal
@@ -32,9 +31,6 @@ WEIGHTS = {
     'fog': -2.0,       # whole valley fogged in
     'hidden': -2.5,    # mountain hidden by cloud (partly covered is fine)
 }
-
-# Snowfall only adds to frames whose other positives reach this range.
-SNOWFALL_BASE = (2.5, 4.5)
 
 # Detector confidence -> 0..1 for the 'animal' component.
 ANIMAL_CONF = (0.20, 0.70)
@@ -67,6 +63,11 @@ def day_level(values, days, elev, min_elev=15.0):
         if mid.sum() >= 3:
             out[sel] = np.median(values[mid])
     return out
+
+
+def excluded(m, elev):
+    """Frames never considered: deep twilight/night, or the camera in IR mode."""
+    return (elev < NIGHT_ELEV) | ((m[:, COL['gray_frac']] > IR_GRAY_FRAC) & (elev < IR_MAX_ELEV))
 
 
 def motion(m):
@@ -140,13 +141,5 @@ def score(m, elev, am, days, det=None):
         total += parts[k]
 
 
-    # Falling snow: flakes flicker over the land between frames (the sky
-    # flickers with moving clouds, so it isn't used). On its own it's just a
-    # grey day, so it scales with how good the frame already is.
-    parts['snowfall'] = (ramp(g('flick_land'), 7, 15) * ramp(total, *SNOWFALL_BASE)
-                         * WEIGHTS['snowfall'])
-    total += parts['snowfall']
-
-    night = (elev < NIGHT_ELEV) | ((g('gray_frac') > IR_GRAY_FRAC) & (elev < IR_MAX_ELEV))
-    total[night] = -1.0
+    total[excluded(m, elev)] = -1.0
     return total, parts

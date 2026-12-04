@@ -10,6 +10,7 @@ that are gitignored.
   gallery.py check ROOT labels.txt        # do graded example frames score in order?
   gallery.py detect ROOT                  # optional, slow: animal detector on candidates
   gallery.py report ROOT --out out/       # HTML contact sheet of the picks
+  gallery.py bundle ROOT --since D --until D   # zip data + sample photos for review
   gallery.py dump ROOT --day 2022-11-06   # all metrics for a day as CSV, for tuning
   gallery.py regions IMG out.png          # draw the metric regions on a frame
 
@@ -105,27 +106,19 @@ def extract_day(day_dir, cache, lat, lon, force=False):
         if old and old['names'] == names and np.array_equal(old['sizes'], sizes):
             return day, len(names), 'cached'
     vecs, grays, keep = [], [], []
-
-    def bands():
-        # Streams 1/4-scale bands to flicker_series so only a few are in memory.
-        for f in files:
-            try:
-                v, g, hi = metrics.image_metrics(f)
-            except Exception as e:  # truncated upload, etc.
-                print(f'  skip {f}: {e}', file=sys.stderr)
-                continue
-            vecs.append(v)
-            grays.append(g)
-            keep.append(f)
-            yield minute_of_day(f.name), hi
-
-    flick = metrics.flicker_series(bands())
+    for f in files:
+        try:
+            v, g = metrics.image_metrics(f)
+        except Exception as e:  # truncated upload, etc.
+            print(f'  skip {f}: {e}', file=sys.stderr)
+            continue
+        vecs.append(v)
+        grays.append(g)
+        keep.append(f)
     m = np.stack(vecs) if vecs else np.zeros((0, len(metrics.COLUMNS)), np.float32)
     if len(grays):
         c = metrics.COL['chg_max']
         m[:, c:c + 6] = metrics.change_metrics(grays, [minute_of_day(f.name) for f in keep])
-        c = metrics.COL['flick_sky']
-        m[:, c:c + 2] = flick
     Path(cache).mkdir(parents=True, exist_ok=True)
     tmp = cache_path(cache, day).with_suffix('.tmp.npz')
     np.savez_compressed(
@@ -424,6 +417,21 @@ white-space:nowrap}}small{{color:#999}}</style></head>
     print(out / 'index.html')
 
 
+def cmd_bundle(args):
+    """Zip scores, metrics and sample photos for offline analysis (see bundle.py)."""
+    import bundle
+    S = scored(args)
+    if not len(S):
+        sys.exit('nothing cached for those days: run extract first')
+    picks = pick(S.days, S.ts, S.total, args.per_day, args.gap, args.min_score)
+    root = Path(args.root)
+    if DAY_RE.match(root.name):
+        root = root.parent
+    if not args.zip:
+        args.zip = str(HERE / 'out' / f'bundle_{min(S.days)}_{max(S.days)}.zip')
+    bundle.build(S, picks, args, root, HERE)
+
+
 def cmd_regions(args):
     from PIL import Image, ImageDraw
     im = Image.open(args.image).convert('RGB')
@@ -499,6 +507,21 @@ def main():
     sp.add_argument('--out', default=str(HERE / 'out'))
     picking(sp)
     sp.set_defaults(fn=cmd_report)
+
+    sp = sub.add_parser('bundle', help='zip scores, metrics and sample photos for offline analysis')
+    common(sp)
+    picking(sp)
+    sp.add_argument('--zip', help='output zip (default: out/bundle_FIRSTDAY_LASTDAY.zip)')
+    sp.add_argument('--max-mb', type=float, default=25, help='size cap for the zip (default: %(default)s)')
+    sp.add_argument('--seed', type=int, default=1, help='random seed for sampled photos')
+    sp.add_argument('--best', type=int, default=20, help='top picks to include (default: %(default)s)')
+    sp.add_argument('--moments', type=int, default=5,
+                    help='best moments to include neighbouring frames for (default: %(default)s)')
+    sp.add_argument('--motion', type=int, default=6, help='motion/animal frames (default: %(default)s)')
+    sp.add_argument('--strata-bins', type=int, default=10, help='score bins for random frames')
+    sp.add_argument('--strata-per-bin', type=int, default=4, help='random frames per score bin')
+    sp.add_argument('--keep-night', action='store_true', help='include deep-night frames in the data')
+    sp.set_defaults(fn=cmd_bundle)
 
     sp = sub.add_parser('dump', help='CSV of all metrics and score parts')
     common(sp)
