@@ -10,8 +10,9 @@ other doesn't. Terrain hides the horizon a little differently east and west,
 so expect a constant bias of some minutes; what matters is jumps.
 
 Only a sample of days is read (the 1st and 15th of each month, plus the days
-around each DST change), every --step minutes, at 1/8 scale: a few seconds
-per day. The optional zip holds the numbers plus, per day, small frames at
+around each DST change), and of each only frames within 2.5 h of the
+expected dawn and dusk: every --step minutes, then every frame around each
+switch, at 1/8 scale. About 50-80 frames per day. The optional zip holds the numbers plus, per day, small frames at
 the morning and evening switches and full-resolution crops of the camera's
 burned-in clock, to compare against the file names.
 """
@@ -28,7 +29,6 @@ import sun
 
 COLOUR_MAX_GRAY = 0.85     # gray_frac below this: colour (day) mode
 LUM_LEVEL = 0.15           # brightness threshold for the second estimate
-RUN = 3                    # samples a state must hold to count as switched
 OSD_BOX = (0.68, 0.0, 1.0, 0.09)   # the camera's burned-in date/time, top right
 FRAME_W = 640
 
@@ -74,57 +74,89 @@ def solar_noon(day, tz, lat, lon):
     return 600 + best
 
 
-def _switch(times, state, morning):
-    """Clock minute where `state` turns on (morning) or off (evening), held RUN samples."""
-    idx = range(len(times)) if morning else range(len(times) - 1, -1, -1)
-    run = 0
-    for i in idx:
-        if (times[i] < 720) != morning:
-            continue
-        run = run + 1 if state[i] else 0
-        if run >= RUN:
-            j = i - (RUN - 1) if morning else i + (RUN - 1)
-            return times[j]
-    return None
+def _crossing(day, tz, lat, lon, level, morning):
+    """Clock minute when the sun crosses `level` degrees (rising or setting)."""
+    base = datetime.strptime(day, '%Y-%m-%d').replace(tzinfo=tz)
+    rng = range(0, 720) if morning else range(1439, 719, -1)
+    for m in rng:
+        if sun.elevation(base + timedelta(minutes=m), lat, lon) >= level:
+            return m
+    return 360 if morning else 1080
 
 
-def check_day(day_dir, step, tz, lat, lon, file_list, minute_of_day):
-    """Numbers for one day; runs in a worker."""
+def check_day(day_dir, step, tz, lat, lon, file_list, minute_of_day, window=150):
+    """Numbers for one day; runs in a worker.
+
+    Reads only frames within `window` minutes of the expected dawn and dusk:
+    first every `step` minutes, then every frame between the two samples
+    that bracket each switch.
+    """
     files = file_list(day_dir)
-    picked, last = [], -1e9
-    for f in files:
-        t = minute_of_day(f.name)
-        if t - last >= step:
-            picked.append((t, f))
-            last = t
-    times, gray, lum = [], [], []
-    for t, f in picked:
-        try:
-            rgb, hsv, _ = metrics.load(f)
-        except Exception:
-            continue
-        times.append(t)
-        gray.append(float((hsv[..., 1] < 0.06).mean()))
-        lum.append(float(rgb.mean()))
+    tm = np.array([minute_of_day(f.name) for f in files])
     day = day_dir.name
     noon = solar_noon(day, tz, lat, lon)
-    row = {'day': day, 'frames': len(files), 'sampled': len(times), 'solar_noon': _hm(noon),
+    cache = {}
+
+    def state(i):
+        if i not in cache:
+            try:
+                rgb, hsv, _ = metrics.load(files[i])
+                colour = float((hsv[..., 1] < 0.06).mean()) < COLOUR_MAX_GRAY
+                # IR frames can be bright: brightness only counts in colour mode.
+                cache[i] = (colour, colour and float(rgb.mean()) > LUM_LEVEL)
+            except Exception:
+                cache[i] = None
+        return cache[i]
+
+    def find(kind, morning):
+        k = 0 if kind == 'ir' else 1
+        centre = _crossing(day, tz, lat, lon, -4, morning)
+        lo, hi = centre - window, centre + window
+        idx = [i for i in range(len(files)) if lo <= tm[i] <= hi]
+        if not morning:
+            idx = idx[::-1]
+        coarse, last = [], -1e9
+        for i in idx:
+            if abs(tm[i] - last) >= step:
+                coarse.append(i)
+                last = tm[i]
+        prev = None
+        hits = [c for c in coarse if state(c) is not None]
+        for a, b in zip(hits, hits[1:] + [None]):
+            on = state(a)[k] and (b is None or state(b)[k])
+            if on:
+                if prev is None:
+                    return None             # already switched at the window edge
+                # Refine: every frame between the last "off" sample and this one.
+                between = [i for i in idx if min(tm[prev], tm[a]) <= tm[i] <= max(tm[prev], tm[a])]
+                if not morning:
+                    between = between[::-1]
+                for j, i in enumerate(between):
+                    nxt = between[j + 1] if j + 1 < len(between) else a
+                    if state(i) is not None and state(i)[k] and state(nxt) is not None and state(nxt)[k]:
+                        return i
+                return a
+            if not state(a)[k]:
+                prev = a
+        return None
+
+    row = {'day': day, 'frames': len(files), 'solar_noon': _hm(noon),
            'utc_offset_h': datetime.strptime(day, '%Y-%m-%d').replace(hour=12, tzinfo=tz)
            .utcoffset().total_seconds() / 3600}
-    times = np.array(times)
     out_files = {}
-    for kind, state in (('ir', np.array(gray) < COLOUR_MAX_GRAY), ('lum', np.array(lum) > LUM_LEVEL)):
-        am, pm = _switch(times, state, True), _switch(times, state, False)
-        row[f'{kind}_am'] = _hm(am)
-        row[f'{kind}_pm'] = _hm(pm)
+    for kind in ('ir', 'lum'):
+        ia, ip = find(kind, True), find(kind, False)
+        am = None if ia is None else float(tm[ia])
+        pm = None if ip is None else float(tm[ip])
+        row[f'{kind}_am'], row[f'{kind}_pm'] = _hm(am), _hm(pm)
         for which, t in (('am', am), ('pm', pm)):
             row[f'{kind}_{which}_elev'] = '' if t is None else round(_elev(day, t, tz, lat, lon), 1)
         row[f'{kind}_offset_min'] = '' if am is None or pm is None else round((am + pm) / 2 - noon)
         if kind == 'ir':
-            out_files = {'am': _nearest(picked, am), 'pm': _nearest(picked, pm)}
-    noon_f = _nearest(picked, noon)
-    if noon_f is not None:
-        out_files['noon'] = noon_f
+            out_files = {'am': None if ia is None else files[ia], 'pm': None if ip is None else files[ip]}
+    if len(files):
+        out_files['noon'] = files[int(np.argmin(np.abs(tm - noon)))]
+    row['sampled'] = len(cache)
     return row, out_files
 
 

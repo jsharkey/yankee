@@ -621,18 +621,20 @@ def cmd_clock(args):
     from functools import partial
     all_days = find_days(args.root, args.since, args.until, args.day)
     days = all_days if args.all_days else clock.sample_days(all_days, TZ)
-    print(f'{len(days)} of {len(all_days)} day(s), every {args.step} min, {args.jobs} worker(s)', file=sys.stderr)
+    print(f'{len(days)} of {len(all_days)} day(s), {args.jobs} worker(s)', file=sys.stderr)
     work = partial(clock.check_day, step=args.step, tz=TZ, lat=args.lat, lon=args.lon,
                    file_list=day_files, minute_of_day=minute_of_day)
     rows, shots = [], {}
     with ProcessPoolExecutor(max(1, args.jobs)) as ex:
-        for row, files in ex.map(work, days):
+        for fut in as_completed([ex.submit(work, d) for d in days]):
+            row, files = fut.result()
             rows.append(row)
             shots[row['day']] = files
             print(f"{row['day']}  utc{row['utc_offset_h']:+.0f}  noon {row['solar_noon']}  "
                   f"IR {row['ir_am'] or '--:--'}-{row['ir_pm'] or '--:--'} -> {row['ir_offset_min']!s:>4} min  "
                   f"bright {row['lum_am'] or '--:--'}-{row['lum_pm'] or '--:--'} -> {row['lum_offset_min']!s:>4} min",
                   flush=True)
+    rows.sort(key=lambda r: r['day'])
     out = Path(args.zip or HERE / 'out' / f'clock_{days[0].name}_{days[-1].name}.zip') if days else None
     if out:
         n = clock.write_zip(out, rows, shots, args.max_mb)
@@ -747,7 +749,7 @@ def main():
 
     sp = sub.add_parser('clock', help='check file-name times against the sun (dawn/dusk symmetry)')
     common(sp)
-    sp.add_argument('--step', type=float, default=2, help='minutes between sampled frames (default: %(default)s)')
+    sp.add_argument('--step', type=float, default=10, help='minutes between coarse samples (default: %(default)s)')
     sp.add_argument('--all-days', action='store_true',
                     help='every day instead of the 1st/15th of each month plus days around DST changes')
     sp.add_argument('-j', '--jobs', type=int, default=os.cpu_count() or 1)
