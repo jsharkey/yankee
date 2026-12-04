@@ -127,17 +127,35 @@ wrong; it is the regression test for tuning `score.py`.
 * If you change what a metric *means*, bump `METRICS_VERSION` in `metrics.py`.
   Every day is then re-extracted on the next `extract`.
 
+* **Picking: one frame per moment.** Good light usually lasts several
+  minutes, so neighbouring frames score alike. `rank`, `report` and `bundle`
+  pick by *moment*, not by frame. Each day's score series is first smoothed
+  with a 15-minute closing (max then min filter), so brief dips from a cloud
+  shadow passing over the meadow don't split one moment in two. Each peak of
+  the smoothed series is a candidate moment. Its *prominence* is how far the
+  score must drop before reaching a higher peak. Peaks less prominent than
+  `--prominence` (default 1.0) merge into their higher neighbour. Each moment
+  contributes only its single best raw frame. Moments are then ranked by
+  score, limited by `--per-day` (0 = no limit) and `--min-score` (default
+  2.0; 3 gives a tighter gallery), and kept at least `--gap` minutes apart.
+  Gaps of more than 5 minutes in the frames break a day into separate series.
+  The same view on different days is fine; each day is picked independently.
+
 `./gallery.py dump ROOT --day D > d.csv` writes every metric, score component
 and detector result as CSV. It holds numbers only, no imagery, so it is safe
 to share when tuning.
 
 ## Status / known gaps
 
-* `check` on the 50 graded examples puts 271 of 273 pairs in order. The two
-  misses: 2022-10-16 18:35, a subtle pastel dusk whose light early-season
-  snowcap isn't detected at dusk, scores just under 2025-07-01 20:29 (mid).
-  And 2025-11-17 07:48 (low) scores a little below 06:43 (bad); both are
-  well under zero.
+* `check` on the graded examples puts 272 of 273 pairs in order and picks
+  every good moment. The one miss: 2022-10-16 18:35, a subtle pastel dusk
+  whose light early-season snowcap isn't detected at dusk, scores 2.25, just
+  under 2025-07-01 20:29 (mid, 2.53).
+* Scale, from a month of autumn 2025: a plain clear dawn or dusk scores about
+  3; colourful skies, alpenglow with clouds, and storm light over a sunlit
+  meadow score 4-6.7. Picks with no per-day limit average about 3 a day.
+* People and vehicles (on the road and in the meadow) appear in some picks
+  and aren't penalised yet; `detect` already records them.
 * The motion thresholds (`score.motion`) are uncalibrated. To calibrate, run
   `detect --all` on a few days, then compare `p_motion` against `det_animal`
   in `dump`.

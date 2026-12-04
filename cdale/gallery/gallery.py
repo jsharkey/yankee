@@ -180,17 +180,120 @@ def scored(args):
     return Scored(args)
 
 
-def pick(days, ts, total, per_day, gap_min, min_score):
-    """Top-N per day, at least gap_min minutes apart so one sunset isn't 5 picks."""
+MOMENT_BREAK_MIN = 5   # a gap in frames longer than this separates moments
+MOMENT_CLOSE = 15      # dips shorter than this many frames (a cloud shadow) don't split a moment
+
+
+def closing(s, w):
+    """Grey-level closing: fills dips narrower than w samples, keeps peaks."""
+    if w <= 1 or len(s) < 2:
+        return s.copy()
+    h = w // 2
+    pad = np.pad(s, h, mode='edge')
+    win = np.lib.stride_tricks.sliding_window_view(pad, 2 * h + 1)
+    dil = win.max(axis=1)
+    pad = np.pad(dil, h, mode='edge')
+    return np.lib.stride_tricks.sliding_window_view(pad, 2 * h + 1).min(axis=1)
+
+
+def prominences(t, s):
+    """Topographic prominence of every frame in one time-ordered series.
+
+    A frame's prominence is how far the score must drop, on the way to any
+    higher frame, before it can climb back: the higher of the two lowest points
+    between it and the nearest higher frame on each side. A side with no
+    higher frame doesn't constrain it, so the best frame of a series is always
+    a peak. The best frame of a sunrise has the whole sunrise's height; a
+    wiggle on its shoulder has almost none.
+    """
+    n = len(s)
+    prom = np.zeros(n, dtype=np.float32)
+    for k in range(n):
+        if (k > 0 and s[k - 1] > s[k]) or (k + 1 < n and s[k + 1] >= s[k]):
+            continue                                  # not a (left-most) local max
+        lo_l, lo_r = s[k], s[k]
+        for j in range(k - 1, -1, -1):
+            if s[j] > s[k]:
+                break
+            lo_l = min(lo_l, s[j])
+        else:
+            lo_l = -np.inf
+        for j in range(k + 1, n):
+            if s[j] >= s[k]:
+                break
+            lo_r = min(lo_r, s[j])
+        else:
+            lo_r = -np.inf
+        prom[k] = s[k] - max(lo_l, lo_r)
+    return prom
+
+
+def moment_regions(sm, prom, min_prom):
+    """[(peak, member indices)] for every peak of `sm` with prominence >= min_prom.
+
+    A peak's region is the contiguous span around it where `sm` stays above
+    its base (peak height minus prominence), less the regions of lower
+    prominent peaks inside that span, so every frame belongs to one moment.
+    """
+    n = len(sm)
+    peaks = [k for k in np.flatnonzero(prom >= min_prom)]
+    claimed = np.zeros(n, bool)
+    out = []
+    for k in sorted(peaks, key=lambda k: sm[k]):
+        base = sm[k] - prom[k]
+        lo = k
+        while lo > 0 and sm[lo - 1] > base:
+            lo -= 1
+        hi = k
+        while hi + 1 < n and sm[hi + 1] > base:
+            hi += 1
+        members = np.arange(lo, hi + 1)
+        members = members[~claimed[members]]
+        if not len(members):        # equal-height plateaus after closing
+            continue
+        claimed[members] = True
+        out.append((k, members))
+    return out
+
+
+def pick(days, ts, total, per_day, gap_min, min_score, prominence=None):
+    """The best frame of each moment, then the top `per_day` moments per day.
+
+    A moment is a hill in the score over time: consecutive good frames of one
+    sunrise or one passing storm. Its best frame is picked if it stands at
+    least `prominence` above the dip separating it from any better frame, so
+    a long sunset gives one pick, not five. Dips shorter than MOMENT_CLOSE
+    minutes (cloud shadows sweeping the meadow) are bridged first, then the
+    best raw frame of each hill is picked. Picks are also kept `gap_min`
+    minutes apart. per_day 0 means no per-day limit.
+    """
+    if prominence is None:
+        prominence = score.PROMINENCE
     by_day = {}
     for i, d in enumerate(days):
         by_day.setdefault(d, []).append(i)
     picks = []
     gap = timedelta(minutes=gap_min)
+    brk = timedelta(minutes=MOMENT_BREAK_MIN)
     for d, idx in by_day.items():
+        idx = sorted(idx, key=lambda i: ts[i])
+        peaks = []
+        seg = [idx[0]] if idx else []
+        for a, b in zip(idx, idx[1:] + [None]):
+            if b is not None and ts[b] - ts[a] <= brk:
+                seg.append(b)
+                continue
+            raw = np.array([total[i] for i in seg], dtype=np.float32)
+            sm = closing(raw, MOMENT_CLOSE)
+            prom = prominences(None, sm)
+            # Each prominent hill of the bridged series is a moment; its best
+            # raw frame represents it.
+            for k, members in moment_regions(sm, prom, prominence):
+                peaks.append(seg[members[np.argmax(raw[members])]])
+            seg = [b] if b is not None else []
         chosen = []
-        for i in sorted(idx, key=lambda i: -total[i]):
-            if total[i] < min_score or len(chosen) >= per_day:
+        for i in sorted(peaks, key=lambda i: -total[i]):
+            if total[i] < min_score or (per_day and len(chosen) >= per_day):
                 break
             if all(abs(ts[i] - ts[j]) >= gap for j in chosen):
                 chosen.append(i)
@@ -216,7 +319,7 @@ def cmd_extract(args):
 def cmd_rank(args):
     S = scored(args)
     if args.per_day:
-        idx = pick(S.days, S.ts, S.total, args.per_day, args.gap, args.min_score)
+        idx = pick(S.days, S.ts, S.total, args.per_day, args.gap, args.min_score, args.prominence)
         idx.sort(key=lambda i: (S.days[i], S.names[i]) if args.chrono else -S.total[i])
     else:
         idx = sorted(range(len(S)), key=lambda i: -S.total[i])
@@ -261,7 +364,7 @@ def cmd_check(args):
     args.day = {d for d, _ in labels}
     S = scored(args)
     row = {(d, n): i for i, (d, n) in enumerate(zip(S.days, S.names))}
-    picks = set(pick(S.days, S.ts, S.total, args.per_day, args.gap, args.min_score))
+    picks = set(pick(S.days, S.ts, S.total, args.per_day, args.gap, args.min_score, args.prominence))
     by_day = {}
     for i, d in enumerate(S.days):
         by_day.setdefault(d, []).append(i)
@@ -333,7 +436,7 @@ def cmd_detect(args):
     import time
     S = Scored(args, use_det=False)
     ok = S.total >= 0
-    mot = score.motion(S.m)
+    mot = score.motion(S.m, S.elev)
     focus = {}                                   # row -> (cx, cy) zoom point
     cand = set()
     if args.all:
@@ -380,7 +483,7 @@ def cmd_detect(args):
 
 def cmd_report(args):
     S = scored(args)
-    idx = pick(S.days, S.ts, S.total, args.per_day, args.gap, args.min_score)
+    idx = pick(S.days, S.ts, S.total, args.per_day, args.gap, args.min_score, args.prominence)
     idx.sort(key=lambda i: (S.days[i], S.names[i]) if args.chrono else -S.total[i])
     if args.limit:
         idx = idx[:args.limit]
@@ -423,7 +526,7 @@ def cmd_bundle(args):
     S = scored(args)
     if not len(S):
         sys.exit('nothing cached for those days: run extract first')
-    picks = pick(S.days, S.ts, S.total, args.per_day, args.gap, args.min_score)
+    picks = pick(S.days, S.ts, S.total, args.per_day, args.gap, args.min_score, args.prominence)
     root = Path(args.root)
     if DAY_RE.match(root.name):
         root = root.parent
@@ -465,6 +568,8 @@ def main():
     def picking(sp, per_day=3):
         sp.add_argument('--per-day', type=int, default=per_day, help='picks per day (default: %(default)s)')
         sp.add_argument('--gap', type=int, default=10, help='min minutes between picks in a day (default: %(default)s)')
+        sp.add_argument('--prominence', type=float, default=score.PROMINENCE,
+                        help='how far the score must dip between two picks in a day (default: %(default)s)')
         sp.add_argument('--min-score', type=float, default=score.MIN_SCORE,
                         help='ignore frames scoring below this (default: %(default)s)')
         sp.add_argument('--limit', type=int, help='print at most this many')

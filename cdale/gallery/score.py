@@ -10,20 +10,24 @@ import numpy as np
 from metrics import COL
 
 # Frames below this are never picked.
-MIN_SCORE = 1.0
+MIN_SCORE = 2.0
+
+# Two picks on one day must be separated by a dip in score at least this deep;
+# otherwise they are one moment and only its best frame is picked.
+PROMINENCE = 1.0
 
 WEIGHTS = {
     'light': 1.0,      # sun near the horizon: blue hour / golden hour
-    'sunset': 2.0,     # warm (red/orange/pink/gold) sky
-    'colorful': 1.0,   # overall sky colourfulness
-    'alpenglow': 1.5,  # warm light on the summit
+    'sunset': 3.0,     # warm (red/orange/pink/gold) sky: the main event
+    'colorful': 1.5,   # overall sky colourfulness
+    'alpenglow': 0.8,  # warm light on the summit (common on any clear dawn/dusk)
     'golden': 0.7,     # warm low sun on the meadow
     'sunlit': 0.5,     # direct sun on the land (crisp shadows), daytime
     'drama': 1.5,      # textured clouds while the land is sunlit
     'snowcap': 1.0,    # snow on the peak, visible (not fogged in)
     'snow': 0.5,       # snow on the ground
     'clouds': 1.0,     # structure in the sky rather than flat blue/grey
-    'contrast': 0.7,   # tonal range: storm light works without any colour
+    'contrast': 0.7,   # daytime tonal range: storm light works without any colour
     'animal': 2.5,     # detector (gallery.py detect) found an animal
     'motion': 0.5,     # compact change vs neighbouring frames, not yet run
                        # through the detector: a hint only
@@ -70,7 +74,7 @@ def excluded(m, elev):
     return (elev < NIGHT_ELEV) | ((m[:, COL['gray_frac']] > IR_GRAY_FRAC) & (elev < IR_MAX_ELEV))
 
 
-def motion(m):
+def motion(m, elev=None):
     """0..1: a strong, compact change against the neighbouring frames.
 
     Wind in the trees and exposure drift make change scattered across the
@@ -80,7 +84,13 @@ def motion(m):
     `gallery.py detect` to pick candidates.
     """
     g = lambda c: m[:, COL[c]]
-    return ramp(g('chg_max'), 0.25, 0.6) * ramp(g('chg_spread'), 0.25, 0.08)
+    # Near foreground only (animals far out in the valley are a few pixels;
+    # headlights there at dusk are compact changes too), and only in usable
+    # light.
+    out = ramp(g('chg_max'), 0.25, 0.6) * ramp(g('chg_spread'), 0.25, 0.08) * (g('chg_y') >= 0.60)
+    if elev is not None:
+        out = out * ramp(elev, -4, -1)
+    return out
 
 
 def score(m, elev, am, days, det=None):
@@ -95,10 +105,14 @@ def score(m, elev, am, days, det=None):
     # Best light from civil twilight to a few degrees of sun; falls off into
     # night and into flat midday light.
     parts['light'] = np.minimum(ramp(elev, NIGHT_ELEV, -5), ramp(elev, 15, 5))
-    parts['sunset'] = np.maximum(ramp(g('sky_warm'), 0.02, 0.20),
-                                 ramp(g('sky_hi_warm'), 0.02, 0.20))
-    parts['colorful'] = ramp(g('sky_colorful'), 25, 60)
-    parts['alpenglow'] = ramp(g('peak_warm'), 0.03, 0.20)
+    # Ceilings set high enough that the most vivid frame of a sunrise still
+    # outscores its paler neighbours.
+    parts['sunset'] = np.maximum(ramp(g('sky_warm'), 0.02, 0.30),
+                                 ramp(g('sky_hi_warm'), 0.02, 0.30))
+    parts['colorful'] = ramp(g('sky_colorful'), 25, 70)
+    # A warm-lit peak shows up on nearly every clear sunrise/sunset
+    # (peak_warm 0.3-0.8), so it's a modest bonus rather than a highlight.
+    parts['alpenglow'] = ramp(g('peak_warm'), 0.05, 0.40)
     # Sunlit hills in the middle distance; the foreground alone is fooled by
     # brown dirt, so there it must also be bright.
     # Only with a low sun: at midday dry summer grass is "warm" too.
@@ -108,10 +122,13 @@ def score(m, elev, am, days, det=None):
     # shade or in twilight the foreground goes soft.
     sunlit = ramp(g('fg_grad'), 3.0, 5.5) * ramp(elev, 2, 8)
     parts['sunlit'] = sunlit
-    parts['drama'] = ramp(g('sky_grad'), 1.5, 3.0) * sunlit
-    # How much of the mountain shows: texture on the snowcap face. Hidden
-    # ~0.005, mostly hidden ~0.02, visible even in flat haze 0.02+.
-    visible = ramp(g('cap_std'), 0.006, 0.03)
+    # Ordinary fair-weather cumulus is ~2-2.5; towering, contrasty clouds 3+.
+    parts['drama'] = ramp(g('sky_grad'), 2.0, 3.5) * sunlit
+    # How much of the mountain shows: texture on the snowcap face (hidden
+    # ~0.005), or the peak's contrast against the sky, which survives the flat
+    # hazy light of mid-morning when the face texture doesn't (hidden ~0.02,
+    # hazy but visible 0.25+).
+    visible = np.maximum(ramp(g('cap_std'), 0.006, 0.03), ramp(g('peak_contrast'), 0.05, 0.20))
     parts['hidden'] = 1 - visible
     # Snow lies in streaks on dark rock, so a snowy face is strongly textured
     # (0.065-0.14) while bare summer rock stays under ~0.05 at any sun angle.
@@ -121,15 +138,18 @@ def score(m, elev, am, days, det=None):
     parts['snow'] = ramp(day_level(g('fg_white'), days, elev), 0.08, 0.30)
     # Clouds: large-scale light/dark variation plus fine structure. Overcast
     # with texture counts; a flat grey lid and a cloudless sky don't.
-    parts['clouds'] = 0.5 * ramp(g('sky_std'), 0.04, 0.14) + 0.5 * ramp(g('sky_grad'), 1.0, 3.0)
-    parts['contrast'] = ramp(g('std_l'), 0.12, 0.25)
+    # Measured as texture: a clear twilight sky has a large smooth gradient
+    # (high std) but no texture (sky_grad ~1.05); clouds give 1.2-3.6.
+    parts['clouds'] = ramp(g('sky_grad'), 1.1, 3.0)
+    # Twilight silhouettes always have high contrast, so it only counts by day.
+    parts['contrast'] = ramp(g('std_l'), 0.12, 0.25) * ramp(elev, 0, 5)
     if det is not None:
         parts['animal'] = ramp(det['animal'], *ANIMAL_CONF)
         unchecked = ~det['checked']
     else:
         parts['animal'] = np.zeros(len(m), dtype=np.float32)
         unchecked = np.ones(len(m), dtype=bool)
-    parts['motion'] = motion(m) * unchecked
+    parts['motion'] = motion(m, elev) * unchecked
     parts['dark'] = ramp(g('mean_l'), 0.15, 0.06)
     # Fog flattens the valley's detail. Both cameras stay well above 1.5 on
     # clear frames (the 2024 camera is softer: ~2.3+, vs ~3+ in 2022).

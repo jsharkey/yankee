@@ -101,7 +101,7 @@ def select(S, picks, args):
             if cands:
                 add('moment', cands[0])
 
-    mot = score.motion(S.m)
+    mot = score.motion(S.m, S.elev)
     animal = S.det['animal'] if S.det is not None else np.zeros(n)
     hot = [i for i in np.argsort(-(mot + 2 * animal)) if ok[i] and (mot[i] > 0.1 or animal[i] > 0.2)]
     for i in hot[:args.motion]:
