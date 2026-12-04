@@ -10,6 +10,7 @@ Photo categories, in priority order (manifest: photos.csv):
   moment   neighbours of the best moments, a few minutes either side, to
            design "best of a burst of good frames"
   motion   strongest motion hints / detections, plus a full-res crop
+  driveway, flare  frames those penalties hit, to check them
   edge     frames near the night/IR cutoff, partly hidden mountain, fog
   strata   random daylight frames across the whole score range, so bad and
            middling frames are seen too (seeded, reproducible)
@@ -101,12 +102,18 @@ def select(S, picks, args):
             if cands:
                 add('moment', cands[0])
 
-    mot = score.motion(S.m, S.elev)
+    mot = score.motion(S.m, S.elev, S.days, S.minutes)
     animal = S.det['animal'] if S.det is not None else np.zeros(n)
     hot = [i for i in np.argsort(-(mot + 2 * animal)) if ok[i] and (mot[i] > 0.1 or animal[i] > 0.2)]
     for i in hot[:args.motion]:
         add('motion', i)
         add('motion-crop', i, (float(S.m[i, col['chg_x']]), float(S.m[i, col['chg_y']])))
+
+    # The driveway and flare penalties, to check them.
+    for part, k in (('driveway', 5), ('flare', 3)):
+        hits = [i for i in np.argsort(S.parts[part]) if ok[i] and S.parts[part][i] < 0]
+        for i in rng.sample(hits, min(k, len(hits))):
+            add(part, i)
 
     # Edges of the exclusion rules and penalties.
     gray = S.m[:, col['gray_frac']]

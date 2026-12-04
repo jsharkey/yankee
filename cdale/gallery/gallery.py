@@ -11,6 +11,7 @@ that are gitignored.
   gallery.py detect ROOT                  # optional, slow: animal detector on candidates
   gallery.py report ROOT --out out/       # HTML contact sheet of the picks
   gallery.py bundle ROOT --since D --until D   # zip data + sample photos for review
+  gallery.py export ROOT --since D --until D   # copy the picks into one folder
   gallery.py dump ROOT --day 2022-11-06   # all metrics for a day as CSV, for tuning
   gallery.py regions IMG out.png          # draw the metric regions on a frame
 
@@ -130,17 +131,32 @@ def extract_day(day_dir, cache, lat, lon, force=False):
     return day, len(keep), 'extracted'
 
 
-def load_all(args):
-    """Load cached metrics for the selected days into flat arrays."""
-    rows_day, rows_name, mats = [], [], []
+def load_all(args, pad_days=0):
+    """Load cached metrics for the selected days into flat arrays.
+
+    pad_days also loads cached days up to that many days either side of the
+    selection, for scoring that compares days (parked vehicles); the last
+    return value marks the rows of the selected days.
+    """
+    selected = find_days(args.root, args.since, args.until, args.day)
+    chosen = {d.name for d in selected}
+    load = list(selected)
+    if pad_days and selected and not DAY_RE.match(Path(args.root).name):
+        near = {datetime.strptime(d.name, '%Y-%m-%d').toordinal() + k
+                for d in selected for k in range(-pad_days, pad_days + 1)}
+        load = [d for d in find_days(args.root)
+                if datetime.strptime(d.name, '%Y-%m-%d').toordinal() in near]
+    rows_day, rows_name, mats, sel = [], [], [], []
     missing = []
-    for d in find_days(args.root, args.since, args.until, args.day):
+    for d in load:
         z = load_day(args.cache, d.name)
         if z is None:
-            missing.append(d.name)
+            if d.name in chosen:
+                missing.append(d.name)
             continue
         rows_day += [d.name] * len(z['names'])
         rows_name += z['names']
+        sel += [d.name in chosen] * len(z['names'])
         mats.append(z['metrics'])
     if missing:
         print(f'warning: {len(missing)} day(s) not extracted (run extract): '
@@ -151,18 +167,28 @@ def load_all(args):
     # Sun is rising (morning) or setting (evening); sunrise colour and alpenglow
     # behave a bit differently, and it lets scoring tell dawn from dusk.
     am = np.array([t.hour < 12 for t in ts])
-    return rows_day, rows_name, ts, m, elev, am
+    return rows_day, rows_name, ts, m, elev, am, np.array(sel, dtype=bool)
 
 
 class Scored:
     """Everything the commands need about the selected frames, row-aligned."""
 
     def __init__(self, args, use_det=True):
-        self.days, self.names, self.ts, self.m, self.elev, self.am = load_all(args)
+        days, names, ts, m, elev, am, sel = load_all(args, pad_days=score.DRV_REF_DAYS)
+        minutes = np.array([t.hour * 60 + t.minute for t in ts], dtype=np.float32)
+        det = detect.arrays(args.cache, days, names, args.model) if use_det else None
+        total, parts = score.score(m, elev, am, days, det, minutes)
+        # Neighbouring days were loaded only as a reference; keep the selection.
+        idx = np.flatnonzero(sel)
+        self.days = [days[i] for i in idx]
+        self.names = [names[i] for i in idx]
+        self.ts = [ts[i] for i in idx]
+        self.m, self.elev, self.am, self.minutes = m[idx], elev[idx], am[idx], minutes[idx]
+        self.total = total[idx]
+        self.parts = {k: v[idx] for k, v in parts.items()}
         self.det = None
-        if use_det:
-            self.det = detect.arrays(args.cache, self.days, self.names, args.model)
-        self.total, self.parts = score.score(self.m, self.elev, self.am, self.days, self.det)
+        if det is not None:
+            self.det = {k: (v[idx] if isinstance(v, np.ndarray) else [v[i] for i in idx]) for k, v in det.items()}
 
     def __len__(self):
         return len(self.days)
@@ -436,7 +462,7 @@ def cmd_detect(args):
     import time
     S = Scored(args, use_det=False)
     ok = S.total >= 0
-    mot = score.motion(S.m, S.elev)
+    mot = score.motion(S.m, S.elev, S.days, S.minutes)
     focus = {}                                   # row -> (cx, cy) zoom point
     cand = set()
     if args.all:
@@ -535,6 +561,38 @@ def cmd_bundle(args):
     bundle.build(S, picks, args, root, HERE)
 
 
+def cmd_export(args):
+    """Copy the picked frames, full size, into one folder for browsing."""
+    import csv
+    import shutil
+    S = scored(args)
+    if not len(S):
+        sys.exit('nothing cached for those days: run extract first')
+    picks = pick(S.days, S.ts, S.total, args.per_day, args.gap, args.min_score, args.prominence)
+    root = Path(args.root)
+    if DAY_RE.match(root.name):
+        root = root.parent
+    out = Path(args.out or HERE / 'out' / f'picks_{min(S.days)}_{max(S.days)}')
+    out.mkdir(parents=True, exist_ok=True)
+    order = sorted(picks, key=lambda i: -S.total[i])
+    with open(out / 'picks.csv', 'w', newline='') as f:
+        w = csv.writer(f)
+        w.writerow(['file', 'rank', 'score', 'day', 'name', 'elev', 'parts'])
+        for r, i in enumerate(order, 1):
+            stem = f'{S.days[i]}_{Path(S.names[i]).stem}'
+            name = f'{r:04d}_{stem}.jpg' if args.by_score else f'{stem}.jpg'
+            src = root / S.days[i] / S.names[i]
+            dst = out / name
+            if args.link:
+                if dst.exists() or dst.is_symlink():
+                    dst.unlink()
+                dst.symlink_to(src.resolve())
+            else:
+                shutil.copy2(src, dst)
+            w.writerow([name, r, f'{S.total[i]:.2f}', S.days[i], S.names[i], f'{S.elev[i]:.1f}', S.describe(i)])
+    print(f'{out}: {len(order)} picks from {len(set(S.days))} days (picks.csv lists them best first)')
+
+
 def cmd_regions(args):
     from PIL import Image, ImageDraw
     im = Image.open(args.image).convert('RGB')
@@ -544,6 +602,11 @@ def cmd_regions(args):
     for (name, (x0, y0, x1, y1)), c in zip(metrics.REGIONS.items(), colors):
         d.rectangle([x0 * w, y0 * h, x1 * w - 1, y1 * h - 1], outline=c, width=max(2, w // 400))
         d.text((x0 * w + 8, y0 * h + 8), name, fill=c)
+    d.polygon([(x * w, y * h) for x, y in metrics.DRIVEWAY], outline='#ffa000', width=max(2, w // 400))
+    d.text((metrics.DRIVEWAY[0][0] * w + 8, metrics.DRIVEWAY[0][1] * h), 'driveway', fill='#ffa000')
+    for name, (x0, y0, x1, y1) in (('flare', metrics.FLARE_LAND), ('edge', metrics.FLARE_EDGE)):
+        d.rectangle([x0 * w, y0 * h, x1 * w - 1, y1 * h - 1], outline='#ff0000', width=1)
+        d.text((x0 * w + 8, y1 * h - 24), name, fill='#ff0000')
     im.save(args.output)
 
 
@@ -627,6 +690,14 @@ def main():
     sp.add_argument('--strata-per-bin', type=int, default=4, help='random frames per score bin')
     sp.add_argument('--keep-night', action='store_true', help='include deep-night frames in the data')
     sp.set_defaults(fn=cmd_bundle)
+
+    sp = sub.add_parser('export', help='copy the picked frames into one folder to look through')
+    common(sp)
+    picking(sp, per_day=0)
+    sp.add_argument('--out', help='folder (default: out/picks_FIRSTDAY_LASTDAY)')
+    sp.add_argument('--by-score', action='store_true', help='prefix file names with their rank, best first')
+    sp.add_argument('--link', action='store_true', help='symlink instead of copying')
+    sp.set_defaults(fn=cmd_export)
 
     sp = sub.add_parser('dump', help='CSV of all metrics and score parts')
     common(sp)

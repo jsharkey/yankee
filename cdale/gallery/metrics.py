@@ -10,7 +10,7 @@ for any day whose stored version differs.
 import numpy as np
 from PIL import Image
 
-METRICS_VERSION = 4
+METRICS_VERSION = 5
 
 # Working resolution. Both camera resolutions seen so far (2560x1440 and
 # 2688x1520) are ~16:9, and JPEG draft mode decodes at 1/8 scale almost free.
@@ -34,6 +34,22 @@ REGIONS = {
     'fg': (0.00, 0.62, 1.00, 1.00),
 }
 
+# The gravel driveway and road, as a polygon of (x, y) frame fractions. People
+# and vehicles there aren't wanted; animals in the meadow around it are.
+DRIVEWAY = [(0.13, 0.80), (0.25, 0.75), (0.65, 0.76), (1.00, 0.70), (1.00, 0.79), (0.83, 0.85),
+            (0.70, 0.93), (0.64, 1.00), (0.35, 1.00), (0.15, 0.93)]
+# Block grid over the driveway's bounding box; blocks whose centre is inside
+# the polygon form the driveway signature (block brightness relative to the
+# driveway's median), compared across days in score.py to find parked
+# vehicles. A truck covers ~6 blocks.
+DRV_BOX = (0.10, 0.68, 1.00, 0.98)
+DRV_GRID = (18, 6)   # columns, rows
+
+# Lens flare: the sun in or just out of frame puts a red ghost over the land,
+# or a bright glow up the left edge.
+FLARE_LAND = (0.10, 0.45, 0.90, 0.80)
+FLARE_EDGE = (0.00, 0.35, 0.05, 0.90)
+
 # Hue histogram bins (12 x 30 degrees), saturation-weighted, for the sky.
 HUE_BINS = 12
 # Luminance histogram bins for the whole frame.
@@ -42,6 +58,35 @@ LUM_BINS = 8
 
 def _box(name, w=W, h=H):
     x0, y0, x1, y1 = REGIONS[name]
+    return slice(int(y0 * h), int(y1 * h)), slice(int(x0 * w), int(x1 * w))
+
+
+def inside(poly, x, y):
+    """Point-in-polygon (even-odd rule) for arrays of frame fractions."""
+    x, y = np.asarray(x, dtype=np.float64), np.asarray(y, dtype=np.float64)
+    out = np.zeros(np.broadcast(x, y).shape, dtype=bool)
+    for (xa, ya), (xb, yb) in zip(poly, poly[1:] + poly[:1]):
+        cross = (ya > y) != (yb > y)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            xi = xa + (y - ya) * (xb - xa) / (yb - ya)
+        out ^= cross & (x < xi)
+    return out
+
+
+def _drv_blocks():
+    x0, y0, x1, y1 = DRV_BOX
+    nx, ny = DRV_GRID
+    cx = x0 + (np.arange(nx) + 0.5) * (x1 - x0) / nx
+    cy = y0 + (np.arange(ny) + 0.5) * (y1 - y0) / ny
+    gx, gy = np.meshgrid(cx, cy)
+    return np.flatnonzero(inside(DRIVEWAY, gx.ravel(), gy.ravel()))
+
+
+DRV_BLOCKS = _drv_blocks()
+
+
+def _frac_box(box, w=W, h=H):
+    x0, y0, x1, y1 = box
     return slice(int(y0 * h), int(y1 * h)), slice(int(x0 * w), int(x1 * w))
 
 
@@ -64,6 +109,8 @@ def columns():
     # chg_spread: how scattered the changed blocks are (frame fractions);
     # an animal is one cluster, wind in the trees is everywhere.
     cols += ['chg_max', 'chg_frac', 'chg_blocks', 'chg_x', 'chg_y', 'chg_spread']
+    cols += ['flare_red', 'flare_edge']
+    cols += [f'drv{i}' for i in range(len(DRV_BLOCKS))]
     return cols
 
 
@@ -166,6 +213,24 @@ def image_metrics(path):
     lh = lh / gray.size
     for i, v in enumerate(lh):
         out[f'lum{i}'] = v
+
+    # Lens flare. The red ghost is a saturated red no landscape colour here
+    # reaches (autumn leaves are orange); the edge glow lights up the dark
+    # tree at the left edge, measured against the foreground.
+    h, v = hsv[..., 0], hsv[..., 2]
+    red = ((h < 0.03) | (h > 0.94)) & (s > 0.45) & (v > 0.35)
+    out['flare_red'] = float(red[_frac_box(FLARE_LAND)].mean())
+    out['flare_edge'] = float(gray[_frac_box(FLARE_EDGE)].mean() / max(np.median(gray[_box('fg')]), 1e-3))
+
+    # Driveway signature: block means relative to the driveway median.
+    x0, y0, x1, y1 = DRV_BOX
+    nx, ny = DRV_GRID
+    d = gray[_frac_box(DRV_BOX)]
+    bh, bw = d.shape[0] // ny, d.shape[1] // nx
+    blocks = d[:bh * ny, :bw * nx].reshape(ny, bh, nx, bw).mean(axis=(1, 3)).ravel()[DRV_BLOCKS]
+    blocks = blocks / max(float(np.median(blocks)), 1e-3)
+    for i, b in enumerate(blocks):
+        out[f'drv{i}'] = b
 
     vec = np.zeros(len(COLUMNS), dtype=np.float32)
     for k, v in out.items():

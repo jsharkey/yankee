@@ -7,6 +7,7 @@ print the weighted components so you can see why a frame scored as it did.
 """
 import numpy as np
 
+import metrics
 from metrics import COL
 
 # Frames below this are never picked.
@@ -31,6 +32,8 @@ WEIGHTS = {
     'animal': 2.5,     # detector (gallery.py detect) found an animal
     'motion': 0.5,     # compact change vs neighbouring frames, not yet run
                        # through the detector: a hint only
+    'driveway': -2.0,  # vehicle parked or person/vehicle moving on the gravel
+    'flare': -1.5,     # lens flare: red ghost over the land, or glow up the left edge
     'dark': -1.5,      # underexposed
     'fog': -2.0,       # whole valley fogged in
     'hidden': -2.5,    # mountain hidden by cloud (partly covered is fine)
@@ -45,6 +48,25 @@ ANIMAL_CONF = (0.20, 0.70)
 NIGHT_ELEV = -10.0
 IR_GRAY_FRAC = 0.85
 IR_MAX_ELEV = 8.0
+
+
+# Parked vehicles: each frame's driveway signature (metrics.DRV_BLOCKS) is
+# compared with the median of other days at the same time of day, so tree
+# shadows, which fall the same way from day to day, cancel out. A block counts
+# as different when its brightness differs by more than DRV_DEV (log ratio).
+DRV_REF_DAYS = 14       # other days within this many days form the reference
+DRV_REF_MIN = 15        # ... at a time of day within this many minutes
+DRV_REF_MIN_DAYS = 4    # fewer reference days than this: no verdict
+DRV_DEV = 0.5
+DRV_BLOCKS = (3, 7)     # changed blocks -> 0..1; a truck covers ~6
+DRV_MAX_FRAC = 0.4      # more of the driveway than this changed: snow, a
+                        # different light; not a vehicle
+
+# Motion at the same spot and time of day on several days is light moving
+# over the scenery (sunrise on a tree), not an animal.
+RECUR_DIST = 0.04       # frame fractions
+RECUR_MIN = 30
+RECUR_DAYS = 2          # other days with the same change -> ignored
 
 
 def ramp(x, lo, hi):
@@ -74,15 +96,7 @@ def excluded(m, elev):
     return (elev < NIGHT_ELEV) | ((m[:, COL['gray_frac']] > IR_GRAY_FRAC) & (elev < IR_MAX_ELEV))
 
 
-def motion(m, elev=None):
-    """0..1: a strong, compact change against the neighbouring frames.
-
-    Wind in the trees and exposure drift make change scattered across the
-    frame; an animal (near or far) makes one cluster. Thresholds are guesses
-    until calibrated on real sequences (`detect --all` on a few days, then
-    compare p_motion with det_animal in `dump`). Also used by
-    `gallery.py detect` to pick candidates.
-    """
+def _raw_motion(m, elev=None):
     g = lambda c: m[:, COL[c]]
     # Near foreground only (animals far out in the valley are a few pixels;
     # headlights there at dusk are compact changes too), and only in usable
@@ -93,11 +107,87 @@ def motion(m, elev=None):
     return out
 
 
-def score(m, elev, am, days, det=None):
+def in_driveway(m):
+    return metrics.inside(metrics.DRIVEWAY, m[:, COL['chg_x']], m[:, COL['chg_y']])
+
+
+def recurring(m, mot, days, minutes):
+    """Rows whose change is at the same spot and time of day on other days."""
+    out = np.zeros(len(m), dtype=bool)
+    if days is None or minutes is None:
+        return out
+    idx = np.flatnonzero(mot > 0.1)
+    if not len(idx):
+        return out
+    x, y = m[idx, COL['chg_x']], m[idx, COL['chg_y']]
+    t = np.asarray(minutes, dtype=np.float32)[idx]
+    d = np.asarray(days)[idx]
+    for k, i in enumerate(idx):
+        near = ((np.abs(x - x[k]) <= RECUR_DIST) & (np.abs(y - y[k]) <= RECUR_DIST)
+                & (np.abs(t - t[k]) <= RECUR_MIN) & (d != d[k]))
+        out[i] = len(np.unique(d[near])) >= RECUR_DAYS
+    return out
+
+
+def motion(m, elev=None, days=None, minutes=None):
+    """0..1: a strong, compact change against the neighbouring frames, off the driveway.
+
+    Wind in the trees and exposure drift make change scattered across the
+    frame; an animal (near or far) makes one cluster. Changes on the driveway
+    are people and vehicles (see driveway_motion), and changes that recur at
+    the same place and time on other days are light, not animals (needs
+    days and minutes). Also used by `gallery.py detect` to pick candidates.
+    """
+    mot = _raw_motion(m, elev)
+    out = mot * ~in_driveway(m)
+    return out * ~recurring(m, out, days, minutes)
+
+
+def driveway_motion(m, elev=None):
+    """0..1: a compact change centred on the driveway: someone coming or going."""
+    return _raw_motion(m, elev) * in_driveway(m)
+
+
+def parked(m, elev, days, minutes):
+    """0..1 per row: something on the driveway that isn't there on other days."""
+    n = len(m)
+    out = np.zeros(n, dtype=np.float32)
+    if minutes is None or not n:
+        return out
+    c0 = COL['drv0']
+    k = len(metrics.DRV_BLOCKS)
+    sig = np.log(np.maximum(m[:, c0:c0 + k], 0.05))
+    ok = (elev > -4) & ~excluded(m, elev)
+    dnum = np.array([np.datetime64(d, 'D').astype(np.int64) for d in days])
+    tbin = (np.asarray(minutes) // 10).astype(np.int64)
+    # Median signature of each (day, 10-minute bin) first, so one day's
+    # dozens of frames don't outvote another's.
+    keys = {}
+    for i in np.flatnonzero(ok):
+        keys.setdefault((dnum[i], tbin[i]), []).append(i)
+    kd = np.array([a for a, _ in keys], dtype=np.int64)
+    kb = np.array([b for _, b in keys], dtype=np.int64)
+    kmed = np.stack([np.median(sig[v], axis=0) for v in keys.values()]) if keys else np.zeros((0, k))
+    span = DRV_REF_MIN // 10 + 1
+    for j, ((d, b), rows) in enumerate(keys.items()):
+        ref = (kd != d) & (np.abs(kd - d) <= DRV_REF_DAYS) & (np.abs(kb - b) <= span)
+        if len(np.unique(kd[ref])) < DRV_REF_MIN_DAYS:
+            continue
+        refsig = np.median(kmed[ref], axis=0)
+        changed = (np.abs(sig[rows] - refsig) > DRV_DEV).sum(axis=1)
+        v = ramp(changed, *DRV_BLOCKS)
+        v[changed > DRV_MAX_FRAC * k] = 0
+        out[rows] = v
+    return out
+
+
+def score(m, elev, am, days, det=None, minutes=None):
     """Return (total score per row, {component: weighted score per row}).
 
     det, if given, is a dict of per-row arrays from the detector cache:
     'checked' (bool), 'animal', 'person', 'vehicle' (max confidence, 0 if none).
+    minutes: minute of day per row; needed to compare days for parked
+    vehicles and recurring motion.
     """
     g = lambda c: m[:, COL[c]]
     parts = {}
@@ -149,7 +239,17 @@ def score(m, elev, am, days, det=None):
     else:
         parts['animal'] = np.zeros(len(m), dtype=np.float32)
         unchecked = np.ones(len(m), dtype=bool)
-    parts['motion'] = motion(m, elev) * unchecked
+    parts['motion'] = motion(m, elev, days, minutes) * unchecked
+    drive = np.maximum(parked(m, elev, days, minutes), driveway_motion(m, elev))
+    if det is not None:
+        # A detector-confirmed person or vehicle anywhere counts too.
+        drive = np.maximum(drive, ramp(np.maximum(det['person'], det['vehicle']), *ANIMAL_CONF))
+    parts['driveway'] = drive
+    # Red ghost: no landscape colour here is that red (0 on clean frames,
+    # ~0.01 with flare). Edge glow: the dark tree at the left edge lit up to
+    # twice the foreground's brightness (clean frames stay under ~1.1).
+    parts['flare'] = np.maximum(ramp(g('flare_red'), 0.002, 0.006),
+                                ramp(g('flare_edge'), 1.25, 1.6)) * ramp(elev, -2, 0)
     parts['dark'] = ramp(g('mean_l'), 0.15, 0.06)
     # Fog flattens the valley's detail. Both cameras stay well above 1.5 on
     # clear frames (the 2024 camera is softer: ~2.3+, vs ~3+ in 2022).
