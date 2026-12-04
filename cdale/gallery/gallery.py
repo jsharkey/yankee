@@ -947,6 +947,9 @@ def main():
     sp.add_argument('--strata-bins', type=int, default=10, help='score bins for random frames')
     sp.add_argument('--strata-per-bin', type=int, default=4, help='random frames per score bin')
     sp.add_argument('--keep-night', action='store_true', help='include deep-night frames in the data')
+    sp.add_argument('--window', action='append', metavar='START/END',
+                    help='also include every frame in this window at 640 px, e.g. 2025-01-07T15:20/16:20 '
+                         '(repeatable; added before the other photos)')
     sp.set_defaults(fn=cmd_bundle)
 
     sp = sub.add_parser('export', help='copy the picked frames into one folder to look through')

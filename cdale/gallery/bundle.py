@@ -5,6 +5,8 @@ data files go in first, then photos in priority order until the budget is
 spent. Photos are downscaled copies; nothing is written outside --out.
 
 Photo categories, in priority order (manifest: photos.csv):
+  window   every frame in each --window, at WINDOW_W: sequences for
+           designing motion/animal detection
   best     top picks overall, at most one per moment
   daybest  each day's best pick
   moment   neighbours of the best moments, a few minutes either side, to
@@ -34,6 +36,7 @@ import metrics
 import score
 
 PHOTO_W = 1024          # long side of photo copies
+WINDOW_W = 640          # long side of --window sequence frames
 PHOTO_Q = 80
 CROP = (640, 360)       # full-res crop around a motion hint
 KEEP_ELEV = -12.0       # frames with the sun below this are left out of the data
@@ -48,13 +51,13 @@ def _git_rev(here):
         return 'unknown'
 
 
-def _photo(path, focus=None):
+def _photo(path, focus=None, width=PHOTO_W):
     from PIL import Image
     im = Image.open(path)
     if focus is None:
-        im.draft('RGB', (PHOTO_W, PHOTO_W))
+        im.draft('RGB', (width, width))
         im = im.convert('RGB')
-        im.thumbnail((PHOTO_W, PHOTO_W), Image.LANCZOS)
+        im.thumbnail((width, width), Image.LANCZOS)
     else:
         im = im.convert('RGB')
         w, h = im.size
@@ -64,6 +67,20 @@ def _photo(path, focus=None):
     buf = io.BytesIO()
     im.save(buf, 'JPEG', quality=PHOTO_Q)
     return buf.getvalue()
+
+
+def parse_windows(specs):
+    """'2025-01-07T15:20/16:20' -> [(start, end)] as aware local datetimes."""
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo('America/Denver')
+    out = []
+    for spec in specs or []:
+        a, b = spec.split('/', 1)
+        start = datetime.fromisoformat(a).replace(tzinfo=tz)
+        end = (datetime.fromisoformat(b) if 'T' in b else
+               datetime.fromisoformat(f'{a[:10]}T{b}')).replace(tzinfo=tz)
+        out.append((start, end))
+    return out
 
 
 def select(S, picks, args):
@@ -81,6 +98,12 @@ def select(S, picks, args):
         seen.add(key)
         out.append((reason, i, focus))
         return True
+
+    # Requested time windows first: every frame, in time order.
+    for start, end in parse_windows(args.window):
+        for i in range(n):
+            if start <= S.ts[i] <= end:
+                add('window', i)
 
     by_score = sorted(picks, key=lambda i: -S.total[i])
     for i in by_score[:args.best]:
@@ -214,7 +237,8 @@ def build(S, picks, args, root, here):
                 skipped[reason] = skipped.get(reason, 0) + 1
                 continue
             try:
-                data = _photo(root / S.days[i] / S.names[i], focus)
+                data = _photo(root / S.days[i] / S.names[i], focus,
+                              WINDOW_W if reason == 'window' else PHOTO_W)
             except Exception as e:
                 print(f'  skip photo {S.days[i]}/{S.names[i]}: {e}', file=sys.stderr)
                 continue

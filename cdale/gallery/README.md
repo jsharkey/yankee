@@ -167,6 +167,10 @@ size-capped zip (`--max-mb`, default 25):
   whole score range. Photos are added in that priority order until the
   budget is spent.
 
+`--window 2025-01-07T15:20/16:20` (repeatable) adds every frame in that time
+window at 640 px, ahead of the other photos: a minute-by-minute sequence, for
+working on motion and animal detection.
+
 The zip contains photos, so like everything in `out/` it must never be
 committed.
 
@@ -287,6 +291,13 @@ to share when tuning.
   2025-07-01 12:43 (towering midday clouds, graded good) scores like the
   fall midday skies rated 2, since texture can't tell them apart; and
   2022-10-16 18:35, a faint pastel dusk.
+* Winter review (2024-12-15..2025-01-14): a snowy peak at dawn under a plain
+  sky was rated 2, so `snowlight` now needs some warm colour in the sky. The
+  parked-vehicle check found real cars in 5 of 7 penalised frames; the other
+  2 were patchy melting snow on the gravel, compared with snowier days. An
+  elk herd in the meadow and on the driveway (rated 5) scored no motion at
+  all: the motion hint looks for one compact change, and a herd changes the
+  whole foreground.
 * Scale: rated 2 average ~1.8, 3 ~3.7, 4-5 ~5.4. With `--min-score 3`, all
   4-5s and most 3s of the review are kept, and 4 of 66 2s.
 * The parked-vehicle check was tuned on only ~100 sample photos; on those it
