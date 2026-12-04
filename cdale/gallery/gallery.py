@@ -5,6 +5,8 @@ Images live outside the repo in ROOT/YYYY-MM-DD/HH-MM-SS.jpg, local time in
 America/Denver. NEVER commit real images; outputs go to --cache / --out dirs
 that are gitignored.
 
+ROOT defaults to /sierra/dump/cdale (DEFAULT_ROOT) and can be left out.
+
   gallery.py extract ROOT                 # slow: decode JPEGs, cache metrics per day
   gallery.py status ROOT                  # which days are extracted and up to date
   gallery.py rank ROOT --per-day 5        # fast: score cached metrics, print picks
@@ -45,6 +47,8 @@ TIME_RE = re.compile(r'(\d{2})-(\d{2})-(\d{2})')
 EXTS = {'.jpg', '.jpeg'}
 HERE = Path(__file__).resolve().parent
 DEFAULT_CACHE = HERE / 'cache'
+# Where the camera's day folders live; ROOT on the command line overrides it.
+DEFAULT_ROOT = '/sierra/dump/cdale'
 DEFAULT_STALE = HERE / 'stale.txt'
 
 
@@ -52,6 +56,8 @@ DEFAULT_STALE = HERE / 'stale.txt'
 
 def find_days(root, since=None, until=None, days=None):
     root = Path(root)
+    if not root.is_dir():
+        sys.exit(f'image folder {root} not found: pass ROOT, the folder of YYYY-MM-DD/ day folders')
     if DAY_RE.match(root.name):          # pointed straight at one day
         out = [root]
     else:
@@ -861,7 +867,8 @@ def main():
 
     def common(sp, root=True):
         if root:
-            sp.add_argument('root', help='directory of YYYY-MM-DD/ folders, or one such folder')
+            sp.add_argument('root', nargs='?', default=DEFAULT_ROOT,
+                            help='directory of YYYY-MM-DD/ folders, or one such folder (default: %(default)s)')
         sp.add_argument('--cache', default=str(DEFAULT_CACHE), help='metrics cache dir (default: %(default)s)')
         sp.add_argument('--since', help='first day, YYYY-MM-DD')
         sp.add_argument('--until', help='last day, YYYY-MM-DD')

@@ -20,6 +20,10 @@ Requires Python 3.9+, numpy and Pillow. The optional `detect` stage also needs
 ROOT/2026-01-20/03-46-16.jpg     # one frame a minute; HH-MM-SS local time, America/Denver
 ```
 
+`ROOT` defaults to `/sierra/dump/cdale` (`DEFAULT_ROOT` in `gallery.py`),
+so every command below works without it; give a path to use another folder,
+e.g. `./gallery.py rank --day 2022-11-06` or `./gallery.py rank /other/root --day 2022-11-06`.
+
 The camera's on-screen timestamp ignores DST, so only the file names are used
 for time. The sun's position is computed for the site (set --lat/--lon;
 `--lat`/`--lon` to change).
