@@ -7,10 +7,33 @@ over years of images in seconds.
 Bump METRICS_VERSION whenever a metric changes meaning; the cache is rebuilt
 for any day whose stored version differs.
 """
+import ast
+import hashlib
+from pathlib import Path
+
 import numpy as np
 from PIL import Image
 
 METRICS_VERSION = 6
+
+
+def _code_hash():
+    """Fingerprint of this file's code, ignoring comments, docstrings and layout.
+
+    Stored with each cached day. A change here without a METRICS_VERSION bump
+    is reported (`gallery.py status`), not acted on: most edits don't change
+    any number, and re-extracting years of frames is slow.
+    """
+    tree = ast.parse(Path(__file__).read_text())
+    for node in ast.walk(tree):
+        body = getattr(node, 'body', None)
+        if (isinstance(body, list) and body and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str)):
+            node.body = body[1:] or [ast.Pass()]
+    return hashlib.sha1(ast.dump(tree).encode()).hexdigest()[:12]
+
+
+CODE_HASH = _code_hash()
 
 # Working resolution. Both camera resolutions seen so far (2560x1440 and
 # 2688x1520) are ~16:9, and JPEG draft mode decodes at 1/8 scale almost free.

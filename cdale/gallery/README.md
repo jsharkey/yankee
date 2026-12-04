@@ -58,7 +58,24 @@ error for that day (e.g. 2025-07-15); that's weather, not the clock.
 | scoring | `rank`, `check`, `report`, `dump` | seconds for years of frames | stdout / `out/index.html` |
 
 Every stage is incremental. `extract` skips days whose files haven't changed,
-and `detect` skips frames it has already run with the same model.
+and `detect` skips frames it has already run with the same model. Scores are
+never cached: they are recomputed from the cached metrics on every run, so
+changes to `score.py` never need a re-extract.
+
+Each cached day records what it was made from: the metrics version and column
+list, the name and size of every image considered (unreadable ones included,
+stale frames excluded), and a fingerprint of the `metrics.py` code (ignoring
+comments and docstrings). `./gallery.py status ROOT` sorts days into:
+
+* **current**: nothing to do.
+* **files**: images added, removed or changed, or `stale.txt` changed;
+  `extract` redoes them.
+* **outdated**: an older `METRICS_VERSION`; unusable, and `extract` redoes them.
+* **code**: `metrics.py` changed without a version bump. These are still used,
+  since most edits don't change any number and re-extracting years is slow.
+  `extract --code-changed` redoes them; scoring commands print a note while
+  any are in use.
+* **missing**: not extracted yet.
 
 ```bash
 ./gallery.py extract ROOT --since 2022-11-01 --until 2022-11-30
