@@ -157,6 +157,13 @@ def check_day(day_dir, step, tz, lat, lon, file_list, minute_of_day, window=150)
     if len(files):
         out_files['noon'] = files[int(np.argmin(np.abs(tm - noon)))]
     row['sampled'] = len(cache)
+    row['unreadable'] = sum(v is None for v in cache.values())
+    bad = next((files[i] for i, v in cache.items() if v is None), None)
+    if bad is not None:
+        try:
+            metrics.load(bad)
+        except Exception as e:
+            row['error'] = f'{bad.name}: {type(e).__name__}: {e}'[:200]
     return row, out_files
 
 
@@ -198,7 +205,7 @@ def photos(f):
     return _jpeg(small, 75), _jpeg(osd, 85)
 
 
-COLUMNS = ['day', 'frames', 'sampled', 'utc_offset_h', 'solar_noon',
+COLUMNS = ['day', 'frames', 'sampled', 'unreadable', 'error', 'utc_offset_h', 'solar_noon',
            'ir_am', 'ir_pm', 'ir_am_elev', 'ir_pm_elev', 'ir_offset_min',
            'lum_am', 'lum_pm', 'lum_am_elev', 'lum_pm_elev', 'lum_offset_min']
 

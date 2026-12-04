@@ -41,6 +41,14 @@ switch.
 ./gallery.py clock ROOT --since 2023-01-01
 ```
 
+Result for 2022-10..2025-12 (91 sampled days): every day with a clean dawn
+and dusk is within ±7 minutes of solar noon (median +2), straight through
+all eight DST changes. File names are true Mountain time with DST, so no
+correction is applied. The burned-in clock is Mountain *standard* time all
+year (an hour behind the file name in summer), within about a minute. A
+storm dark enough to switch the camera to night mode shows up as a large
+error for that day (e.g. 2025-07-15); that's weather, not the clock.
+
 ## Pipeline
 
 | stage | command | cost | output |

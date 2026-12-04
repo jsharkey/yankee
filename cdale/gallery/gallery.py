@@ -632,7 +632,8 @@ def cmd_clock(args):
             shots[row['day']] = files
             print(f"{row['day']}  utc{row['utc_offset_h']:+.0f}  noon {row['solar_noon']}  "
                   f"IR {row['ir_am'] or '--:--'}-{row['ir_pm'] or '--:--'} -> {row['ir_offset_min']!s:>4} min  "
-                  f"bright {row['lum_am'] or '--:--'}-{row['lum_pm'] or '--:--'} -> {row['lum_offset_min']!s:>4} min",
+                  f"bright {row['lum_am'] or '--:--'}-{row['lum_pm'] or '--:--'} -> {row['lum_offset_min']!s:>4} min"
+                  + (f"  [{row['unreadable']} unreadable: {row.get('error', '')}]" if row['unreadable'] else ''),
                   flush=True)
     rows.sort(key=lambda r: r['day'])
     out = Path(args.zip or HERE / 'out' / f'clock_{days[0].name}_{days[-1].name}.zip') if days else None
