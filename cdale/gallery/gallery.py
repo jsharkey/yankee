@@ -13,6 +13,7 @@ that are gitignored.
   gallery.py bundle ROOT --since D --until D   # zip data + sample photos for review
   gallery.py export ROOT --since D --until D   # copy the picks into one folder
   gallery.py clock ROOT                   # do file-name times match the sun?
+  gallery.py stale ROOT                   # find periods of a repeated stale image
   gallery.py dump ROOT --day 2022-11-06   # all metrics for a day as CSV, for tuning
   gallery.py regions IMG out.png          # draw the metric regions on a frame
 
@@ -34,6 +35,7 @@ import numpy as np
 import detect
 import metrics
 import score
+import stale as stale_mod
 import sun
 
 TZ = ZoneInfo('America/Denver')
@@ -42,6 +44,7 @@ TIME_RE = re.compile(r'(\d{2})-(\d{2})-(\d{2})')
 EXTS = {'.jpg', '.jpeg'}
 HERE = Path(__file__).resolve().parent
 DEFAULT_CACHE = HERE / 'cache'
+DEFAULT_STALE = HERE / 'stale.txt'
 
 
 # --- discovery -------------------------------------------------------------
@@ -81,6 +84,28 @@ def minute_of_day(name):
     return hh * 60 + mm + ss / 60
 
 
+def in_ranges(ranges, day, name):
+    if not ranges:
+        return False
+    t = timestamp(day, name)
+    return any(s <= t <= e for s, e in ranges)
+
+
+def day_stale(ranges, day):
+    """True if a whole day lies inside one stale range."""
+    if not ranges:
+        return False
+    # Ranges run from the first to the last stale frame, so allow a minute
+    # either end of the day.
+    start = timestamp(day, '00-01-00')
+    end = timestamp(day, '23-58-00')
+    return any(s <= start and end <= e for s, e in ranges)
+
+
+def stale_ranges(args):
+    return stale_mod.read(getattr(args, 'stale', None) or DEFAULT_STALE, TZ)
+
+
 # --- cache -----------------------------------------------------------------
 
 def cache_path(cache, day):
@@ -97,10 +122,10 @@ def load_day(cache, day):
     return {'names': list(z['names']), 'sizes': z['sizes'], 'metrics': z['metrics']}
 
 
-def extract_day(day_dir, cache, lat, lon, force=False):
+def extract_day(day_dir, cache, lat, lon, force=False, stale=()):
     """Compute and cache metrics for one day directory. Runs in a worker."""
     day = day_dir.name
-    files = day_files(day_dir)
+    files = [f for f in day_files(day_dir) if not in_ranges(stale, day, f.name)]
     names = [f.name for f in files]
     sizes = np.array([f.stat().st_size for f in files], dtype=np.int64)
     if not force:
@@ -149,16 +174,20 @@ def load_all(args, pad_days=0):
                 if datetime.strptime(d.name, '%Y-%m-%d').toordinal() in near]
     rows_day, rows_name, mats, sel = [], [], [], []
     missing = []
+    ranges = stale_ranges(args)
     for d in load:
+        if day_stale(ranges, d.name):
+            continue
         z = load_day(args.cache, d.name)
         if z is None:
             if d.name in chosen:
                 missing.append(d.name)
             continue
-        rows_day += [d.name] * len(z['names'])
-        rows_name += z['names']
-        sel += [d.name in chosen] * len(z['names'])
-        mats.append(z['metrics'])
+        keep = [k for k, n in enumerate(z['names']) if not in_ranges(ranges, d.name, n)]
+        rows_day += [d.name] * len(keep)
+        rows_name += [z['names'][k] for k in keep]
+        sel += [d.name in chosen] * len(keep)
+        mats.append(z['metrics'][keep])
     if missing:
         print(f'warning: {len(missing)} day(s) not extracted (run extract): '
               f'{", ".join(missing[:5])}{" ..." if len(missing) > 5 else ""}', file=sys.stderr)
@@ -332,13 +361,17 @@ def pick(days, ts, total, per_day, gap_min, min_score, prominence=None):
 
 def cmd_extract(args):
     days = find_days(args.root, args.since, args.until, args.day)
-    print(f'{len(days)} day(s), {args.jobs} worker(s)', file=sys.stderr)
+    ranges = stale_ranges(args)
+    skip = [d for d in days if day_stale(ranges, d.name)]
+    days = [d for d in days if not day_stale(ranges, d.name)]
+    print(f'{len(days)} day(s), {args.jobs} worker(s)'
+          + (f', {len(skip)} stale day(s) skipped' if skip else ''), file=sys.stderr)
     if args.jobs <= 1:
         for d in days:
-            print(*extract_day(d, args.cache, args.lat, args.lon, args.force), file=sys.stderr)
+            print(*extract_day(d, args.cache, args.lat, args.lon, args.force, ranges), file=sys.stderr)
         return
     with ProcessPoolExecutor(args.jobs) as ex:
-        futs = [ex.submit(extract_day, d, args.cache, args.lat, args.lon, args.force) for d in days]
+        futs = [ex.submit(extract_day, d, args.cache, args.lat, args.lon, args.force, ranges) for d in days]
         for f in as_completed(futs):
             print(*f.result(), file=sys.stderr)
 
@@ -620,6 +653,8 @@ def cmd_clock(args):
     import clock
     from functools import partial
     all_days = find_days(args.root, args.since, args.until, args.day)
+    ranges = stale_ranges(args)
+    all_days = [d for d in all_days if not day_stale(ranges, d.name)]
     days = all_days if args.all_days else clock.sample_days(all_days, TZ)
     print(f'{len(days)} of {len(all_days)} day(s), {args.jobs} worker(s)', file=sys.stderr)
     work = partial(clock.check_day, step=args.step, tz=TZ, lat=args.lat, lon=args.lon,
@@ -640,6 +675,58 @@ def cmd_clock(args):
     if out:
         n = clock.write_zip(out, rows, shots, args.max_mb)
         print(f'{out}: {out.stat().st_size / 1e6:.1f} MB, {len(rows)} days, {n} images', file=sys.stderr)
+
+
+def cmd_stale(args):
+    """Find stale-image periods by hashing a few files per day (see stale.py)."""
+    from functools import partial
+    days = find_days(args.root, args.since, args.until, args.day)
+    print(f'{len(days)} day(s), {args.jobs} worker(s)', file=sys.stderr)
+    results = []
+    reads = 0
+    def show(r):
+        if r['spans']:
+            n = sum(b - a + 1 for a, b in r['spans'])
+            hm = lambda name: name[:5].replace('-', ':')
+            print(f"{r['day']}  {n}/{r['frames']} stale  "
+                  + ', '.join(f'{hm(a)}-{hm(b)}' for a, b in r['names']) + f"  image {r['hash'][:10]}",
+                  flush=True)
+
+    by_name = {d.name: d for d in days}
+    with ProcessPoolExecutor(max(1, args.jobs)) as ex:
+        for fut in as_completed([ex.submit(partial(stale_mod.scan_day, file_list=day_files), d) for d in days]):
+            r = fut.result()
+            results.append(r)
+            reads += r['reads']
+            show(r)
+        # Stale runs carried over from a neighbouring day, too short for the samples.
+        while True:
+            again = stale_mod.continued(results)
+            if not again:
+                break
+            futs = [ex.submit(partial(stale_mod.scan_day, file_list=day_files, force_hash=h), by_name[d])
+                    for d, h in again]
+            redo = {f.result()['day']: f.result() for f in futs}
+            if not any(r['spans'] for r in redo.values()):
+                break
+            results = [redo.get(r['day'], r) for r in results]
+            for r in redo.values():
+                reads += r['reads']
+                show(r)
+    ranges = stale_mod.merge(results, timestamp)
+    out = Path(args.out or DEFAULT_STALE)
+    if args.since or args.until or args.day:
+        # Keep ranges found earlier outside the scanned days.
+        scanned = {d.name for d in days}
+        for s, e in stale_mod.read(out, TZ):
+            if s.strftime('%Y-%m-%d') not in scanned and e.strftime('%Y-%m-%d') not in scanned:
+                ranges.append((s, e, 'earlier', 0))
+        ranges.sort(key=lambda r: r[0])
+    stale_mod.write(out, ranges)
+    print(f'\n{len(ranges)} stale period(s), {reads} files read:', file=sys.stderr)
+    for s, e, h, n in ranges:
+        print(f'  {s:%Y-%m-%d %H:%M} .. {e:%Y-%m-%d %H:%M}  ({n} day(s))', file=sys.stderr)
+    print(f'written to {out}', file=sys.stderr)
 
 
 def cmd_regions(args):
@@ -674,6 +761,7 @@ def main():
         sp.add_argument('--day', action='append', help='only this day (repeatable)')
         sp.add_argument('--lat', type=float, default=sun.DEFAULT_LAT)
         sp.add_argument('--lon', type=float, default=sun.DEFAULT_LON)
+        sp.add_argument('--stale', help='stale-image ranges to skip (default: stale.txt next to this script)')
         sp.add_argument('--model', default=detect.DEFAULT_MODEL,
                         help='detector whose cached results to use (default: %(default)s)')
 
@@ -757,6 +845,12 @@ def main():
     sp.add_argument('--zip', help='output zip (default: out/clock_FIRST_LAST.zip)')
     sp.add_argument('--max-mb', type=float, default=25, help='size cap for the zip (default: %(default)s)')
     sp.set_defaults(fn=cmd_clock)
+
+    sp = sub.add_parser('stale', help='find periods where the camera repeated one stale image')
+    common(sp)
+    sp.add_argument('-j', '--jobs', type=int, default=os.cpu_count() or 1)
+    sp.add_argument('--out', help='where to write the ranges (default: stale.txt next to this script)')
+    sp.set_defaults(fn=cmd_stale)
 
     sp = sub.add_parser('dump', help='CSV of all metrics and score parts')
     common(sp)

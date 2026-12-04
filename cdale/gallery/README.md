@@ -100,6 +100,26 @@ folder again resumes where you stopped. Saving downloads
 plus 1024 px copies of the rated photos. Like everything with photos in it,
 never commit it.
 
+## Stale images
+
+For some periods the camera kept delivering one old image, byte for byte.
+`stale` finds them without decoding anything. It hashes about 10 files spread
+over each day: all equal is a stale day. A day that is partly stale gets a
+binary search for the minute where the stale image starts or stops, and a
+day next to a stale period is checked for a short leftover run. That's
+roughly 10 to 30 file reads per day.
+
+```bash
+./gallery.py stale ROOT                 # writes stale.txt
+```
+
+`stale.txt` lists the periods as `START END` local times. `extract`, the
+scoring commands and `clock` all skip those frames (`--stale FILE` to use
+another list), so a stale day neither costs extraction time nor produces
+picks. Re-running `stale` over part of the range keeps ranges found earlier
+outside it. If `stale.txt` changes, affected days re-extract on the next
+`extract`.
+
 ## Bundles for review
 
 ```bash
