@@ -20,11 +20,17 @@ WEIGHTS = {
     'golden': 0.7,     # warm low sun on the meadow
     'snowcap': 0.5,    # snow on the peak, visible (not fogged in)
     'snow': 0.5,       # snow on the ground
-    'clouds': 0.5,     # texture in the sky rather than flat blue/grey
-    'animal': 1.5,     # something compact that isn't in the neighbouring frames
+    'clouds': 1.0,     # structure in the sky rather than flat blue/grey
+    'contrast': 0.7,   # tonal range: storm light works without any colour
+    'animal': 2.5,     # detector (gallery.py detect) found an animal
+    'motion': 0.5,     # compact change vs neighbouring frames, not yet run
+                       # through the detector: a hint only
     'dark': -1.5,      # underexposed
-    'hidden': -1.0,    # peak lost in fog / cloud
+    'fog': -2.0,       # whole valley fogged in (a cloud on the peak is fine)
 }
+
+# Detector confidence -> 0..1 for the 'animal' component.
+ANIMAL_CONF = (0.20, 0.70)
 
 # "Night": sun far below the horizon, or the camera in IR (monochrome) mode.
 # IR only kicks in when it's dark, so a grey overcast midday isn't mistaken
@@ -56,8 +62,25 @@ def day_level(values, days, elev, min_elev=15.0):
     return out
 
 
-def score(m, elev, am, days):
-    """Return (total score per row, {component: weighted score per row})."""
+def motion(m):
+    """0..1: a strong, compact change against the neighbouring frames.
+
+    Wind in the trees and exposure drift make change scattered across the
+    frame; an animal (near or far) makes one cluster. Thresholds are guesses
+    until calibrated on real sequences (`detect --all` on a few days, then
+    compare p_motion with det_animal in `dump`). Also used by
+    `gallery.py detect` to pick candidates.
+    """
+    g = lambda c: m[:, COL[c]]
+    return ramp(g('chg_max'), 0.25, 0.6) * ramp(g('chg_spread'), 0.25, 0.08)
+
+
+def score(m, elev, am, days, det=None):
+    """Return (total score per row, {component: weighted score per row}).
+
+    det, if given, is a dict of per-row arrays from the detector cache:
+    'checked' (bool), 'animal', 'person', 'vehicle' (max confidence, 0 if none).
+    """
     g = lambda c: m[:, COL[c]]
     parts = {}
 
@@ -74,13 +97,21 @@ def score(m, elev, am, days):
                                  ramp(g('fg_warm') * g('fg_l'), 0.12, 0.35))
     parts['snowcap'] = ramp(day_level(g('cap_rel'), days, elev), 0.15, 0.27)
     parts['snow'] = ramp(day_level(g('fg_white'), days, elev), 0.03, 0.30)
-    parts['clouds'] = ramp(g('sky_std'), 0.04, 0.14)
-    # Experimental until calibrated on real sequences: a strong, compact
-    # change (few hot blocks) against the neighbours, not wind everywhere.
-    compact = ramp(g('chg_blocks'), 40, 10)
-    parts['animal'] = ramp(g('chg_max'), 0.25, 0.6) * compact
+    # Clouds: large-scale light/dark variation plus fine structure. Overcast
+    # with texture counts; a flat grey lid and a cloudless sky don't.
+    parts['clouds'] = 0.5 * ramp(g('sky_std'), 0.04, 0.14) + 0.5 * ramp(g('sky_grad'), 1.0, 3.0)
+    parts['contrast'] = ramp(g('std_l'), 0.12, 0.25)
+    if det is not None:
+        parts['animal'] = ramp(det['animal'], *ANIMAL_CONF)
+        unchecked = ~det['checked']
+    else:
+        parts['animal'] = np.zeros(len(m), dtype=np.float32)
+        unchecked = np.ones(len(m), dtype=bool)
+    parts['motion'] = motion(m) * unchecked
     parts['dark'] = ramp(g('mean_l'), 0.15, 0.06)
-    parts['hidden'] = ramp(g('peak_contrast'), 0.12, 0.04)
+    # Fog flattens the valley's detail. Both cameras stay well above 1.5 on
+    # clear frames (the 2024 camera is softer: ~2.3+, vs ~3+ in 2022).
+    parts['fog'] = ramp(g('mid_grad'), 1.5, 0.6)
 
     total = np.zeros(len(m), dtype=np.float32)
     for k in parts:

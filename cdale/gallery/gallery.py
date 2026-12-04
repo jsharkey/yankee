@@ -8,11 +8,12 @@ that are gitignored.
   gallery.py extract ROOT                 # slow: decode JPEGs, cache metrics per day
   gallery.py rank ROOT --per-day 5        # fast: score cached metrics, print picks
   gallery.py check ROOT known_good.txt    # where do known-good frames rank in their day?
+  gallery.py detect ROOT                  # optional, slow: animal detector on candidates
   gallery.py report ROOT --out out/       # HTML contact sheet of the picks
   gallery.py dump ROOT --day 2022-11-06   # all metrics for a day as CSV, for tuning
   gallery.py regions IMG out.png          # draw the metric regions on a frame
 
-Requires only numpy and Pillow.
+Requires numpy and Pillow; `detect` also needs `pip install megadetector`.
 """
 import argparse
 import html
@@ -26,6 +27,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
+import detect
 import metrics
 import score
 import sun
@@ -109,7 +111,7 @@ def extract_day(day_dir, cache, lat, lon, force=False):
     m = np.stack(vecs) if vecs else np.zeros((0, len(metrics.COLUMNS)), np.float32)
     if len(grays):
         c = metrics.COL['chg_max']
-        m[:, c:c + 3] = metrics.change_metrics(grays)
+        m[:, c:c + 6] = metrics.change_metrics(grays)
     Path(cache).mkdir(parents=True, exist_ok=True)
     tmp = cache_path(cache, day).with_suffix('.tmp.npz')
     np.savez_compressed(
@@ -145,10 +147,29 @@ def load_all(args):
     return rows_day, rows_name, ts, m, elev, am
 
 
+class Scored:
+    """Everything the commands need about the selected frames, row-aligned."""
+
+    def __init__(self, args, use_det=True):
+        self.days, self.names, self.ts, self.m, self.elev, self.am = load_all(args)
+        self.det = None
+        if use_det:
+            self.det = detect.arrays(args.cache, self.days, self.names, args.model)
+        self.total, self.parts = score.score(self.m, self.elev, self.am, self.days, self.det)
+
+    def __len__(self):
+        return len(self.days)
+
+    def describe(self, i):
+        s = ' '.join(f'{k}={v[i]:.2f}' for k, v in self.parts.items() if abs(v[i]) >= 0.005)
+        if self.det is not None and self.det['checked'][i]:
+            found = [f"{d['label']}:{d['conf']:.2f}" for d in self.det['boxes'][i] if d['conf'] >= 0.2]
+            s += f"  [det {' '.join(found) or 'none'}]"
+        return s
+
+
 def scored(args):
-    days, names, ts, m, elev, am = load_all(args)
-    total, parts = score.score(m, elev, am, days)
-    return days, names, ts, m, elev, total, parts
+    return Scored(args)
 
 
 def pick(days, ts, total, per_day, gap_min, min_score):
@@ -184,70 +205,125 @@ def cmd_extract(args):
             print(*f.result(), file=sys.stderr)
 
 
-def fmt_parts(parts, i):
-    return ' '.join(f'{k}={parts[k][i]:.2f}' for k in parts if abs(parts[k][i]) >= 0.005)
-
-
 def cmd_rank(args):
-    days, names, ts, m, elev, total, parts = scored(args)
+    S = scored(args)
     if args.per_day:
-        idx = pick(days, ts, total, args.per_day, args.gap, args.min_score)
-        idx.sort(key=lambda i: (days[i], names[i]) if args.chrono else -total[i])
+        idx = pick(S.days, S.ts, S.total, args.per_day, args.gap, args.min_score)
+        idx.sort(key=lambda i: (S.days[i], S.names[i]) if args.chrono else -S.total[i])
     else:
-        idx = sorted(range(len(days)), key=lambda i: -total[i])
+        idx = sorted(range(len(S)), key=lambda i: -S.total[i])
     for i in idx[:args.limit] if args.limit else idx:
-        print(f'{total[i]:6.2f}  {days[i]}/{names[i]}  elev={elev[i]:5.1f}  {fmt_parts(parts, i)}')
+        print(f'{S.total[i]:6.2f}  {S.days[i]}/{S.names[i]}  elev={S.elev[i]:5.1f}  {S.describe(i)}')
 
 
-def cmd_check(args):
-    """For each known-good frame, extract-if-needed its day, then report its rank."""
+def read_known(path):
     wanted = {}
-    for line in Path(args.known).read_text().splitlines():
+    for line in Path(path).read_text().splitlines():
         line = line.split('#', 1)[0].strip()
         if line:
             d, n = line.split('/', 1)
             wanted.setdefault(d, set()).add(n)
+    return wanted
+
+
+def cmd_check(args):
+    """For each known-good frame, report its rank among all frames of its day."""
+    wanted = read_known(args.known)
     args.day = set(wanted)
-    days, names, ts, m, elev, total, parts = scored(args)
+    S = scored(args)
     by_day = {}
-    for i, d in enumerate(days):
+    for i, d in enumerate(S.days):
         by_day.setdefault(d, []).append(i)
-    picks = set(pick(days, ts, total, args.per_day, args.gap, args.min_score))
+    picks = set(pick(S.days, S.ts, S.total, args.per_day, args.gap, args.min_score))
     hits = n = 0
     for d in sorted(wanted):
-        idx = sorted(by_day.get(d, []), key=lambda i: -total[i])
-        rank = {names[i]: r + 1 for r, i in enumerate(idx)}
+        idx = sorted(by_day.get(d, []), key=lambda i: -S.total[i])
+        rank = {S.names[i]: r + 1 for r, i in enumerate(idx)}
         for name in sorted(wanted[d]):
             n += 1
             if name not in rank:
                 print(f'  ??  {d}/{name}: not in cache (missing file or day not extracted)')
                 continue
-            i = next(i for i in idx if names[i] == name)
+            i = next(i for i in idx if S.names[i] == name)
             hit = i in picks
             hits += hit
             print(f'{"HIT " if hit else "miss"} {d}/{name}  rank {rank[name]:4d}/{len(idx):<4d} '
-                  f'score={total[i]:.2f} elev={elev[i]:5.1f}  {fmt_parts(parts, i)}')
+                  f'score={S.total[i]:.2f} elev={S.elev[i]:5.1f}  {S.describe(i)}')
             if not hit and args.verbose:
                 for j in [j for j in idx if j in picks]:
-                    print(f'       picked instead: {names[j]} score={total[j]:.2f}  {fmt_parts(parts, j)}')
+                    print(f'       picked instead: {S.names[j]} score={S.total[j]:.2f}  {S.describe(j)}')
     print(f'\n{hits}/{n} known-good frames are in the top {args.per_day} picks of their day '
           f'(gap {args.gap} min)')
 
 
 def cmd_dump(args):
-    days, names, ts, m, elev, total, parts = scored(args)
-    cols = ['day', 'name', 'elev', 'score'] + list(parts) + metrics.COLUMNS
+    S = scored(args)
+    labels = list(detect.LABELS.values())
+    cols = (['day', 'name', 'elev', 'score'] + [f'p_{k}' for k in S.parts] + ['det_checked']
+            + [f'det_{lab}' for lab in labels] + metrics.COLUMNS)
     print(','.join(cols))
-    for i in range(len(days)):
-        vals = [days[i], names[i], f'{elev[i]:.2f}', f'{total[i]:.3f}']
-        vals += [f'{parts[k][i]:.3f}' for k in parts] + [f'{x:.4g}' for x in m[i]]
+    for i in range(len(S)):
+        vals = [S.days[i], S.names[i], f'{S.elev[i]:.2f}', f'{S.total[i]:.3f}']
+        vals += [f'{S.parts[k][i]:.3f}' for k in S.parts]
+        vals += [str(int(S.det['checked'][i]))] + [f'{S.det[lab][i]:.3f}' for lab in labels]
+        vals += [f'{x:.4g}' for x in S.m[i]]
         print(','.join(vals))
 
 
+def cmd_detect(args):
+    """Stage 3: run the detector on candidate frames (see detect.py)."""
+    import time
+    S = Scored(args, use_det=False)
+    ok = S.total >= 0
+    mot = score.motion(S.m)
+    focus = {}                                   # row -> (cx, cy) zoom point
+    cand = set()
+    if args.all:
+        cand = set(np.flatnonzero(ok))
+    else:
+        cand |= set(pick(S.days, S.ts, S.total, args.top, args.gap, 0.0))
+    for i in np.flatnonzero(ok & (mot >= args.motion)):
+        cand.add(i)
+        focus[i] = (float(S.m[i, metrics.COL['chg_x']]), float(S.m[i, metrics.COL['chg_y']]))
+    if args.known:
+        wanted = read_known(args.known)
+        cand |= {i for i in range(len(S)) if S.names[i] in wanted.get(S.days[i], ())}
+    by_day = {}
+    for i in sorted(cand):
+        by_day.setdefault(S.days[i], []).append(i)
+    todo = {d: [i for i in idx if args.model not in detect.load_day(args.cache, d).get(S.names[i], {})]
+            for d, idx in by_day.items()}
+    n = sum(len(v) for v in todo.values())
+    print(f'{len(cand)} candidate frame(s), {n} not yet run through {args.model}', file=sys.stderr)
+    if not n:
+        return
+    det = detect.Detector(args.model, cpu=args.cpu)
+    root = Path(args.root)
+    if DAY_RE.match(root.name):
+        root = root.parent
+    t0, done = time.time(), 0
+    for d, idx in sorted(todo.items()):
+        data = detect.load_day(args.cache, d)
+        for i in idx:
+            try:
+                dets = det.detect(root / d / S.names[i], focus.get(i))
+            except Exception as e:
+                print(f'  skip {d}/{S.names[i]}: {e}', file=sys.stderr)
+                continue
+            data.setdefault(S.names[i], {})[args.model] = dets
+            done += 1
+            hits = ' '.join(f"{x['label']}:{x['conf']:.2f}" for x in dets if x['conf'] >= 0.2)
+            if hits:
+                print(f'{d}/{S.names[i]}  {hits}')
+        detect.save_day(args.cache, d, data)
+        rate = done / max(1e-6, time.time() - t0)
+        print(f'  {d}: {len(idx)} frame(s); {done}/{n} done, {rate:.2f}/s', file=sys.stderr)
+
+
 def cmd_report(args):
-    days, names, ts, m, elev, total, parts = scored(args)
-    idx = pick(days, ts, total, args.per_day, args.gap, args.min_score)
-    idx.sort(key=lambda i: (days[i], names[i]) if args.chrono else -total[i])
+    S = scored(args)
+    idx = pick(S.days, S.ts, S.total, args.per_day, args.gap, args.min_score)
+    idx.sort(key=lambda i: (S.days[i], S.names[i]) if args.chrono else -S.total[i])
     if args.limit:
         idx = idx[:args.limit]
     out = Path(args.out)
@@ -257,16 +333,26 @@ def cmd_report(args):
         root = root.parent
     cards = []
     for i in idx:
-        src = (root / days[i] / names[i]).as_uri()
-        tip = html.escape(fmt_parts(parts, i))
+        src = (root / S.days[i] / S.names[i]).as_uri()
+        tip = html.escape(S.describe(i))
+        boxes = ''
+        if S.det['checked'][i]:
+            for d in S.det['boxes'][i]:
+                if d['conf'] < 0.2:
+                    continue
+                x, y, w, h = (v * 100 for v in d['bbox'])
+                boxes += (f'<span class="box" style="left:{x:.2f}%;top:{y:.2f}%;width:{w:.2f}%;'
+                          f'height:{h:.2f}%">{d["label"]} {d["conf"]:.2f}</span>')
         cards.append(
-            f'<figure><a href="{src}"><img loading="lazy" src="{src}" title="{tip}"></a>'
-            f'<figcaption><b>{total[i]:.2f}</b> {days[i]} {names[i][:8].replace("-", ":")} '
-            f'<small>sun {elev[i]:.0f}&deg;<br>{tip}</small></figcaption></figure>')
+            f'<figure><a href="{src}"><img loading="lazy" src="{src}" title="{tip}">{boxes}</a>'
+            f'<figcaption><b>{S.total[i]:.2f}</b> {S.days[i]} {S.names[i][:8].replace("-", ":")} '
+            f'<small>sun {S.elev[i]:.0f}&deg;<br>{tip}</small></figcaption></figure>')
     page = f'''<!DOCTYPE html><html><head><meta charset="utf-8"><title>gallery picks</title>
 <style>body{{background:#111;color:#ddd;font:13px system-ui;margin:12px}}
 main{{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:10px}}
-figure{{margin:0}}img{{width:100%;display:block}}small{{color:#999}}</style></head>
+figure{{margin:0}}figure a{{position:relative;display:block}}img{{width:100%;display:block}}
+.box{{position:absolute;border:2px solid #ff0;color:#ff0;font-size:11px;line-height:1;
+white-space:nowrap}}small{{color:#999}}</style></head>
 <body><p>{len(idx)} picks, per-day {args.per_day}, gap {args.gap} min, min score {args.min_score}</p>
 <main>{"".join(cards)}</main></body></html>'''
     (out / 'index.html').write_text(page)
@@ -298,6 +384,8 @@ def main():
         sp.add_argument('--day', action='append', help='only this day (repeatable)')
         sp.add_argument('--lat', type=float, default=sun.DEFAULT_LAT)
         sp.add_argument('--lon', type=float, default=sun.DEFAULT_LON)
+        sp.add_argument('--model', default=detect.DEFAULT_MODEL,
+                        help='detector whose cached results to use (default: %(default)s)')
 
     def picking(sp, per_day=3):
         sp.add_argument('--per-day', type=int, default=per_day, help='picks per day (default: %(default)s)')
@@ -324,6 +412,19 @@ def main():
     sp.add_argument('-v', '--verbose', action='store_true', help='show what was picked instead of misses')
     picking(sp)
     sp.set_defaults(fn=cmd_check)
+
+    sp = sub.add_parser('detect', help='run the animal detector on candidate frames (slow, optional)')
+    common(sp)
+    sp.add_argument('--top', type=int, default=5, help="also check each day's top N aesthetic frames "
+                    '(default: %(default)s)')
+    sp.add_argument('--gap', type=int, default=10, help='min minutes between those top frames')
+    sp.add_argument('--motion', type=float, default=0.2,
+                    help='check frames whose motion hint is at least this, 0..1 (default: %(default)s)')
+    sp.add_argument('--known', help='also check every frame listed in this known-good file')
+    sp.add_argument('--all', action='store_true',
+                    help='check every non-night frame (slow; for calibrating the motion hint)')
+    sp.add_argument('--cpu', action='store_true', help='force CPU even if a GPU is available')
+    sp.set_defaults(fn=cmd_detect)
 
     sp = sub.add_parser('report', help='write an HTML contact sheet of the picks')
     common(sp)

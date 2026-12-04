@@ -1,6 +1,7 @@
 # Known-good frames: YYYY-MM-DD/HH-MM-SS.jpg relative to the image root.
 # Dates read from the camera overlay of the example photos; times from the
-# file names (the overlay clock drifts, the file names are local time).
+# file names, which are true local time. The overlay clock ignores DST (and
+# drifted further in 2022-23), so don't trust its time of day.
 2022-10-16/18-35-16.jpg   # pink band over the peak at dusk
 2022-11-05/16-48-16.jpg   # storm clouds, fresh snowcap, sunlit meadow
 2022-11-06/16-53-16.jpg   # gold and pink clouds at sunset
