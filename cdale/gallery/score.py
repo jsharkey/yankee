@@ -81,6 +81,8 @@ RECUR_DAYS = 2          # other days with the same change -> ignored
 # centred off the driveway within +-HERD_FAR. Winter 2024-25: the two elk
 # afternoons reach 21 near / 16-25 off-gravel; no other day in the month
 # passes 2 off-gravel (people shovelling and parking: up to 12 near).
+# February 2025: people unloading cars just off the gravel looked like a
+# herd; a vehicle parked nearby (parked()) now vetoes it.
 HERD_BLOCKS = 10
 HERD_MAX = 0.5          # chg_max
 HERD_MIN_Y = 0.62
@@ -88,6 +90,7 @@ HERD_NEAR = 10          # minutes either side
 HERD_FAR = 30
 HERD_COUNT = (4, 10)    # qualifying frames within HERD_NEAR -> 0..1
 HERD_OFF = (3, 7)       # ... centred off the driveway within HERD_FAR -> 0..1
+HERD_PARKED = (0.3, 0.8)  # median parked() nearby -> veto
 HERD_ELEV = (-7, -5)    # sun elevation -> 0..1: the foreground is quiet in
                         # dusk until the IR switch (~-7), and elk graze late
 
@@ -171,12 +174,15 @@ def driveway_motion(m, elev=None):
     return _raw_motion(m, elev) * in_driveway(m)
 
 
-def herd(m, elev, days, minutes):
+def herd(m, elev, days, minutes, park=None):
     """0..1 per row: sustained, widespread change in the foreground (grazing animals).
 
     Unlike motion(), the change needn't be compact: a herd is spread over the
     foreground. It must keep up for many minutes, and not only on the
     driveway (see HERD_*). Needs days and minutes; 0 without them.
+    park, parked() per row if already computed: a vehicle parked through
+    +-HERD_NEAR minutes (median, since elk on the gravel trip parked() in
+    odd frames) means people unloading and walking about, not a herd.
     """
     n = len(m)
     out = np.zeros(n, dtype=np.float32)
@@ -198,7 +204,13 @@ def herd(m, elev, days, minutes):
         rows = np.flatnonzero(days == d)
         rows = rows[np.argsort(t[rows], kind='stable')]
         tt = t[rows]
-        out[rows] = (np.minimum(ramp(count(q, rows, tt, HERD_NEAR), *HERD_COUNT),
+        veto = 1.0
+        if park is not None:
+            lo = np.searchsorted(tt, tt - HERD_NEAR, 'left')
+            hi = np.searchsorted(tt, tt + HERD_NEAR, 'right')
+            pr = np.asarray(park)[rows]
+            veto = 1 - ramp(np.array([np.median(pr[a:b]) for a, b in zip(lo, hi)]), *HERD_PARKED)
+        out[rows] = veto * (np.minimum(ramp(count(q, rows, tt, HERD_NEAR), *HERD_COUNT),
                                 ramp(count(off, rows, tt, HERD_FAR), *HERD_OFF))
                      # Frames with nothing changing (the herd out of view or
                      # still) get less.
@@ -312,10 +324,11 @@ def score(m, elev, am, days, det=None, minutes=None):
         parts['animal'] = np.zeros(len(m), dtype=np.float32)
         unchecked = np.ones(len(m), dtype=bool)
     parts['motion'] = motion(m, elev, days, minutes) * unchecked
-    parts['herd'] = herd(m, elev, days, minutes) * unchecked
+    park = parked(m, elev, days, minutes)
+    parts['herd'] = herd(m, elev, days, minutes, park) * unchecked
     # Animals wander onto the gravel too: while a herd is about, moving
     # change there is them, not a car (parked vehicles still count).
-    drive = np.maximum(parked(m, elev, days, minutes),
+    drive = np.maximum(park,
                        driveway_motion(m, elev) * (1 - parts['herd']))
     if det is not None:
         # A detector-confirmed person or vehicle anywhere counts too.
