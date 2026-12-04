@@ -2,6 +2,8 @@
 # PATH is YYYY-MM-DD/HH-MM-SS.jpg under the image root (file-name time is
 # true local time; the camera's on-screen clock ignores DST).
 # GRADE: good > mid > low > bad, or never (must be excluded: night, IR).
+# Grades judge the scene as if no vehicles or people were there; `check`
+# leaves the driveway penalty out when comparing (--ignore).
 # `gallery.py check ROOT labels.txt` reports frames that come out of order.
 
 # --- 2022-2024 examples: all good -------------------------------------------

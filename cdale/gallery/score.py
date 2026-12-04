@@ -34,7 +34,7 @@ WEIGHTS = {
     'animal': 2.5,     # detector (gallery.py detect) found an animal
     'motion': 0.5,     # compact change vs neighbouring frames, not yet run
                        # through the detector: a hint only
-    'driveway': -1.0,  # vehicle parked or person/vehicle moving on the gravel
+    'driveway': -2.0,  # vehicle parked or person/vehicle moving on the gravel
     'flare': -2.0,     # lens flare: red ghost over the land, or glow up the left edge
     'dark': -1.5,      # underexposed
     'fog': -2.0,       # whole valley fogged in
