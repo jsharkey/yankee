@@ -1,9 +1,11 @@
 # Mountain camera gallery picker
 
 These scripts find the most attractive frames from the static security camera
-looking at the mountain: sunrises and sunsets, alpenglow on the peak, snow,
-dramatic or stormy clouds, and animals in the meadow. Frames taken in full
-darkness, and frames with the whole valley fogged in, are dropped.
+looking at the mountain: sunrises and sunsets, alpenglow on the peak, a
+snowcapped mountain, dramatic clouds over a sunlit landscape, falling snow on
+an otherwise good frame, and animals in the meadow. Frames taken in full
+darkness or IR night vision are dropped. Frames where cloud or fog hides the
+mountain sink to the bottom.
 
 **Never commit real images.** The scripts read images from wherever they live
 on disk. Everything they derive goes into `cache/` and `out/`, which
@@ -25,8 +27,8 @@ for time.
 
 | stage | command | cost | output |
 |---|---|---|---|
-| 1+2. colour metrics + change detection | `extract` | ~10 ms/frame (one 1/8-scale JPEG decode serves both) | `cache/DAY.npz` |
-| 3. animal detector on candidates (optional) | `detect` | ~1.5 s/frame on CPU, much less on a GPU | `cache/detect/DAY.json` |
+| 1+2. colour metrics + change/flicker detection | `extract` | ~45 ms/frame, about 1 min per day per core (one 1/4-scale JPEG decode serves all) | `cache/DAY.npz` |
+| 3. animal detector on candidates (optional) | `detect` | ~1.5 s per pass on CPU; a day's ~5-10 candidates take ~30 s plus ~30 s to load the model | `cache/detect/DAY.json` |
 | scoring | `rank`, `check`, `report`, `dump` | seconds for years of frames | stdout / `out/index.html` |
 
 Every stage is incremental. `extract` skips days whose files haven't changed,
@@ -35,13 +37,22 @@ and `detect` skips frames it has already run with the same model.
 ```bash
 ./gallery.py extract ROOT --since 2022-11-01 --until 2022-11-30
 ./gallery.py detect  ROOT --since 2022-11-01 --until 2022-11-30   # optional
-./gallery.py check   ROOT known_good.txt -v       # do known-good frames make their day's picks?
+./gallery.py check   ROOT labels.txt              # do the graded examples score in order?
 ./gallery.py report  ROOT --since 2022-11-01 --out out/ && open out/index.html
 ./gallery.py rank    ROOT --day 2022-11-06        # every frame of a day, scored and explained
 ```
 
 `check` and `report` use whatever is cached. Run `extract` first for the days
-in `known_good.txt` (`--since`/`--until` covering them all is easiest).
+in `labels.txt` (`--since`/`--until` covering them all is easiest).
+
+## Labels
+
+`labels.txt` grades example frames `good` > `mid` > `low` > `bad`, or `never`
+(night or IR, which must be excluded). `check` scores them all and lists every
+pair that comes out in the wrong order. It also reports whether each good
+frame's moment was picked (a pick within `--gap` minutes) and whether every
+`never` frame was excluded. Add frames whenever the picker gets something
+wrong; it is the regression test for tuning `score.py`.
 
 ## How it works
 
@@ -53,10 +64,15 @@ in `known_good.txt` (`--since`/`--until` covering them all is easiest).
   cloud fraction and the source resolution.
 
   Change detection compares each frame's foreground with the median of the
-  three frames either side (exposure-normalised). It records how strong the
-  change is, where it is, and how scattered it is: an animal is one cluster,
-  wind in the trees is everywhere. Run `./gallery.py regions IMG out.png` to
-  see the regions.
+  three frames either side (exposure-normalised, ignoring frames more than 5
+  minutes away). It records how strong the change is, where it is, and how
+  scattered it is: an animal is one cluster, wind in the trees is everywhere.
+
+  Flicker detection runs at 1/4 scale. It counts isolated specks that differ
+  from the neighbouring frames: falling snowflakes are in a new place every
+  minute, while brush and clouds change in connected patches. Only the land
+  is used, because moving clouds make the sky flicker. Run
+  `./gallery.py regions IMG out.png` to see the regions.
 * **`detect.py`** (stage 3) runs [MegaDetector](https://github.com/agentmorris/MegaDetector),
   a camera-trap model that finds animals, people and vehicles. It runs on two
   kinds of candidate frame:
@@ -66,17 +82,28 @@ in `known_good.txt` (`--since`/`--until` covering them all is easiest).
   - each day's top 5 aesthetic frames, to catch animals standing still, which
     change detection can't see.
 
-  `--known known_good.txt` also runs every known-good frame. `--all` runs
+  A box that recurs in the same place in frames an hour or more apart is
+  marked `static` and ignored. This is scenery the model mistakes for an
+  animal, such as the stump at the left edge.
+
+  `--known labels.txt` also runs every labelled frame. `--all` runs
   every daylight frame, which is slow but calibrates the motion hint.
   `--model` picks another MegaDetector version, e.g. `MDV1000-sorrel` for
   speed.
 * **`sun.py`** gives the sun's elevation for each timestamp. This separates
   night, twilight and day without looking at pixels.
 * **`score.py`** is the part to iterate on. It combines weighted components:
-  `light`, `sunset`, `colorful`, `alpenglow`, `golden`, `snowcap`, `snow`,
-  `clouds`, `contrast`, `animal` (detector), `motion` (an unconfirmed change,
-  only a hint), and penalties `dark` and `fog`. A cloud on the peak is not
-  penalised, and textured overcast scores through `clouds` and `contrast`.
+  `light` (sun near the horizon), `sunset` and `colorful` (sky colour),
+  `alpenglow`, `golden` (low warm sun on the land), `sunlit` (crisp daytime
+  shadows), `drama` (textured clouds over sunlit land), `snowcap`, `snow`,
+  `clouds`, `contrast`, `animal` (detector), and `motion` (an unconfirmed
+  change, only a hint). `snowfall` is a bonus that scales with how good the
+  frame already is. Penalties are `dark`, `fog` (valley detail gone) and
+  `hidden` (no texture where the mountain should be). A cloud partly over the
+  peak costs little.
+
+  Snow on the peak is judged by texture, since snow lies in streaks on dark
+  rock. It is taken from the day's midday frames when there are any.
   Frames with the sun below -10°, or in IR night mode, are excluded. `rank` and
   `check` print each frame's components.
 * If you change what a metric *means*, bump `METRICS_VERSION` in `metrics.py`.
@@ -88,11 +115,15 @@ to share when tuning.
 
 ## Status / known gaps
 
-* Tuned on 23 known-good examples plus synthetic test days (night, IR, fog,
-  pasted-in animals). No real full day has been scored yet, so expect to
-  adjust thresholds once `check` runs on whole days.
-* Snow is hard to judge at twilight. `snowcap` and `snow` use the day's
-  midday frames when a day has them.
+* `check` on the 50 graded examples puts 271 of 273 pairs in order. The two
+  misses: 2022-10-16 18:35, a subtle pastel dusk whose light early-season
+  snowcap isn't detected at dusk, scores just under 2025-07-01 20:29 (mid).
+  And 2025-11-17 07:48 (low) scores a little below 06:43 (bad); both are
+  well under zero.
+* Snowfall is tested only on synthetic flakes. The real snowfall example is a
+  single frame, so it has no neighbours to compare against. A 10-minute
+  burst of real snowfall, ideally one with the mountain visible, would
+  calibrate `flick_land`.
 * The motion thresholds (`score.motion`) are uncalibrated. To calibrate, run
   `detect --all` on a few days, then compare `p_motion` against `det_animal`
   in `dump`.
