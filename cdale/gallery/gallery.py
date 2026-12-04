@@ -7,7 +7,7 @@ that are gitignored.
 
   gallery.py extract ROOT                 # slow: decode JPEGs, cache metrics per day
   gallery.py rank ROOT --per-day 5        # fast: score cached metrics, print picks
-  gallery.py check ROOT known_good.txt    # where do known-good frames rank in their day?
+  gallery.py check ROOT labels.txt        # do graded example frames score in order?
   gallery.py detect ROOT                  # optional, slow: animal detector on candidates
   gallery.py report ROOT --out out/       # HTML contact sheet of the picks
   gallery.py dump ROOT --day 2022-11-06   # all metrics for a day as CSV, for tuning
@@ -19,6 +19,7 @@ import argparse
 import html
 import os
 import re
+import signal
 import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime, timedelta
@@ -72,6 +73,11 @@ def timestamp(day, name):
     return d.replace(hour=hh, minute=mm, second=ss, tzinfo=TZ)
 
 
+def minute_of_day(name):
+    hh, mm, ss = (int(x) for x in TIME_RE.search(Path(name).stem).groups())
+    return hh * 60 + mm + ss / 60
+
+
 # --- cache -----------------------------------------------------------------
 
 def cache_path(cache, day):
@@ -99,19 +105,27 @@ def extract_day(day_dir, cache, lat, lon, force=False):
         if old and old['names'] == names and np.array_equal(old['sizes'], sizes):
             return day, len(names), 'cached'
     vecs, grays, keep = [], [], []
-    for f in files:
-        try:
-            v, g = metrics.image_metrics(f)
-        except Exception as e:  # truncated upload, etc.
-            print(f'  skip {f}: {e}', file=sys.stderr)
-            continue
-        vecs.append(v)
-        grays.append(g)
-        keep.append(f)
+
+    def bands():
+        # Streams 1/4-scale bands to flicker_series so only a few are in memory.
+        for f in files:
+            try:
+                v, g, hi = metrics.image_metrics(f)
+            except Exception as e:  # truncated upload, etc.
+                print(f'  skip {f}: {e}', file=sys.stderr)
+                continue
+            vecs.append(v)
+            grays.append(g)
+            keep.append(f)
+            yield minute_of_day(f.name), hi
+
+    flick = metrics.flicker_series(bands())
     m = np.stack(vecs) if vecs else np.zeros((0, len(metrics.COLUMNS)), np.float32)
     if len(grays):
         c = metrics.COL['chg_max']
-        m[:, c:c + 6] = metrics.change_metrics(grays)
+        m[:, c:c + 6] = metrics.change_metrics(grays, [minute_of_day(f.name) for f in keep])
+        c = metrics.COL['flick_sky']
+        m[:, c:c + 2] = flick
     Path(cache).mkdir(parents=True, exist_ok=True)
     tmp = cache_path(cache, day).with_suffix('.tmp.npz')
     np.savez_compressed(
@@ -163,7 +177,8 @@ class Scored:
     def describe(self, i):
         s = ' '.join(f'{k}={v[i]:.2f}' for k, v in self.parts.items() if abs(v[i]) >= 0.005)
         if self.det is not None and self.det['checked'][i]:
-            found = [f"{d['label']}:{d['conf']:.2f}" for d in self.det['boxes'][i] if d['conf'] >= 0.2]
+            found = [f"{d['label']}:{d['conf']:.2f}{'(static)' if d.get('static') else ''}"
+                     for d in self.det['boxes'][i] if d['conf'] >= 0.2]
             s += f"  [det {' '.join(found) or 'none'}]"
         return s
 
@@ -216,44 +231,94 @@ def cmd_rank(args):
         print(f'{S.total[i]:6.2f}  {S.days[i]}/{S.names[i]}  elev={S.elev[i]:5.1f}  {S.describe(i)}')
 
 
+GRADES = {'good': 3, 'mid': 2, 'low': 1, 'bad': 0, 'never': -1}
+
+
+def read_labels(path):
+    """{(day, name): grade} from a labels file; a line without a grade is 'good'."""
+    labels = {}
+    for line in Path(path).read_text().splitlines():
+        line = line.split('#', 1)[0].split()
+        if not line:
+            continue
+        grade = line[1] if len(line) > 1 else 'good'
+        if grade not in GRADES:
+            sys.exit(f'{path}: unknown grade {grade!r} (use {", ".join(GRADES)})')
+        d, n = line[0].split('/', 1)
+        labels[(d, n)] = grade
+    return labels
+
+
 def read_known(path):
     wanted = {}
-    for line in Path(path).read_text().splitlines():
-        line = line.split('#', 1)[0].strip()
-        if line:
-            d, n = line.split('/', 1)
-            wanted.setdefault(d, set()).add(n)
+    for d, n in read_labels(path):
+        wanted.setdefault(d, set()).add(n)
     return wanted
 
 
 def cmd_check(args):
-    """For each known-good frame, report its rank among all frames of its day."""
-    wanted = read_known(args.known)
-    args.day = set(wanted)
+    """Score labelled frames and report everything that comes out of order.
+
+    * 'never' frames must be excluded (score < 0).
+    * Every pair of frames with different grades should score in grade order
+      (across days too: scores are absolute).
+    * 'good' frames should be among the picks of their day.
+    """
+    labels = read_labels(args.labels)
+    args.day = {d for d, _ in labels}
     S = scored(args)
+    row = {(d, n): i for i, (d, n) in enumerate(zip(S.days, S.names))}
+    picks = set(pick(S.days, S.ts, S.total, args.per_day, args.gap, args.min_score))
     by_day = {}
     for i, d in enumerate(S.days):
         by_day.setdefault(d, []).append(i)
-    picks = set(pick(S.days, S.ts, S.total, args.per_day, args.gap, args.min_score))
-    hits = n = 0
-    for d in sorted(wanted):
-        idx = sorted(by_day.get(d, []), key=lambda i: -S.total[i])
-        rank = {S.names[i]: r + 1 for r, i in enumerate(idx)}
-        for name in sorted(wanted[d]):
-            n += 1
-            if name not in rank:
-                print(f'  ??  {d}/{name}: not in cache (missing file or day not extracted)')
-                continue
-            i = next(i for i in idx if S.names[i] == name)
-            hit = i in picks
-            hits += hit
-            print(f'{"HIT " if hit else "miss"} {d}/{name}  rank {rank[name]:4d}/{len(idx):<4d} '
-                  f'score={S.total[i]:.2f} elev={S.elev[i]:5.1f}  {S.describe(i)}')
-            if not hit and args.verbose:
-                for j in [j for j in idx if j in picks]:
-                    print(f'       picked instead: {S.names[j]} score={S.total[j]:.2f}  {S.describe(j)}')
-    print(f'\n{hits}/{n} known-good frames are in the top {args.per_day} picks of their day '
-          f'(gap {args.gap} min)')
+    rank = {}
+    for d, idx in by_day.items():
+        for r, i in enumerate(sorted(idx, key=lambda i: -S.total[i])):
+            rank[i] = (r + 1, len(idx))
+
+    found = [(k, g, row[k]) for k, g in labels.items() if k in row]
+    for k in sorted(set(labels) - set(row)):
+        print(f'  ??   {k[0]}/{k[1]}: not in cache (missing file or day not extracted)')
+    problems = []
+    print(f'{"grade":6} {"score":>6} {"day rank":>9}  frame')
+    for k, g, i in sorted(found, key=lambda x: (-GRADES[x[1]], -S.total[x[2]])):
+        flag = ''
+        if g == 'never' and S.total[i] >= 0:
+            flag = '  <-- should be excluded'
+            problems.append(f'not excluded: {k[0]}/{k[1]}')
+        elif g == 'good' and not any(S.days[j] == S.days[i] and abs(S.ts[j] - S.ts[i]) < timedelta(minutes=args.gap)
+                                     for j in picks):
+            flag = f'  <-- no pick within {args.gap} min (top {args.per_day}/day)'
+        r, n = rank[i]
+        print(f'{g:6} {S.total[i]:6.2f} {r:4d}/{n:<4d}  {k[0]}/{k[1]}  {S.describe(i)}{flag}')
+
+    graded = [(GRADES[g], S.total[i], k) for k, g, i in found if g != 'never']
+    pairs = bad = 0
+    worst = []
+    for ga, sa, ka in graded:
+        for gb, sb, kb in graded:
+            if ga > gb:
+                pairs += 1
+                if sa <= sb:
+                    bad += 1
+                    worst.append((sb - sa, ka, sa, kb, sb))
+    worst.sort(reverse=True)
+    if worst:
+        print(f'\nout of order (higher grade scored lower), worst first:')
+        for gap, ka, sa, kb, sb in worst[:args.show]:
+            print(f'  {labels[ka]:4} {ka[0]}/{ka[1]} {sa:5.2f}  <=  {labels[kb]:4} {kb[0]}/{kb[1]} {sb:5.2f}')
+        if len(worst) > args.show:
+            print(f'  ... {len(worst) - args.show} more')
+    good = [i for k, g, i in found if g == 'good']
+    gap = timedelta(minutes=args.gap)
+    covered = sum(any(S.days[j] == S.days[i] and abs(S.ts[j] - S.ts[i]) < gap for j in picks) for i in good)
+    print(f'\npairs in grade order: {pairs - bad}/{pairs}'
+          f'   good moments picked: {covered}/{len(good)} (a pick within {args.gap} min; top {args.per_day}/day)'
+          f'   never excluded: {sum(S.total[i] < 0 for k, g, i in found if g == "never")}'
+          f'/{sum(g == "never" for k, g, i in found)}')
+    for p in problems:
+        print('  ' + p)
 
 
 def cmd_dump(args):
@@ -338,7 +403,7 @@ def cmd_report(args):
         boxes = ''
         if S.det['checked'][i]:
             for d in S.det['boxes'][i]:
-                if d['conf'] < 0.2:
+                if d['conf'] < 0.2 or d.get('static'):
                     continue
                 x, y, w, h = (v * 100 for v in d['bbox'])
                 boxes += (f'<span class="box" style="left:{x:.2f}%;top:{y:.2f}%;width:{w:.2f}%;'
@@ -372,6 +437,8 @@ def cmd_regions(args):
 
 
 def main():
+    if hasattr(signal, 'SIGPIPE'):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)   # quiet `| head`
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest='cmd', required=True)
 
@@ -406,9 +473,10 @@ def main():
     picking(sp, per_day=0)
     sp.set_defaults(fn=cmd_rank)
 
-    sp = sub.add_parser('check', help='rank known-good frames within their whole day')
+    sp = sub.add_parser('check', help='score graded example frames and report ordering problems')
     common(sp)
-    sp.add_argument('known', help='file of YYYY-MM-DD/HH-MM-SS.jpg lines')
+    sp.add_argument('labels', help='file of "YYYY-MM-DD/HH-MM-SS.jpg GRADE" lines (see labels.txt)')
+    sp.add_argument('--show', type=int, default=15, help='out-of-order pairs to list (default: %(default)s)')
     sp.add_argument('-v', '--verbose', action='store_true', help='show what was picked instead of misses')
     picking(sp)
     sp.set_defaults(fn=cmd_check)
@@ -420,7 +488,7 @@ def main():
     sp.add_argument('--gap', type=int, default=10, help='min minutes between those top frames')
     sp.add_argument('--motion', type=float, default=0.2,
                     help='check frames whose motion hint is at least this, 0..1 (default: %(default)s)')
-    sp.add_argument('--known', help='also check every frame listed in this known-good file')
+    sp.add_argument('--known', help='also check every frame listed in this labels file')
     sp.add_argument('--all', action='store_true',
                     help='check every non-night frame (slow; for calibrating the motion hint)')
     sp.add_argument('--cpu', action='store_true', help='force CPU even if a GPU is available')

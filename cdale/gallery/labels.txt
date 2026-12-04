@@ -1,0 +1,53 @@
+# Graded example frames: PATH GRADE  # why
+# PATH is YYYY-MM-DD/HH-MM-SS.jpg under the image root (file-name time is
+# true local time; the camera's on-screen clock ignores DST).
+# GRADE: good > mid > low > bad, or never (must be excluded: night, IR).
+# `gallery.py check ROOT labels.txt` reports frames that come out of order.
+
+# --- 2022-2024 examples: all good -------------------------------------------
+2022-10-16/18-35-16.jpg    good   # pink band over the peak at dusk
+2022-11-05/16-48-16.jpg    good   # storm clouds, fresh snowcap, sunlit meadow
+2022-11-06/16-53-16.jpg    good   # gold and pink clouds at sunset
+2022-11-06/17-06-16.jpg    good   # pink cloud bank at dusk
+2022-11-07/06-53-16.jpg    good   # cloud cap on the peak lit gold at sunrise
+2022-11-07/07-08-16.jpg    good   # golden light on the meadow and hills
+2022-11-09/06-33-16.jpg    good   # bright orange sunrise band
+2022-11-10/16-55-16.jpg    good   # orange clouds, dusting of snow
+2022-11-12/17-04-16.jpg    good   # soft pink horizon at dusk
+2022-11-13/06-43-16.jpg    good   # lenticular cloud on the peak at dawn
+2022-12-09/07-16-16.jpg    good   # orange sunrise over fresh snow
+2022-12-21/07-36-16.jpg    good   # gold clouds, valley fog, snow
+2022-12-23/16-49-16.jpg    good   # pink and gold sky over snow
+2023-03-02/17-59-17.jpg    good   # pink clouds, snow on the ground
+2023-03-06/06-24-16.jpg    good   # banded pink/teal lenticulars at dawn
+2023-03-08/06-24-16.jpg    good   # pink cirrus at dawn over snow
+2023-10-27/18-07-16.jpg    good   # gold-lit altocumulus at sunset
+2024-02-18/06-56-16.jpg    good   # gold sunrise clouds
+2024-06-24/20-37-16.jpg    good   # alpenglow on the peak at sunset
+2024-09-16/06-50-16.jpg    good   # golden sunrise clouds over the peak
+2024-11-15/06-36-16.jpg    good   # orange/pink sunrise
+2024-11-22/16-55-16.jpg    good   # orange sunset glow
+2024-11-23/06-42-16.jpg    good   # pink/orange sunrise
+
+# --- 2025-07-01, one summer day ---------------------------------------------
+2025-07-01/20-11-16.jpg    good   # alpenglow on the mountain, interesting clouds
+2025-07-01/20-12-16.jpg    good   # alpenglow on the mountain, interesting clouds
+2025-07-01/20-13-16.jpg    good   # alpenglow on the mountain, interesting clouds
+2025-07-01/20-14-16.jpg    good   # alpenglow on the mountain, interesting clouds
+2025-07-01/20-15-16.jpg    good   # alpenglow on the mountain, interesting clouds
+2025-07-01/20-16-16.jpg    good   # alpenglow on the mountain, interesting clouds
+2025-07-01/20-17-16.jpg    good   # alpenglow on the mountain, interesting clouds
+2025-07-01/12-43-16.jpg    good   # impressive high-contrast clouds
+2025-07-01/07-04-16.jpg    mid    # meadow lit by low morning sun, long shadows; sky/mountain plain
+2025-07-01/20-29-16.jpg    mid    # some sunset glow starting on the clouds
+2025-07-01/14-11-16.jpg    low    # flat cloudy sky
+2025-07-01/09-14-16.jpg    low    # boring
+2025-07-01/18-48-16.jpg    low    # neither mountain nor foreground sunlit
+2025-07-01/23-59-16.jpg    never  # deep night (IR)
+
+# --- other days ----------------------------------------------------------------
+2025-11-12/06-38-16.jpg    good   # really nice sky colours
+2025-11-17/07-48-16.jpg    low    # snow falling, but nothing else going on
+2025-11-17/09-08-16.jpg    low    # dull clouds hiding most of the mountain
+2025-11-17/06-43-16.jpg    bad    # valley clouded in
+2025-08-03/05-41-16.jpg    never  # camera in night-vision (IR) mode

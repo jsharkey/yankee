@@ -18,16 +18,23 @@ WEIGHTS = {
     'colorful': 1.0,   # overall sky colourfulness
     'alpenglow': 1.5,  # warm light on the summit
     'golden': 0.7,     # warm low sun on the meadow
-    'snowcap': 0.5,    # snow on the peak, visible (not fogged in)
+    'sunlit': 0.5,     # direct sun on the land (crisp shadows), daytime
+    'drama': 1.5,      # textured clouds while the land is sunlit
+    'snowcap': 1.0,    # snow on the peak, visible (not fogged in)
     'snow': 0.5,       # snow on the ground
+    'snowfall': 1.0,   # flakes falling, only as a bonus on an already good frame
     'clouds': 1.0,     # structure in the sky rather than flat blue/grey
     'contrast': 0.7,   # tonal range: storm light works without any colour
     'animal': 2.5,     # detector (gallery.py detect) found an animal
     'motion': 0.5,     # compact change vs neighbouring frames, not yet run
                        # through the detector: a hint only
     'dark': -1.5,      # underexposed
-    'fog': -2.0,       # whole valley fogged in (a cloud on the peak is fine)
+    'fog': -2.0,       # whole valley fogged in
+    'hidden': -2.5,    # mountain hidden by cloud (partly covered is fine)
 }
+
+# Snowfall only adds to frames whose other positives reach this range.
+SNOWFALL_BASE = (2.5, 4.5)
 
 # Detector confidence -> 0..1 for the 'animal' component.
 ANIMAL_CONF = (0.20, 0.70)
@@ -93,10 +100,24 @@ def score(m, elev, am, days, det=None):
     parts['alpenglow'] = ramp(g('peak_warm'), 0.03, 0.20)
     # Sunlit hills in the middle distance; the foreground alone is fooled by
     # brown dirt, so there it must also be bright.
+    # Only with a low sun: at midday dry summer grass is "warm" too.
     parts['golden'] = np.maximum(ramp(g('mid_warm'), 0.05, 0.35),
-                                 ramp(g('fg_warm') * g('fg_l'), 0.12, 0.35))
-    parts['snowcap'] = ramp(day_level(g('cap_rel'), days, elev), 0.15, 0.27)
-    parts['snow'] = ramp(day_level(g('fg_white'), days, elev), 0.03, 0.30)
+                                 ramp(g('fg_warm') * g('fg_l'), 0.12, 0.35)) * ramp(elev, 25, 15)
+    # Direct sun on the meadow makes crisp shadows and texture; under cloud
+    # shade or in twilight the foreground goes soft.
+    sunlit = ramp(g('fg_grad'), 3.0, 5.5) * ramp(elev, 2, 8)
+    parts['sunlit'] = sunlit
+    parts['drama'] = ramp(g('sky_grad'), 1.5, 3.0) * sunlit
+    # How much of the mountain shows: texture on the snowcap face. Hidden
+    # ~0.005, mostly hidden ~0.02, visible even in flat haze 0.02+.
+    visible = ramp(g('cap_std'), 0.006, 0.03)
+    parts['hidden'] = 1 - visible
+    # Snow lies in streaks on dark rock, so a snowy face is strongly textured
+    # (0.065-0.14) while bare summer rock stays under ~0.05 at any sun angle.
+    # Brightness alone can't tell: bare rock in sun is as bright as dim snow.
+    parts['snowcap'] = ramp(day_level(g('cap_std'), days, elev), 0.045, 0.09) * visible
+    # Bright dry dirt and grass in summer reach ~0.06; snow cover is 0.1+.
+    parts['snow'] = ramp(day_level(g('fg_white'), days, elev), 0.08, 0.30)
     # Clouds: large-scale light/dark variation plus fine structure. Overcast
     # with texture counts; a flat grey lid and a cloudless sky don't.
     parts['clouds'] = 0.5 * ramp(g('sky_std'), 0.04, 0.14) + 0.5 * ramp(g('sky_grad'), 1.0, 3.0)
@@ -117,6 +138,14 @@ def score(m, elev, am, days, det=None):
     for k in parts:
         parts[k] = parts[k] * WEIGHTS[k]
         total += parts[k]
+
+
+    # Falling snow: flakes flicker over the land between frames (the sky
+    # flickers with moving clouds, so it isn't used). On its own it's just a
+    # grey day, so it scales with how good the frame already is.
+    parts['snowfall'] = (ramp(g('flick_land'), 7, 15) * ramp(total, *SNOWFALL_BASE)
+                         * WEIGHTS['snowfall'])
+    total += parts['snowfall']
 
     night = (elev < NIGHT_ELEV) | ((g('gray_frac') > IR_GRAY_FRAC) & (elev < IR_MAX_ELEV))
     total[night] = -1.0

@@ -22,6 +22,10 @@ DEFAULT_MODEL = 'MDV5A'
 MIN_CONF = 0.10        # keep detections down to this; scoring decides what counts
 CROP_FRAC = 0.40       # zoom window around a change, as a fraction of frame width
 LABELS = {'1': 'animal', '2': 'person', '3': 'vehicle'}
+# A box seen in the same place in frames this far apart is scenery (a stump
+# the model likes), not an animal.
+STATIC_IOU = 0.5
+STATIC_SPAN_MIN = 60
 
 
 def det_path(cache, day):
@@ -41,23 +45,48 @@ def save_day(cache, day, data):
     os.replace(tmp, p)
 
 
+def _minutes(day, name):
+    from datetime import date
+    hh, mm = int(name[0:2]), int(name[3:5])
+    return date.fromisoformat(day).toordinal() * 1440 + hh * 60 + mm
+
+
+def mark_static(results):
+    """Flag detections that recur in the same place over a long time span.
+
+    results: list of (minutes, [det, ...]). Sets det['static'] = True on any
+    detection with a same-label, overlapping box in a frame at least
+    STATIC_SPAN_MIN minutes away.
+    """
+    flat = [(t, d) for t, dets in results for d in dets]
+    for t, d in flat:
+        d['static'] = any(e is not d and e['label'] == d['label'] and abs(u - t) >= STATIC_SPAN_MIN
+                          and _iou(e['bbox'], d['bbox']) >= STATIC_IOU for u, e in flat)
+
+
 def arrays(cache, days, names, model):
-    """Per-row detector results for scoring: checked flag, max conf per label, boxes."""
+    """Per-row detector results for scoring: checked flag, max conf per label, boxes.
+
+    Static detections (see mark_static) are kept in 'boxes' but don't count.
+    All cached results of the loaded days are used to judge what is static.
+    """
     n = len(names)
     out = {'checked': np.zeros(n, bool), 'boxes': [[] for _ in range(n)]}
     for lab in LABELS.values():
         out[lab] = np.zeros(n, np.float32)
-    loaded = {}
+    loaded = {d: load_day(cache, d) for d in set(days)}
+    everything = [(_minutes(d, name), r[model]) for d, data in loaded.items()
+                  for name, r in data.items() if model in r]
+    mark_static(everything)
     for i, (d, name) in enumerate(zip(days, names)):
-        if d not in loaded:
-            loaded[d] = load_day(cache, d)
         r = loaded[d].get(name, {}).get(model)
         if r is None:
             continue
         out['checked'][i] = True
         out['boxes'][i] = r
         for det in r:
-            out[det['label']][i] = max(out[det['label']][i], det['conf'])
+            if not det.get('static'):
+                out[det['label']][i] = max(out[det['label']][i], det['conf'])
     return out
 
 
