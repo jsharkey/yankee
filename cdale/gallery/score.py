@@ -11,29 +11,31 @@ import metrics
 from metrics import COL
 
 # Frames below this are never picked.
-MIN_SCORE = 2.0
+MIN_SCORE = 3.0
 
 # Two picks on one day must be separated by a dip in score at least this deep;
 # otherwise they are one moment and only its best frame is picked.
 PROMINENCE = 1.0
 
 WEIGHTS = {
-    'light': 1.0,      # sun near the horizon: blue hour / golden hour
-    'sunset': 3.0,     # warm (red/orange/pink/gold) sky: the main event
-    'colorful': 1.5,   # overall sky colourfulness
-    'alpenglow': 0.8,  # warm light on the summit (common on any clear dawn/dusk)
-    'golden': 0.7,     # warm low sun on the meadow
-    'sunlit': 0.5,     # direct sun on the land (crisp shadows), daytime
-    'drama': 1.5,      # textured clouds while the land is sunlit
+    'light': 0.6,      # sun near the horizon: blue hour / golden hour
+    'sunset': 4.0,     # warm (red/orange/pink/gold) sky: the main event
+    'colorful': 2.0,   # overall sky colourfulness
+    'alpenglow': 0.6,  # warm light on the summit (common on any clear dawn/dusk)
+    'golden': 0.5,     # warm low sun on the meadow
+    'sunlit': 0.3,     # direct sun on the land (crisp shadows), daytime
+    'drama': 0.8,      # textured clouds while the land is sunlit
     'snowcap': 1.0,    # snow on the peak, visible (not fogged in)
+    'snowlight': 1.0,  # snowcapped peak in dawn/dusk light (pastel skies too)
     'snow': 0.5,       # snow on the ground
-    'clouds': 1.0,     # structure in the sky rather than flat blue/grey
-    'contrast': 0.7,   # daytime tonal range: storm light works without any colour
+    'clouds': 0.3,     # structure in the sky rather than flat blue/grey
+    'litclouds': 1.2,  # textured clouds while the sun is low enough to light them warmly
+    'contrast': 0.3,   # daytime tonal range: storm light works without any colour
     'animal': 2.5,     # detector (gallery.py detect) found an animal
     'motion': 0.5,     # compact change vs neighbouring frames, not yet run
                        # through the detector: a hint only
     'driveway': -2.0,  # vehicle parked or person/vehicle moving on the gravel
-    'flare': -1.5,     # lens flare: red ghost over the land, or glow up the left edge
+    'flare': -2.0,     # lens flare: red ghost over the land, or glow up the left edge
     'dark': -1.5,      # underexposed
     'fog': -2.0,       # whole valley fogged in
     'hidden': -2.5,    # mountain hidden by cloud (partly covered is fine)
@@ -197,9 +199,13 @@ def score(m, elev, am, days, det=None, minutes=None):
     parts['light'] = np.minimum(ramp(elev, NIGHT_ELEV, -5), ramp(elev, 15, 5))
     # Ceilings set high enough that the most vivid frame of a sunrise still
     # outscores its paler neighbours.
+    # Only with a low sun: by day, sunlit cream/yellow clouds read as "warm"
+    # and a blue sky with white clouds as "colourful" (reviews rated those
+    # low); every sunset-coloured sky rated well had the sun below ~9 deg.
+    low_sun = ramp(elev, 14, 8)
     parts['sunset'] = np.maximum(ramp(g('sky_warm'), 0.02, 0.30),
-                                 ramp(g('sky_hi_warm'), 0.02, 0.30))
-    parts['colorful'] = ramp(g('sky_colorful'), 25, 70)
+                                 ramp(g('sky_hi_warm'), 0.02, 0.30)) * low_sun
+    parts['colorful'] = ramp(g('sky_colorful'), 25, 70) * low_sun
     # A warm-lit peak shows up on nearly every clear sunrise/sunset
     # (peak_warm 0.3-0.8), so it's a modest bonus rather than a highlight.
     parts['alpenglow'] = ramp(g('peak_warm'), 0.05, 0.40)
@@ -224,6 +230,9 @@ def score(m, elev, am, days, det=None, minutes=None):
     # (0.065-0.14) while bare summer rock stays under ~0.05 at any sun angle.
     # Brightness alone can't tell: bare rock in sun is as bright as dim snow.
     parts['snowcap'] = ramp(day_level(g('cap_std'), days, elev), 0.045, 0.09) * visible
+    # A snowy peak at dawn/dusk is the classic shot even when the sky's
+    # colour is too pale for 'sunset' to see.
+    parts['snowlight'] = parts['snowcap'] * np.maximum(parts['light'], ramp(elev, 12, 6))
     # Bright dry dirt and grass in summer reach ~0.06; snow cover is 0.1+.
     parts['snow'] = ramp(day_level(g('fg_white'), days, elev), 0.08, 0.30)
     # Clouds: large-scale light/dark variation plus fine structure. Overcast
@@ -231,6 +240,11 @@ def score(m, elev, am, days, det=None, minutes=None):
     # Measured as texture: a clear twilight sky has a large smooth gradient
     # (high std) but no texture (sky_grad ~1.05); clouds give 1.2-3.6.
     parts['clouds'] = ramp(g('sky_grad'), 1.1, 3.0)
+    # Reviews: a clear golden hour is ordinary; clouds to catch the light
+    # are what make it.
+    # Lit from below by a sun a few degrees up; after sunset they go grey
+    # unless they glow, which 'sunset' already rewards.
+    parts['litclouds'] = parts['clouds'] * np.minimum(ramp(elev, -2, 3), ramp(elev, 15, 6))
     # Twilight silhouettes always have high contrast, so it only counts by day.
     parts['contrast'] = ramp(g('std_l'), 0.12, 0.25) * ramp(elev, 0, 5)
     if det is not None:
@@ -248,8 +262,11 @@ def score(m, elev, am, days, det=None, minutes=None):
     # Red ghost: no landscape colour here is that red (0 on clean frames,
     # ~0.01 with flare). Edge glow: the dark tree at the left edge lit up to
     # twice the foreground's brightness (clean frames stay under ~1.1).
-    parts['flare'] = np.maximum(ramp(g('flare_red'), 0.002, 0.006),
-                                ramp(g('flare_edge'), 1.25, 1.6)) * ramp(elev, -2, 0)
+    # Midday ghost: a soft reddish disc over the meadow (clean frames <= 0.31,
+    # flared 0.42+); only with a high sun, since low sun reddens everything.
+    blob = ramp(g('flare_blob'), 0.33, 0.42) * ramp(elev, 10, 16)
+    parts['flare'] = np.maximum(np.maximum(ramp(g('flare_red'), 0.002, 0.006),
+                                           ramp(g('flare_edge'), 1.25, 1.6)) * ramp(elev, -2, 0), blob)
     parts['dark'] = ramp(g('mean_l'), 0.15, 0.06)
     # Fog flattens the valley's detail. Both cameras stay well above 1.5 on
     # clear frames (the 2024 camera is softer: ~2.3+, vs ~3+ in 2022).

@@ -10,7 +10,7 @@ for any day whose stored version differs.
 import numpy as np
 from PIL import Image
 
-METRICS_VERSION = 5
+METRICS_VERSION = 6
 
 # Working resolution. Both camera resolutions seen so far (2560x1440 and
 # 2688x1520) are ~16:9, and JPEG draft mode decodes at 1/8 scale almost free.
@@ -46,8 +46,10 @@ DRV_BOX = (0.10, 0.68, 1.00, 0.98)
 DRV_GRID = (18, 6)   # columns, rows
 
 # Lens flare: the sun in or just out of frame puts a red ghost over the land,
-# or a bright glow up the left edge.
+# or a bright glow up the left edge. Around midday the ghost is a fainter,
+# soft reddish disc over the meadow (FLARE_BLOB).
 FLARE_LAND = (0.10, 0.45, 0.90, 0.80)
+FLARE_BLOB = (0.10, 0.45, 0.90, 0.85)
 FLARE_EDGE = (0.00, 0.35, 0.05, 0.90)
 
 # Hue histogram bins (12 x 30 degrees), saturation-weighted, for the sky.
@@ -109,7 +111,7 @@ def columns():
     # chg_spread: how scattered the changed blocks are (frame fractions);
     # an animal is one cluster, wind in the trees is everywhere.
     cols += ['chg_max', 'chg_frac', 'chg_blocks', 'chg_x', 'chg_y', 'chg_spread']
-    cols += ['flare_red', 'flare_edge']
+    cols += ['flare_red', 'flare_edge', 'flare_blob']
     cols += [f'drv{i}' for i in range(len(DRV_BLOCKS))]
     return cols
 
@@ -152,6 +154,21 @@ def _warm_mask(hsv):
 def _white_mask(hsv):
     """Snow-ish: bright and unsaturated (dawn snow is bluish, so allow some s)."""
     return (hsv[..., 1] < 0.40) & (hsv[..., 2] > 0.42)
+
+
+def _red_blob(rgb, block=8):
+    """How much the reddest ~16 px patch stands out from the region's median.
+
+    Redness is red minus the larger of green and blue, relative to
+    brightness, so a faint red disc over green sagebrush counts. Low warm sun
+    makes the whole land red too; scoring only uses this with a high sun.
+    """
+    lum = np.maximum(rgb.mean(axis=2), 0.05)
+    red = (rgb[..., 0] - np.maximum(rgb[..., 1], rgb[..., 2])) / lum
+    h, w = red.shape[0] // block * block, red.shape[1] // block * block
+    b = red[:h, :w].reshape(h // block, block, w // block, block).mean(axis=(1, 3))
+    win = (b[:-1, :-1] + b[1:, :-1] + b[:-1, 1:] + b[1:, 1:]) / 4
+    return float(win.max() - np.median(b))
 
 
 def _sharpness(gray):
@@ -220,6 +237,7 @@ def image_metrics(path):
     h, v = hsv[..., 0], hsv[..., 2]
     red = ((h < 0.03) | (h > 0.94)) & (s > 0.45) & (v > 0.35)
     out['flare_red'] = float(red[_frac_box(FLARE_LAND)].mean())
+    out['flare_blob'] = _red_blob(rgb[_frac_box(FLARE_BLOB)])
     out['flare_edge'] = float(gray[_frac_box(FLARE_EDGE)].mean() / max(np.median(gray[_box('fg')]), 1e-3))
 
     # Driveway signature: block means relative to the driveway median.

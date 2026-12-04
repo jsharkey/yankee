@@ -45,11 +45,10 @@
   <img id="img" alt="">
   <div id="rated"></div>
   <div id="legend">
-    <kbd>5</kbd> wow, absolutely amazing<br>
-    <kbd>4</kbd> good, belongs in the gallery<br>
-    <kbd>3</kbd> meh: some good things, wouldn't make the cut<br>
-    <kbd>2</kbd> weak<br>
-    <kbd>1</kbd> unremarkable, shouldn't have been picked<br>
+    <kbd>4</kbd> wow, I like this<br>
+    <kbd>3</kbd> has some interesting parts<br>
+    <kbd>2</kbd> not very interesting<br>
+    <span style="color:#888"><kbd>5</kbd> exceptional &nbsp; <kbd>1</kbd> bad / broken (rarely needed)</span><br>
     <span style="color:#888">Enter: save &amp; next unrated &nbsp; &uarr;/&darr;: prev/next unrated<br>
     Shift+&uarr;/&darr;: every photo, to change a rating &nbsp; Ctrl+S: save zip<br>
     F: fullscreen &nbsp; ?: hide this (with an empty field)</span>
@@ -69,7 +68,7 @@
 
 <script>
 'use strict';
-const TIERS = {1: 'unremarkable', 2: 'weak', 3: 'meh', 4: 'good', 5: 'wow'};
+const TIERS = {1: 'bad', 2: 'not very interesting', 3: 'some interesting parts', 4: 'wow, I like this', 5: 'exceptional'};
 const PHOTO_W = 1024, PHOTO_Q = 0.8;
 const $ = id => document.getElementById(id);
 

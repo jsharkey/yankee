@@ -356,11 +356,21 @@ def cmd_rank(args):
 GRADES = {'good': 3, 'mid': 2, 'low': 1, 'bad': 0, 'never': -1}
 
 
-def read_labels(path):
-    """{(day, name): grade} from a labels file; a line without a grade is 'good'."""
+def read_labels(path, sections=None):
+    """{(day, name): grade} from a labels file; a line without a grade is 'good'.
+
+    A line "[name]" starts a section: grades from separate grading passes
+    aren't on the same scale, so `check` only compares frames within one
+    section. sections, if given, is filled with {(day, name): section}.
+    """
     labels = {}
+    section = ''
     for line in Path(path).read_text().splitlines():
-        line = line.split('#', 1)[0].split()
+        line = line.split('#', 1)[0].strip()
+        if line.startswith('[') and line.endswith(']'):
+            section = line[1:-1].strip()
+            continue
+        line = line.split()
         if not line:
             continue
         grade = line[1] if len(line) > 1 else 'good'
@@ -368,6 +378,8 @@ def read_labels(path):
             sys.exit(f'{path}: unknown grade {grade!r} (use {", ".join(GRADES)})')
         d, n = line[0].split('/', 1)
         labels[(d, n)] = grade
+        if sections is not None:
+            sections[(d, n)] = section
     return labels
 
 
@@ -386,7 +398,8 @@ def cmd_check(args):
       (across days too: scores are absolute).
     * 'good' frames should be among the picks of their day.
     """
-    labels = read_labels(args.labels)
+    section = {}
+    labels = read_labels(args.labels, section)
     args.day = {d for d, _ in labels}
     S = scored(args)
     row = {(d, n): i for i, (d, n) in enumerate(zip(S.days, S.names))}
@@ -418,13 +431,18 @@ def cmd_check(args):
     graded = [(GRADES[g], S.total[i], k) for k, g, i in found if g != 'never']
     pairs = bad = 0
     worst = []
+    per = {}
     for ga, sa, ka in graded:
         for gb, sb, kb in graded:
-            if ga > gb:
+            if ga > gb and section[ka] == section[kb]:
                 pairs += 1
+                c = per.setdefault(section[ka], [0, 0])
+                c[1] += 1
                 if sa <= sb:
                     bad += 1
                     worst.append((sb - sa, ka, sa, kb, sb))
+                else:
+                    c[0] += 1
     worst.sort(reverse=True)
     if worst:
         print(f'\nout of order (higher grade scored lower), worst first:')
@@ -435,6 +453,9 @@ def cmd_check(args):
     good = [i for k, g, i in found if g == 'good']
     gap = timedelta(minutes=args.gap)
     covered = sum(any(S.days[j] == S.days[i] and abs(S.ts[j] - S.ts[i]) < gap for j in picks) for i in good)
+    if len(per) > 1:
+        print('\npairs in order by section: ' + '   '.join(
+            f'{name or "(top)"} {ok}/{n}' for name, (ok, n) in per.items()))
     print(f'\npairs in grade order: {pairs - bad}/{pairs}'
           f'   good moments picked: {covered}/{len(good)} (a pick within {args.gap} min; top {args.per_day}/day)'
           f'   never excluded: {sum(S.total[i] < 0 for k, g, i in found if g == "never")}'
