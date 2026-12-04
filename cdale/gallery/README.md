@@ -63,9 +63,9 @@ rating and an optional note, then press Enter to go to the next:
 4 dramatic sunset colors
 ```
 
-5 = wow, 4 = good, belongs in the gallery, 3 = meh: some good things but
-wouldn't make the cut, 2 = weak, 1 = unremarkable, shouldn't have been
-picked. Rated photos drop out of the rotation: Enter and Up/Down only visit
+Use 4 = wow, I like this; 3 = has some interesting parts; 2 = not very
+interesting (5 and 1 are there for the rare exceptional or broken frame,
+e.g. a camera glitch). Rated photos drop out of the rotation: Enter and Up/Down only visit
 photos still unrated (wrapping around), so you can skim, rate what stands
 out, and keep going round until nothing is left. Shift+Up/Down steps through
 every photo, to change a rating. Ctrl+S saves. Ratings are kept in the browser, so choosing the same
@@ -107,6 +107,12 @@ frame's moment was picked (a pick within `--gap` minutes) and whether every
 `never` frame was excluded. Add frames whenever the picker gets something
 wrong; it is the regression test for tuning `score.py`.
 
+A line `[name]` starts a section. Grades from different passes aren't on the
+same scale (a "good" July alpenglow from one pass vs a "mid" vivid sunset from
+a review), so `check` only compares pairs within a section, and prints a
+count per section. Ratings from `review.html` go in their own section
+(4-5 good, 3 mid, 2 low).
+
 ## How it works
 
 * **`metrics.py`** (stage 1+2) measures brightness, contrast, saturation,
@@ -144,10 +150,12 @@ wrong; it is the regression test for tuning `score.py`.
 * **`sun.py`** gives the sun's elevation for each timestamp. This separates
   night, twilight and day without looking at pixels.
 * **`score.py`** is the part to iterate on. It combines weighted components:
-  `light` (sun near the horizon), `sunset` and `colorful` (sky colour),
-  `alpenglow`, `golden` (low warm sun on the land), `sunlit` (crisp daytime
-  shadows), `drama` (textured clouds over sunlit land), `snowcap`, `snow`,
-  `clouds`, `contrast`, `animal` (detector), and `motion` (an unconfirmed
+  `light` (sun near the horizon), `sunset` and `colorful` (sky colour, only
+  with the sun below ~10°), `alpenglow`, `golden` (low warm sun on the land),
+  `sunlit` (crisp daytime shadows), `drama` (textured clouds over sunlit
+  land), `snowcap`, `snowlight` (snowy peak at dawn/dusk), `snow`, `clouds`,
+  `litclouds` (clouds while the sun is low enough to light them),
+  `contrast`, `animal` (detector), and `motion` (an unconfirmed
   change, only a hint). Penalties are `dark`, `fog` (valley detail gone),
   `hidden` (no texture where the mountain should be), `flare` and
   `driveway`. A cloud partly over the peak costs little.
@@ -189,7 +197,7 @@ wrong; it is the regression test for tuning `score.py`.
   `--prominence` (default 1.0) merge into their higher neighbour. Each moment
   contributes only its single best raw frame. Moments are then ranked by
   score, limited by `--per-day` (0 = no limit) and `--min-score` (default
-  2.0; 3 gives a tighter gallery), and kept at least `--gap` minutes apart.
+  3.0), and kept at least `--gap` minutes apart.
   Gaps of more than 5 minutes in the frames break a day into separate series.
   The same view on different days is fine; each day is picked independently.
 
@@ -199,13 +207,16 @@ to share when tuning.
 
 ## Status / known gaps
 
-* `check` on the graded examples puts 272 of 273 pairs in order and picks
-  every good moment. The one miss: 2022-10-16 18:35, a subtle pastel dusk
-  whose light early-season snowcap isn't detected at dusk, scores 2.25, just
-  under 2025-07-01 20:29 (mid, 2.53).
-* Scale, from a month of autumn 2025: a plain clear dawn or dusk scores about
-  3; colourful skies, alpenglow with clouds, and storm light over a sunlit
-  meadow score 4-6.7. Picks with no per-day limit average about 3 a day.
+* Weights come from a review of 92 picks from 2025-10-15..11-14. Sky
+  colour at dawn/dusk is what made a 4 or 5; midday cloud texture, contrast
+  and sunlit shadows, which earlier weights favoured, were mostly 2s, and a
+  clear golden hour without clouds is a 2. `check` puts 263/265 of the
+  original examples and ~91% of the review pairs in order. The misses:
+  2025-07-01 12:43 (towering midday clouds, graded good) scores like the
+  fall midday skies rated 2, since texture can't tell them apart; and
+  2022-10-16 18:35, a faint pastel dusk.
+* Scale: rated 2 average ~1.8, 3 ~3.7, 4-5 ~5.4. With `--min-score 3`, all
+  4-5s and most 3s of the review are kept, and 4 of 66 2s.
 * The parked-vehicle check was tuned on only ~100 sample photos; on those it
   caught about half the vehicles, with rare small false hits on frames with
   strong tree shadows. `bundle` includes a few `driveway` and `flare` photos
