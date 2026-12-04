@@ -10,7 +10,7 @@ for any day whose stored version differs.
 import numpy as np
 from PIL import Image
 
-METRICS_VERSION = 1
+METRICS_VERSION = 2
 
 # Working resolution. Both camera resolutions seen so far (2560x1440 and
 # 2688x1520) are ~16:9, and JPEG draft mode decodes at 1/8 scale almost free.
@@ -50,10 +50,20 @@ def columns():
     for r in REGIONS:
         cols += [f'{r}_l', f'{r}_std', f'{r}_s', f'{r}_warm', f'{r}_colorful', f'{r}_white']
     cols += ['peak_contrast', 'peak_sharp', 'cap_rel']
+    # Texture (mean gradient) per region: cloud structure in the sky, and
+    # detail in the valley that fog wipes out. Measured at working res, where
+    # the two cameras' sharpness difference mostly disappears.
+    cols += [f'{r}_grad' for r in REGIONS]
+    # Sky that is cloud (grey/white) rather than blue or coloured.
+    cols += ['sky_cloud']
     cols += [f'sky_hue{i}' for i in range(HUE_BINS)]
     cols += [f'lum{i}' for i in range(LUM_BINS)]
     # Filled in per day by change_metrics(); 0 until then.
-    cols += ['chg_max', 'chg_frac', 'chg_blocks']
+    # chg_x/chg_y: centre of the strongest change, as frame fractions, so a
+    # detector can zoom in there.
+    # chg_spread: how scattered the changed blocks are (frame fractions);
+    # an animal is one cluster, wind in the trees is everywhere.
+    cols += ['chg_max', 'chg_frac', 'chg_blocks', 'chg_x', 'chg_y', 'chg_spread']
     return cols
 
 
@@ -135,6 +145,13 @@ def image_metrics(path):
     out['peak_contrast'] = float(np.percentile(pk, 95) - np.percentile(pk, 30))
     out['peak_sharp'] = _sharpness(pk)
     out['cap_rel'] = out['cap_l'] - out['mid_l']
+    gx = np.abs(np.diff(gray, axis=1))[:-1, :]
+    gy = np.abs(np.diff(gray, axis=0))[:, :-1]
+    grad = np.pad(gx + gy, ((0, 1), (0, 1)))
+    for r in REGIONS:
+        out[f'{r}_grad'] = grad[_box(r)].mean() * 100
+    sk = _box('sky')
+    out['sky_cloud'] = float(((s[sk] < 0.15) & (hsv[sk][..., 2] > 0.35)).mean())
 
     sky = _box('sky')
     hist, _ = np.histogram(hsv[sky][..., 0].ravel(), bins=HUE_BINS, range=(0, 1),
@@ -168,10 +185,10 @@ def change_metrics(grays):
     the trees and exposure drift show up as diffuse difference, so we report
     both the strongest block and the overall changed fraction.
 
-    Returns array (N, 3): chg_max, chg_frac, chg_blocks.
+    Returns array (N, 6): chg_max, chg_frac, chg_blocks, chg_x, chg_y, chg_spread.
     """
     n = len(grays)
-    res = np.zeros((n, 3), dtype=np.float32)
+    res = np.zeros((n, 6), dtype=np.float32)
     if n < 3:
         return res
     x0, y0, x1, y1 = CHANGE_REGION
@@ -192,4 +209,13 @@ def change_metrics(grays):
         res[i, 0] = float(blocks.max()) - med
         res[i, 1] = float((d > 0.25).mean())
         res[i, 2] = float((blocks > med + 0.25).sum())
+        by, bx = np.unravel_index(int(blocks.argmax()), blocks.shape)
+        res[i, 3] = x0 + (x1 - x0) * (bx + 0.5) * b / stack.shape[2]
+        res[i, 4] = y0 + (y1 - y0) * (by + 0.5) * b / stack.shape[1]
+        hy, hx = np.nonzero(blocks > med + 0.25)
+        if len(hx) > 1:
+            # RMS distance of hot blocks from the strongest one, frame fractions.
+            dx = (hx - bx) * b / W
+            dy = (hy - by) * b / H
+            res[i, 5] = float(np.sqrt(np.mean(dx * dx + dy * dy)))
     return res
