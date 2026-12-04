@@ -120,6 +120,11 @@ picks. Re-running `stale` over part of the range keeps ranges found earlier
 outside it. If `stale.txt` changes, affected days re-extract on the next
 `extract`.
 
+The first full run (2022-10..2025-12) found 11 periods, about 140 days in
+all. The long ones are 2023-05-28..06-03, 2023-06-20..08-31,
+2023-11-05..11-16, 2023-11-20..12-22 and 2024-01-10..01-14; the rest last a
+day or two. They are also the days `clock` couldn't read.
+
 ## Bundles for review
 
 ```bash
