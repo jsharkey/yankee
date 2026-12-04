@@ -21,7 +21,25 @@ ROOT/2026-01-20/03-46-16.jpg     # one frame a minute; HH-MM-SS local time, Amer
 ```
 
 The camera's on-screen timestamp ignores DST, so only the file names are used
-for time.
+for time. The sun's position is computed for Carbondale (39.40 N, 107.21 W;
+`--lat`/`--lon` to change).
+
+To check that file names really are Mountain time, run `clock`. It reads a
+sample of days: the 1st and 15th of each month, plus the days either side of
+every DST change (`--all-days` for all of them). For each day it finds when
+the camera switches between colour and night-vision mode, and when the frames
+cross a brightness level, at dawn and at dusk. Both happen at matching sun
+elevations, so the midpoint should be solar noon. The difference is that
+day's clock error in minutes: about 0 if the names are right, about +60 if
+they're an hour fast (Central time), and a jump at a DST change if the clock
+handles DST differently. Terrain makes a few minutes of constant bias. It
+takes a few seconds per day and writes `out/clock_FIRST_LAST.zip`: a CSV of
+the results, crops of the camera's burned-in clock, and frames at each
+switch.
+
+```bash
+./gallery.py clock ROOT --since 2023-01-01
+```
 
 ## Pipeline
 

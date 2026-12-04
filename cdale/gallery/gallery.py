@@ -12,6 +12,7 @@ that are gitignored.
   gallery.py report ROOT --out out/       # HTML contact sheet of the picks
   gallery.py bundle ROOT --since D --until D   # zip data + sample photos for review
   gallery.py export ROOT --since D --until D   # copy the picks into one folder
+  gallery.py clock ROOT                   # do file-name times match the sun?
   gallery.py dump ROOT --day 2022-11-06   # all metrics for a day as CSV, for tuning
   gallery.py regions IMG out.png          # draw the metric regions on a frame
 
@@ -614,6 +615,30 @@ def cmd_export(args):
     print(f'{out}: {len(order)} picks from {len(set(S.days))} days (picks.csv lists them best first)')
 
 
+def cmd_clock(args):
+    """Estimate each sampled day's file-name clock error from dawn/dusk symmetry (see clock.py)."""
+    import clock
+    from functools import partial
+    all_days = find_days(args.root, args.since, args.until, args.day)
+    days = all_days if args.all_days else clock.sample_days(all_days, TZ)
+    print(f'{len(days)} of {len(all_days)} day(s), every {args.step} min, {args.jobs} worker(s)', file=sys.stderr)
+    work = partial(clock.check_day, step=args.step, tz=TZ, lat=args.lat, lon=args.lon,
+                   file_list=day_files, minute_of_day=minute_of_day)
+    rows, shots = [], {}
+    with ProcessPoolExecutor(max(1, args.jobs)) as ex:
+        for row, files in ex.map(work, days):
+            rows.append(row)
+            shots[row['day']] = files
+            print(f"{row['day']}  utc{row['utc_offset_h']:+.0f}  noon {row['solar_noon']}  "
+                  f"IR {row['ir_am'] or '--:--'}-{row['ir_pm'] or '--:--'} -> {row['ir_offset_min']!s:>4} min  "
+                  f"bright {row['lum_am'] or '--:--'}-{row['lum_pm'] or '--:--'} -> {row['lum_offset_min']!s:>4} min",
+                  flush=True)
+    out = Path(args.zip or HERE / 'out' / f'clock_{days[0].name}_{days[-1].name}.zip') if days else None
+    if out:
+        n = clock.write_zip(out, rows, shots, args.max_mb)
+        print(f'{out}: {out.stat().st_size / 1e6:.1f} MB, {len(rows)} days, {n} images', file=sys.stderr)
+
+
 def cmd_regions(args):
     from PIL import Image, ImageDraw
     im = Image.open(args.image).convert('RGB')
@@ -719,6 +744,16 @@ def main():
     sp.add_argument('--by-score', action='store_true', help='prefix file names with their rank, best first')
     sp.add_argument('--link', action='store_true', help='symlink instead of copying')
     sp.set_defaults(fn=cmd_export)
+
+    sp = sub.add_parser('clock', help='check file-name times against the sun (dawn/dusk symmetry)')
+    common(sp)
+    sp.add_argument('--step', type=float, default=2, help='minutes between sampled frames (default: %(default)s)')
+    sp.add_argument('--all-days', action='store_true',
+                    help='every day instead of the 1st/15th of each month plus days around DST changes')
+    sp.add_argument('-j', '--jobs', type=int, default=os.cpu_count() or 1)
+    sp.add_argument('--zip', help='output zip (default: out/clock_FIRST_LAST.zip)')
+    sp.add_argument('--max-mb', type=float, default=25, help='size cap for the zip (default: %(default)s)')
+    sp.set_defaults(fn=cmd_clock)
 
     sp = sub.add_parser('dump', help='CSV of all metrics and score parts')
     common(sp)
