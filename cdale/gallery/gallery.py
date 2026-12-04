@@ -6,6 +6,7 @@ America/Denver. NEVER commit real images; outputs go to --cache / --out dirs
 that are gitignored.
 
   gallery.py extract ROOT                 # slow: decode JPEGs, cache metrics per day
+  gallery.py status ROOT                  # which days are extracted and up to date
   gallery.py rank ROOT --per-day 5        # fast: score cached metrics, print picks
   gallery.py check ROOT labels.txt        # do graded example frames score in order?
   gallery.py detect ROOT                  # optional, slow: animal detector on candidates
@@ -112,26 +113,74 @@ def cache_path(cache, day):
     return Path(cache) / f'{day}.npz'
 
 
-def load_day(cache, day):
+# Each cached day records what it was made from, so it is reused only while
+# that still holds:
+#   version, columns   METRICS_VERSION and metrics.COLUMNS (mismatch: unusable)
+#   input_names/sizes  every image file considered, unreadable ones included
+#                      (stale-period frames excluded), and its size
+#   code_hash          metrics.CODE_HASH (mismatch: reported, still used)
+#   created, pillow    for information
+
+
+def read_cache(cache, day):
+    """The raw cache entry for a day, whatever its version; None if absent."""
     p = cache_path(cache, day)
     if not p.exists():
         return None
     z = np.load(p, allow_pickle=False)
-    if int(z['version']) != metrics.METRICS_VERSION or list(z['columns']) != metrics.COLUMNS:
+    out = {k: z[k] for k in z.files}
+    out['names'] = list(out['names'])
+    # Older entries didn't store the input list separately.
+    out.setdefault('input_names', np.array(out['names']))
+    out.setdefault('input_sizes', out['sizes'])
+    out['input_names'] = list(out['input_names'])
+    return out
+
+
+def usable(entry):
+    return (entry is not None and int(entry['version']) == metrics.METRICS_VERSION
+            and list(entry['columns']) == metrics.COLUMNS)
+
+
+def load_day(cache, day):
+    z = read_cache(cache, day)
+    if not usable(z):
         return None
-    return {'names': list(z['names']), 'sizes': z['sizes'], 'metrics': z['metrics']}
+    return {'names': z['names'], 'sizes': z['sizes'], 'metrics': z['metrics'],
+            'code_hash': str(z['code_hash']) if 'code_hash' in z else None}
 
 
-def extract_day(day_dir, cache, lat, lon, force=False, stale=()):
+def day_inputs(day_dir, stale=()):
+    files = [f for f in day_files(day_dir) if not in_ranges(stale, day_dir.name, f.name)]
+    return files, [f.name for f in files], np.array([f.stat().st_size for f in files], dtype=np.int64)
+
+
+def day_status(day_dir, cache, stale=()):
+    """'current', 'missing', 'outdated' (metrics version), 'files' (images
+    added/removed/changed, or stale.txt changed) or 'code' (metrics.py
+    changed without a version bump: usable, but maybe not what the code
+    computes now)."""
+    z = read_cache(cache, day_dir.name)
+    if z is None:
+        return 'missing'
+    if not usable(z):
+        return 'outdated'
+    _, names, sizes = day_inputs(day_dir, stale)
+    if z['input_names'] != names or not np.array_equal(z['input_sizes'], sizes):
+        return 'files'
+    if 'code_hash' not in z or str(z['code_hash']) != metrics.CODE_HASH:
+        return 'code'
+    return 'current'
+
+
+def extract_day(day_dir, cache, lat, lon, force=False, stale=(), redo_code=False):
     """Compute and cache metrics for one day directory. Runs in a worker."""
     day = day_dir.name
-    files = [f for f in day_files(day_dir) if not in_ranges(stale, day, f.name)]
-    names = [f.name for f in files]
-    sizes = np.array([f.stat().st_size for f in files], dtype=np.int64)
     if not force:
-        old = load_day(cache, day)
-        if old and old['names'] == names and np.array_equal(old['sizes'], sizes):
-            return day, len(names), 'cached'
+        st = day_status(day_dir, cache, stale)
+        if st == 'current' or (st == 'code' and not redo_code):
+            return day, len(day_inputs(day_dir, stale)[1]), 'cached'
+    files, names, sizes = day_inputs(day_dir, stale)
     vecs, grays, keep = [], [], []
     for f in files:
         try:
@@ -148,11 +197,14 @@ def extract_day(day_dir, cache, lat, lon, force=False, stale=()):
         m[:, c:c + 6] = metrics.change_metrics(grays, [minute_of_day(f.name) for f in keep])
     Path(cache).mkdir(parents=True, exist_ok=True)
     tmp = cache_path(cache, day).with_suffix('.tmp.npz')
+    import PIL
     np.savez_compressed(
         tmp, version=metrics.METRICS_VERSION, columns=np.array(metrics.COLUMNS),
         names=np.array([f.name for f in keep]),
         sizes=np.array([f.stat().st_size for f in keep], dtype=np.int64),
-        metrics=m)
+        input_names=np.array(names), input_sizes=sizes,
+        code_hash=metrics.CODE_HASH, created=datetime.now().isoformat(timespec='seconds'),
+        pillow=PIL.__version__, metrics=m)
     os.replace(tmp, cache_path(cache, day))
     return day, len(keep), 'extracted'
 
@@ -174,6 +226,7 @@ def load_all(args, pad_days=0):
                 if datetime.strptime(d.name, '%Y-%m-%d').toordinal() in near]
     rows_day, rows_name, mats, sel = [], [], [], []
     missing = []
+    code_seen = {}
     ranges = stale_ranges(args)
     for d in load:
         if day_stale(ranges, d.name):
@@ -183,11 +236,17 @@ def load_all(args, pad_days=0):
             if d.name in chosen:
                 missing.append(d.name)
             continue
+        code_seen[d.name] = z['code_hash']
         keep = [k for k, n in enumerate(z['names']) if not in_ranges(ranges, d.name, n)]
         rows_day += [d.name] * len(keep)
         rows_name += [z['names'][k] for k in keep]
         sel += [d.name in chosen] * len(keep)
         mats.append(z['metrics'][keep])
+    old_code = sorted({d for d, h in code_seen.items() if h != metrics.CODE_HASH})
+    if old_code:
+        print(f'note: {len(old_code)} day(s) were extracted by different metrics.py code '
+              f'({", ".join(old_code[:3])}{" ..." if len(old_code) > 3 else ""}); '
+              f'see `status`', file=sys.stderr)
     if missing:
         print(f'warning: {len(missing)} day(s) not extracted (run extract): '
               f'{", ".join(missing[:5])}{" ..." if len(missing) > 5 else ""}', file=sys.stderr)
@@ -368,12 +427,60 @@ def cmd_extract(args):
           + (f', {len(skip)} stale day(s) skipped' if skip else ''), file=sys.stderr)
     if args.jobs <= 1:
         for d in days:
-            print(*extract_day(d, args.cache, args.lat, args.lon, args.force, ranges), file=sys.stderr)
+            print(*extract_day(d, args.cache, args.lat, args.lon, args.force, ranges, args.code_changed),
+                  file=sys.stderr)
         return
     with ProcessPoolExecutor(args.jobs) as ex:
-        futs = [ex.submit(extract_day, d, args.cache, args.lat, args.lon, args.force, ranges) for d in days]
+        futs = [ex.submit(extract_day, d, args.cache, args.lat, args.lon, args.force, ranges, args.code_changed)
+                for d in days]
         for f in as_completed(futs):
             print(*f.result(), file=sys.stderr)
+
+
+def _spans(names):
+    """'2024-01-01..2024-01-05, 2024-02-03' from sorted day names."""
+    out, start, prev = [], None, None
+    for n in names:
+        d = datetime.strptime(n, '%Y-%m-%d')
+        if prev is not None and (d - prev).days == 1:
+            prev = d
+            continue
+        if start is not None:
+            out.append(start.strftime('%Y-%m-%d') + ('' if start == prev else '..' + prev.strftime('%Y-%m-%d')))
+        start = prev = d
+    if start is not None:
+        out.append(start.strftime('%Y-%m-%d') + ('' if start == prev else '..' + prev.strftime('%Y-%m-%d')))
+    return ', '.join(out)
+
+
+def cmd_status(args):
+    """Which days' cached metrics are current, and what extract would redo."""
+    from concurrent.futures import ThreadPoolExecutor
+    days = find_days(args.root, args.since, args.until, args.day)
+    ranges = stale_ranges(args)
+    stale_days = [d.name for d in days if day_stale(ranges, d.name)]
+    days = [d for d in days if not day_stale(ranges, d.name)]
+    with ThreadPoolExecutor(16) as ex:
+        sts = list(ex.map(lambda d: day_status(d, args.cache, ranges), days))
+    groups = {}
+    for d, st in zip(days, sts):
+        groups.setdefault(st, []).append(d.name)
+    what = {
+        'current': 'up to date',
+        'code': 'extracted by different metrics.py code without a METRICS_VERSION bump: used as is; '
+                '`extract --code-changed` redoes them',
+        'files': 'images added, removed or changed, or stale.txt changed: `extract` redoes them',
+        'outdated': f'older METRICS_VERSION (now {metrics.METRICS_VERSION}): unusable, `extract` redoes them',
+        'missing': 'not extracted yet',
+    }
+    print(f'{len(days)} day(s); metrics version {metrics.METRICS_VERSION}, code {metrics.CODE_HASH}'
+          + (f'; {len(stale_days)} fully stale day(s) skipped' if stale_days else ''))
+    for st in ('current', 'code', 'files', 'outdated', 'missing'):
+        if st in groups:
+            names = groups[st]
+            print(f'\n{st:9} {len(names):5}  {what[st]}')
+            if st != 'current' or args.verbose:
+                print('          ' + _spans(names))
 
 
 def cmd_rank(args):
@@ -779,7 +886,14 @@ def main():
     common(sp)
     sp.add_argument('-j', '--jobs', type=int, default=os.cpu_count() or 1)
     sp.add_argument('--force', action='store_true', help='recompute even if cached')
+    sp.add_argument('--code-changed', action='store_true',
+                    help='also redo days extracted by a different metrics.py (see status)')
     sp.set_defaults(fn=cmd_extract)
+
+    sp = sub.add_parser('status', help='which days are extracted and current')
+    common(sp)
+    sp.add_argument('-v', '--verbose', action='store_true', help='list current days too')
+    sp.set_defaults(fn=cmd_status)
 
     sp = sub.add_parser('rank', help='score cached metrics and print the best frames')
     common(sp)
