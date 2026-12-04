@@ -1,0 +1,26 @@
+# Known-good frames: YYYY-MM-DD/HH-MM-SS.jpg relative to the image root.
+# Dates read from the camera overlay of the example photos; times from the
+# file names (the overlay clock drifts, the file names are local time).
+2022-10-16/18-35-16.jpg   # pink band over the peak at dusk
+2022-11-05/16-48-16.jpg   # storm clouds, fresh snowcap, sunlit meadow
+2022-11-06/16-53-16.jpg   # gold and pink clouds at sunset
+2022-11-06/17-06-16.jpg   # pink cloud bank at dusk
+2022-11-07/06-53-16.jpg   # cloud cap on the peak lit gold at sunrise
+2022-11-07/07-08-16.jpg   # golden light on the meadow and hills
+2022-11-09/06-33-16.jpg   # bright orange sunrise band
+2022-11-10/16-55-16.jpg   # orange clouds, dusting of snow
+2022-11-12/17-04-16.jpg   # soft pink horizon at dusk
+2022-11-13/06-43-16.jpg   # lenticular cloud on the peak at dawn
+2022-12-09/07-16-16.jpg   # orange sunrise over fresh snow
+2022-12-21/07-36-16.jpg   # gold clouds, valley fog, snow
+2022-12-23/16-49-16.jpg   # pink and gold sky over snow
+2023-03-02/17-59-17.jpg   # pink clouds, snow on the ground
+2023-03-06/06-24-16.jpg   # banded pink/teal lenticulars at dawn
+2023-03-08/06-24-16.jpg   # pink cirrus at dawn over snow
+2023-10-27/18-07-16.jpg   # gold-lit altocumulus at sunset
+2024-02-18/06-56-16.jpg   # gold sunrise clouds
+2024-06-24/20-37-16.jpg   # alpenglow on the peak at sunset
+2024-09-16/06-50-16.jpg   # golden sunrise clouds over the peak
+2024-11-15/06-36-16.jpg   # orange/pink sunrise
+2024-11-22/16-55-16.jpg   # orange sunset glow
+2024-11-23/06-42-16.jpg   # pink/orange sunrise

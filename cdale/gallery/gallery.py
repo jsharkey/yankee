@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+"""Find the most aesthetically pleasing frames from the static mountain camera.
+
+Images live outside the repo in ROOT/YYYY-MM-DD/HH-MM-SS.jpg, local time in
+America/Denver. NEVER commit real images; outputs go to --cache / --out dirs
+that are gitignored.
+
+  gallery.py extract ROOT                 # slow: decode JPEGs, cache metrics per day
+  gallery.py rank ROOT --per-day 5        # fast: score cached metrics, print picks
+  gallery.py check ROOT known_good.txt    # where do known-good frames rank in their day?
+  gallery.py report ROOT --out out/       # HTML contact sheet of the picks
+  gallery.py dump ROOT --day 2022-11-06   # all metrics for a day as CSV, for tuning
+  gallery.py regions IMG out.png          # draw the metric regions on a frame
+
+Requires only numpy and Pillow.
+"""
+import argparse
+import html
+import os
+import re
+import sys
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import numpy as np
+
+import metrics
+import score
+import sun
+
+TZ = ZoneInfo('America/Denver')
+DAY_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+TIME_RE = re.compile(r'(\d{2})-(\d{2})-(\d{2})')
+EXTS = {'.jpg', '.jpeg'}
+HERE = Path(__file__).resolve().parent
+DEFAULT_CACHE = HERE / 'cache'
+
+
+# --- discovery -------------------------------------------------------------
+
+def find_days(root, since=None, until=None, days=None):
+    root = Path(root)
+    if DAY_RE.match(root.name):          # pointed straight at one day
+        out = [root]
+    else:
+        out = sorted(p for p in root.iterdir() if p.is_dir() and DAY_RE.match(p.name))
+    if days:
+        out = [p for p in out if p.name in days]
+    if since:
+        out = [p for p in out if p.name >= since]
+    if until:
+        out = [p for p in out if p.name <= until]
+    return out
+
+
+def day_files(day_dir):
+    files = []
+    for p in day_dir.iterdir():
+        if p.suffix.lower() in EXTS and TIME_RE.search(p.stem):
+            files.append(p)
+    files.sort(key=lambda p: (TIME_RE.search(p.stem).groups(), p.name))
+    return files
+
+
+def timestamp(day, name):
+    hh, mm, ss = (int(x) for x in TIME_RE.search(Path(name).stem).groups())
+    d = datetime.strptime(day, '%Y-%m-%d')
+    return d.replace(hour=hh, minute=mm, second=ss, tzinfo=TZ)
+
+
+# --- cache -----------------------------------------------------------------
+
+def cache_path(cache, day):
+    return Path(cache) / f'{day}.npz'
+
+
+def load_day(cache, day):
+    p = cache_path(cache, day)
+    if not p.exists():
+        return None
+    z = np.load(p, allow_pickle=False)
+    if int(z['version']) != metrics.METRICS_VERSION or list(z['columns']) != metrics.COLUMNS:
+        return None
+    return {'names': list(z['names']), 'sizes': z['sizes'], 'metrics': z['metrics']}
+
+
+def extract_day(day_dir, cache, lat, lon, force=False):
+    """Compute and cache metrics for one day directory. Runs in a worker."""
+    day = day_dir.name
+    files = day_files(day_dir)
+    names = [f.name for f in files]
+    sizes = np.array([f.stat().st_size for f in files], dtype=np.int64)
+    if not force:
+        old = load_day(cache, day)
+        if old and old['names'] == names and np.array_equal(old['sizes'], sizes):
+            return day, len(names), 'cached'
+    vecs, grays, keep = [], [], []
+    for f in files:
+        try:
+            v, g = metrics.image_metrics(f)
+        except Exception as e:  # truncated upload, etc.
+            print(f'  skip {f}: {e}', file=sys.stderr)
+            continue
+        vecs.append(v)
+        grays.append(g)
+        keep.append(f)
+    m = np.stack(vecs) if vecs else np.zeros((0, len(metrics.COLUMNS)), np.float32)
+    if len(grays):
+        c = metrics.COL['chg_max']
+        m[:, c:c + 3] = metrics.change_metrics(grays)
+    Path(cache).mkdir(parents=True, exist_ok=True)
+    tmp = cache_path(cache, day).with_suffix('.tmp.npz')
+    np.savez_compressed(
+        tmp, version=metrics.METRICS_VERSION, columns=np.array(metrics.COLUMNS),
+        names=np.array([f.name for f in keep]),
+        sizes=np.array([f.stat().st_size for f in keep], dtype=np.int64),
+        metrics=m)
+    os.replace(tmp, cache_path(cache, day))
+    return day, len(keep), 'extracted'
+
+
+def load_all(args):
+    """Load cached metrics for the selected days into flat arrays."""
+    rows_day, rows_name, mats = [], [], []
+    missing = []
+    for d in find_days(args.root, args.since, args.until, args.day):
+        z = load_day(args.cache, d.name)
+        if z is None:
+            missing.append(d.name)
+            continue
+        rows_day += [d.name] * len(z['names'])
+        rows_name += z['names']
+        mats.append(z['metrics'])
+    if missing:
+        print(f'warning: {len(missing)} day(s) not extracted (run extract): '
+              f'{", ".join(missing[:5])}{" ..." if len(missing) > 5 else ""}', file=sys.stderr)
+    m = np.concatenate(mats) if mats else np.zeros((0, len(metrics.COLUMNS)), np.float32)
+    ts = [timestamp(d, n) for d, n in zip(rows_day, rows_name)]
+    elev = np.array([sun.elevation(t, args.lat, args.lon) for t in ts], dtype=np.float32)
+    # Sun is rising (morning) or setting (evening); sunrise colour and alpenglow
+    # behave a bit differently, and it lets scoring tell dawn from dusk.
+    am = np.array([t.hour < 12 for t in ts])
+    return rows_day, rows_name, ts, m, elev, am
+
+
+def scored(args):
+    days, names, ts, m, elev, am = load_all(args)
+    total, parts = score.score(m, elev, am, days)
+    return days, names, ts, m, elev, total, parts
+
+
+def pick(days, ts, total, per_day, gap_min, min_score):
+    """Top-N per day, at least gap_min minutes apart so one sunset isn't 5 picks."""
+    by_day = {}
+    for i, d in enumerate(days):
+        by_day.setdefault(d, []).append(i)
+    picks = []
+    gap = timedelta(minutes=gap_min)
+    for d, idx in by_day.items():
+        chosen = []
+        for i in sorted(idx, key=lambda i: -total[i]):
+            if total[i] < min_score or len(chosen) >= per_day:
+                break
+            if all(abs(ts[i] - ts[j]) >= gap for j in chosen):
+                chosen.append(i)
+        picks += chosen
+    return picks
+
+
+# --- commands --------------------------------------------------------------
+
+def cmd_extract(args):
+    days = find_days(args.root, args.since, args.until, args.day)
+    print(f'{len(days)} day(s), {args.jobs} worker(s)', file=sys.stderr)
+    if args.jobs <= 1:
+        for d in days:
+            print(*extract_day(d, args.cache, args.lat, args.lon, args.force), file=sys.stderr)
+        return
+    with ProcessPoolExecutor(args.jobs) as ex:
+        futs = [ex.submit(extract_day, d, args.cache, args.lat, args.lon, args.force) for d in days]
+        for f in as_completed(futs):
+            print(*f.result(), file=sys.stderr)
+
+
+def fmt_parts(parts, i):
+    return ' '.join(f'{k}={parts[k][i]:.2f}' for k in parts if abs(parts[k][i]) >= 0.005)
+
+
+def cmd_rank(args):
+    days, names, ts, m, elev, total, parts = scored(args)
+    if args.per_day:
+        idx = pick(days, ts, total, args.per_day, args.gap, args.min_score)
+        idx.sort(key=lambda i: (days[i], names[i]) if args.chrono else -total[i])
+    else:
+        idx = sorted(range(len(days)), key=lambda i: -total[i])
+    for i in idx[:args.limit] if args.limit else idx:
+        print(f'{total[i]:6.2f}  {days[i]}/{names[i]}  elev={elev[i]:5.1f}  {fmt_parts(parts, i)}')
+
+
+def cmd_check(args):
+    """For each known-good frame, extract-if-needed its day, then report its rank."""
+    wanted = {}
+    for line in Path(args.known).read_text().splitlines():
+        line = line.split('#', 1)[0].strip()
+        if line:
+            d, n = line.split('/', 1)
+            wanted.setdefault(d, set()).add(n)
+    args.day = set(wanted)
+    days, names, ts, m, elev, total, parts = scored(args)
+    by_day = {}
+    for i, d in enumerate(days):
+        by_day.setdefault(d, []).append(i)
+    picks = set(pick(days, ts, total, args.per_day, args.gap, args.min_score))
+    hits = n = 0
+    for d in sorted(wanted):
+        idx = sorted(by_day.get(d, []), key=lambda i: -total[i])
+        rank = {names[i]: r + 1 for r, i in enumerate(idx)}
+        for name in sorted(wanted[d]):
+            n += 1
+            if name not in rank:
+                print(f'  ??  {d}/{name}: not in cache (missing file or day not extracted)')
+                continue
+            i = next(i for i in idx if names[i] == name)
+            hit = i in picks
+            hits += hit
+            print(f'{"HIT " if hit else "miss"} {d}/{name}  rank {rank[name]:4d}/{len(idx):<4d} '
+                  f'score={total[i]:.2f} elev={elev[i]:5.1f}  {fmt_parts(parts, i)}')
+            if not hit and args.verbose:
+                for j in [j for j in idx if j in picks]:
+                    print(f'       picked instead: {names[j]} score={total[j]:.2f}  {fmt_parts(parts, j)}')
+    print(f'\n{hits}/{n} known-good frames are in the top {args.per_day} picks of their day '
+          f'(gap {args.gap} min)')
+
+
+def cmd_dump(args):
+    days, names, ts, m, elev, total, parts = scored(args)
+    cols = ['day', 'name', 'elev', 'score'] + list(parts) + metrics.COLUMNS
+    print(','.join(cols))
+    for i in range(len(days)):
+        vals = [days[i], names[i], f'{elev[i]:.2f}', f'{total[i]:.3f}']
+        vals += [f'{parts[k][i]:.3f}' for k in parts] + [f'{x:.4g}' for x in m[i]]
+        print(','.join(vals))
+
+
+def cmd_report(args):
+    days, names, ts, m, elev, total, parts = scored(args)
+    idx = pick(days, ts, total, args.per_day, args.gap, args.min_score)
+    idx.sort(key=lambda i: (days[i], names[i]) if args.chrono else -total[i])
+    if args.limit:
+        idx = idx[:args.limit]
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    root = Path(args.root).resolve()
+    if DAY_RE.match(root.name):
+        root = root.parent
+    cards = []
+    for i in idx:
+        src = (root / days[i] / names[i]).as_uri()
+        tip = html.escape(fmt_parts(parts, i))
+        cards.append(
+            f'<figure><a href="{src}"><img loading="lazy" src="{src}" title="{tip}"></a>'
+            f'<figcaption><b>{total[i]:.2f}</b> {days[i]} {names[i][:8].replace("-", ":")} '
+            f'<small>sun {elev[i]:.0f}&deg;<br>{tip}</small></figcaption></figure>')
+    page = f'''<!DOCTYPE html><html><head><meta charset="utf-8"><title>gallery picks</title>
+<style>body{{background:#111;color:#ddd;font:13px system-ui;margin:12px}}
+main{{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:10px}}
+figure{{margin:0}}img{{width:100%;display:block}}small{{color:#999}}</style></head>
+<body><p>{len(idx)} picks, per-day {args.per_day}, gap {args.gap} min, min score {args.min_score}</p>
+<main>{"".join(cards)}</main></body></html>'''
+    (out / 'index.html').write_text(page)
+    print(out / 'index.html')
+
+
+def cmd_regions(args):
+    from PIL import Image, ImageDraw
+    im = Image.open(args.image).convert('RGB')
+    w, h = im.size
+    d = ImageDraw.Draw(im)
+    colors = ['#ff4040', '#40ff40', '#4080ff', '#ffff40', '#ff40ff', '#40ffff']
+    for (name, (x0, y0, x1, y1)), c in zip(metrics.REGIONS.items(), colors):
+        d.rectangle([x0 * w, y0 * h, x1 * w - 1, y1 * h - 1], outline=c, width=max(2, w // 400))
+        d.text((x0 * w + 8, y0 * h + 8), name, fill=c)
+    im.save(args.output)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest='cmd', required=True)
+
+    def common(sp, root=True):
+        if root:
+            sp.add_argument('root', help='directory of YYYY-MM-DD/ folders, or one such folder')
+        sp.add_argument('--cache', default=str(DEFAULT_CACHE), help='metrics cache dir (default: %(default)s)')
+        sp.add_argument('--since', help='first day, YYYY-MM-DD')
+        sp.add_argument('--until', help='last day, YYYY-MM-DD')
+        sp.add_argument('--day', action='append', help='only this day (repeatable)')
+        sp.add_argument('--lat', type=float, default=sun.DEFAULT_LAT)
+        sp.add_argument('--lon', type=float, default=sun.DEFAULT_LON)
+
+    def picking(sp, per_day=3):
+        sp.add_argument('--per-day', type=int, default=per_day, help='picks per day (default: %(default)s)')
+        sp.add_argument('--gap', type=int, default=10, help='min minutes between picks in a day (default: %(default)s)')
+        sp.add_argument('--min-score', type=float, default=score.MIN_SCORE,
+                        help='ignore frames scoring below this (default: %(default)s)')
+        sp.add_argument('--limit', type=int, help='print at most this many')
+        sp.add_argument('--chrono', action='store_true', help='sort output by time instead of score')
+
+    sp = sub.add_parser('extract', help='decode images and cache metrics (slow, incremental)')
+    common(sp)
+    sp.add_argument('-j', '--jobs', type=int, default=os.cpu_count() or 1)
+    sp.add_argument('--force', action='store_true', help='recompute even if cached')
+    sp.set_defaults(fn=cmd_extract)
+
+    sp = sub.add_parser('rank', help='score cached metrics and print the best frames')
+    common(sp)
+    picking(sp, per_day=0)
+    sp.set_defaults(fn=cmd_rank)
+
+    sp = sub.add_parser('check', help='rank known-good frames within their whole day')
+    common(sp)
+    sp.add_argument('known', help='file of YYYY-MM-DD/HH-MM-SS.jpg lines')
+    sp.add_argument('-v', '--verbose', action='store_true', help='show what was picked instead of misses')
+    picking(sp)
+    sp.set_defaults(fn=cmd_check)
+
+    sp = sub.add_parser('report', help='write an HTML contact sheet of the picks')
+    common(sp)
+    sp.add_argument('--out', default=str(HERE / 'out'))
+    picking(sp)
+    sp.set_defaults(fn=cmd_report)
+
+    sp = sub.add_parser('dump', help='CSV of all metrics and score parts')
+    common(sp)
+    sp.set_defaults(fn=cmd_dump)
+
+    sp = sub.add_parser('regions', help='draw metric regions on an image')
+    sp.add_argument('image')
+    sp.add_argument('output')
+    sp.set_defaults(fn=cmd_regions)
+
+    args = p.parse_args()
+    if args.cmd == 'check':
+        args.since = args.until = None
+    args.fn(args)
+
+
+if __name__ == '__main__':
+    main()

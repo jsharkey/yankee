@@ -1,0 +1,12 @@
+# Real camera images must never be committed.
+*.jpg
+*.jpeg
+*.JPG
+*.JPEG
+*.png
+# Derived from real images: metrics cache, HTML reports, CSV dumps.
+cache/
+out/
+*.npz
+*.csv
+__pycache__/
