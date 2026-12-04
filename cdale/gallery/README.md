@@ -40,7 +40,14 @@ and `detect` skips frames it has already run with the same model.
 ./gallery.py check   ROOT labels.txt              # do the graded examples score in order?
 ./gallery.py report  ROOT --since 2022-11-01 --out out/ && open out/index.html
 ./gallery.py rank    ROOT --day 2022-11-06        # every frame of a day, scored and explained
+./gallery.py export  ROOT --since 2022-11-01 --until 2022-11-30   # copy the picks into out/picks_.../
 ```
+
+`export` copies the full-size picked frames into one folder (`--out`) with a
+`picks.csv` listing them best first. Names are `DAY_HH-MM-SS.jpg`, so a file
+browser shows them in time order; `--by-score` prefixes the rank instead, and
+`--link` makes symlinks rather than copies. It takes the same picking options
+as `rank` (`--per-day`, `--min-score`, `--prominence`, ...).
 
 `check` and `report` use whatever is cached. Run `extract` first for the days
 in `labels.txt` (`--since`/`--until` covering them all is easiest).
@@ -91,7 +98,10 @@ wrong; it is the regression test for tuning `score.py`.
   three frames either side (exposure-normalised, ignoring frames more than 5
   minutes away). It records how strong the change is, where it is, and how
   scattered it is: an animal is one cluster, wind in the trees is everywhere.
-  Run `./gallery.py regions IMG out.png` to see the regions.
+  It also measures lens flare and keeps a coarse brightness signature of the
+  gravel driveway (see `score.py` for how both are used).
+  Run `./gallery.py regions IMG out.png` to see the regions, the driveway
+  outline and the flare areas.
 * **`detect.py`** (stage 3) runs [MegaDetector](https://github.com/agentmorris/MegaDetector),
   a camera-trap model that finds animals, people and vehicles. It runs on two
   kinds of candidate frame:
@@ -116,9 +126,29 @@ wrong; it is the regression test for tuning `score.py`.
   `alpenglow`, `golden` (low warm sun on the land), `sunlit` (crisp daytime
   shadows), `drama` (textured clouds over sunlit land), `snowcap`, `snow`,
   `clouds`, `contrast`, `animal` (detector), and `motion` (an unconfirmed
-  change, only a hint). Penalties are `dark`, `fog` (valley detail gone) and
-  `hidden` (no texture where the mountain should be). A cloud partly over the
-  peak costs little.
+  change, only a hint). Penalties are `dark`, `fog` (valley detail gone),
+  `hidden` (no texture where the mountain should be), `flare` and
+  `driveway`. A cloud partly over the peak costs little.
+
+  `driveway` penalises people and vehicles without running the detector:
+  - A change centred on the gravel (`metrics.DRIVEWAY`) is someone coming or
+    going. It is penalised rather than counted as motion. Changes in the
+    meadow around it still count, since that's where deer turn up.
+  - A parked vehicle doesn't move, so each frame's driveway signature is
+    compared with the median of the other days within two weeks, at the same
+    time of day ±15 minutes. Tree shadows fall the same way on those days and
+    cancel out; a vehicle shows as several blocks that differ. With fewer
+    than 4 such days cached there is no verdict, so extract at least a few
+    weeks around the days you care about. A vehicle that is there nearly
+    every day becomes part of the reference and isn't penalised.
+  - If `detect` has run, a detected person or vehicle anywhere counts too.
+
+  Motion that recurs at the same spot and time of day on two or more other
+  days is light moving over the scenery (sunrise on a tree), not an animal,
+  and is ignored.
+
+  `flare` catches the red ghost the sun throws over the land when it is in
+  the frame, and the glow up the left edge when it is just outside.
 
   Snow on the peak is judged by texture, since snow lies in streaks on dark
   rock. It is taken from the day's midday frames when there are any.
@@ -154,8 +184,11 @@ to share when tuning.
 * Scale, from a month of autumn 2025: a plain clear dawn or dusk scores about
   3; colourful skies, alpenglow with clouds, and storm light over a sunlit
   meadow score 4-6.7. Picks with no per-day limit average about 3 a day.
-* People and vehicles (on the road and in the meadow) appear in some picks
-  and aren't penalised yet; `detect` already records them.
+* The parked-vehicle check was tuned on only ~100 sample photos; on those it
+  caught about half the vehicles, with rare small false hits on frames with
+  strong tree shadows. `bundle` includes a few `driveway` and `flare` photos
+  so both can be checked on more data.
+* A deer standing on the gravel is penalised like a person.
 * The motion thresholds (`score.motion`) are uncalibrated. To calibrate, run
   `detect --all` on a few days, then compare `p_motion` against `det_animal`
   in `dump`.
