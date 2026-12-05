@@ -364,7 +364,7 @@ sensor:
     max_sub_interval:
       minutes: 5
   - platform: statistics
-    source: sensor.emporia_monitor_heat_pump_bedrooms_power
+    entity_id: sensor.emporia_monitor_heat_pump_bedrooms_power
     name: heat_pump_bedrooms_power_median
     unique_id: heat_pump_bedrooms_power_median
     state_characteristic: median
@@ -380,7 +380,7 @@ sensor:
     max_sub_interval:
       minutes: 5
   - platform: statistics
-    source: sensor.emporia_monitor_heat_pump_living_power
+    entity_id: sensor.emporia_monitor_heat_pump_living_power
     name: heat_pump_living_power_median
     unique_id: heat_pump_living_power_median
     state_characteristic: median
@@ -396,7 +396,7 @@ sensor:
     max_sub_interval:
       minutes: 5
   - platform: statistics
-    source: sensor.emporia_monitor_heat_pump_basement_power
+    entity_id: sensor.emporia_monitor_heat_pump_basement_power
     name: heat_pump_basement_power_median
     unique_id: heat_pump_basement_power_median
     state_characteristic: median
