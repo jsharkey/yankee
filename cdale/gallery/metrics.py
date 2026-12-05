@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-METRICS_VERSION = 7
+METRICS_VERSION = 8
 
 
 def _code_hash():
@@ -80,6 +80,10 @@ FLARE_EDGE = (0.00, 0.35, 0.05, 0.90)
 # (frame fraction) of the strongest vertical brightness edge between
 # AIM_Y[0] and AIM_Y[1], and that edge's strength. Scoring compares it with
 # the neighbouring days' to spot a camera knocked off aim (July 2024).
+# Warm/cool sky (see _warm_cool): the whole sky band, minus most of the big
+# tree on the left; 8 px blocks at working resolution.
+WC_BOX = (0.18, 0.07, 1.00, 0.39)
+WC_BLOCK = 8
 AIM_COLS = 64
 AIM_Y = (0.12, 0.62)
 
@@ -153,6 +157,8 @@ def columns():
     cols += ['drv_med']
     cols += [f'sky_y{i}' for i in range(AIM_COLS)]
     cols += [f'sky_e{i}' for i in range(AIM_COLS)]
+    # Warm/cool sky and foreground colour (see _warm_cool, image_metrics).
+    cols += ['sky_wc', 'sky_wfrac', 'sky_cfrac', 'sky_pastel', 'fg_green']
     return cols
 
 
@@ -209,6 +215,35 @@ def _red_blob(rgb, block=8):
     b = red[:h, :w].reshape(h // block, block, w // block, block).mean(axis=(1, 3))
     win = (b[:-1, :-1] + b[1:, :-1] + b[:-1, 1:] + b[1:, 1:]) / 4
     return float(win.max() - np.median(b))
+
+
+def _warm_cool(rgb):
+    """Warm and cool colour side by side in the sky: lit clouds against blue.
+
+    Warmth per pixel is (R-B)/(R+G+B): orange, pink and peach clouds are
+    positive even when pale, blue sky negative. Over 8 px blocks, sky_wc is the
+    mean range of warmth within each block's 3x3 neighbourhood. Clouds lit
+    warm with blue gaps between them score high (~0.10-0.15); a clear sky's
+    smooth horizon-to-zenith gradient, grey overcast and plain blue stay low
+    (~0.02-0.04). Also the fractions of the sky that are clearly warm and
+    clearly blue.
+    """
+    sky = rgb[_frac_box(WC_BOX)]
+    lum = sky.mean(axis=2)
+    w = (sky[..., 0] - sky[..., 2]) / np.maximum(sky.sum(axis=2), 0.05)
+    ok = lum > 0.12                      # too dark to have a colour
+    b = WC_BLOCK
+    hh, ww = w.shape[0] // b * b, w.shape[1] // b * b
+    blk = lambda a: a[:hh, :ww].reshape(hh // b, b, ww // b, b).mean(axis=(1, 3))
+    wb = blk(np.where(ok, w, 0))
+    okb = blk(ok.astype(np.float32)) > 0.5
+    def around(x, f):
+        p = np.pad(x, 1, mode='edge')
+        return f([p[i:i + x.shape[0], j:j + x.shape[1]] for i in range(3) for j in range(3)], axis=0)
+    hi = around(np.where(okb, wb, -9), np.max)
+    lo = around(np.where(okb, wb, 9), np.min)
+    wc = np.where(okb, np.clip(hi, -1, 1) - np.clip(lo, -1, 1), 0).mean()
+    return float(wc), float((ok & (w > 0.08)).mean()), float((ok & (w < -0.04)).mean())
 
 
 def _sharpness(gray):
@@ -310,6 +345,16 @@ def image_metrics(path):
         k = int(np.argmax(gy[a:b, i]))
         out[f'sky_y{i}'] = (a + 1 + k) / gh
         out[f'sky_e{i}'] = gy[a + k, i]
+
+    out['sky_wc'], out['sky_wfrac'], out['sky_cfrac'] = _warm_cool(rgb)
+    # Pastel: warm hues, pale but bright (pink/peach clouds), over the whole
+    # sky band. Green: lit, saturated meadow and trees in the foreground.
+    band = hsv[_frac_box((0.00, 0.07, 1.00, 0.39))]
+    bh, bs, bv = band[..., 0] * 360, band[..., 1], band[..., 2]
+    out['sky_pastel'] = float((((bh <= 50) | (bh >= 280)) & (bs > 0.10) & (bs < 0.45) & (bv > 0.55)).mean())
+    fgh = hsv[_box('fg')]
+    out['fg_green'] = float(((fgh[..., 0] * 360 >= 65) & (fgh[..., 0] * 360 <= 170)
+                             & (fgh[..., 1] > 0.25) & (fgh[..., 2] > 0.12)).mean())
 
     vec = np.zeros(len(COLUMNS), dtype=np.float32)
     for k, v in out.items():

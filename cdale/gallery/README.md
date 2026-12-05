@@ -267,8 +267,9 @@ count per section. Ratings from `review.html` go in their own section
 * **`score.py`** is the part to iterate on. It combines weighted components:
   `light` (sun near the horizon), `sunset` and `colorful` (sky colour, only
   with the sun below ~10°), `redsky` (true red, orange-red or pink in the
-  sky, not pale yellow), `alpenglow`, `alpensnow` (warm light on a snowy
-  peak), `golden` (low warm sun on the land), `sunlit` (crisp daytime
+  sky, not pale yellow), `warmcool` (warm-lit or pastel clouds against
+  blue, side by side), `alpenglow`, `alpensnow` (warm light on a snowy
+  peak; full credit only with something in the sky too), `golden` (low warm sun on the land), `sunlit` (crisp daytime
   shadows), `drama` (textured clouds over sunlit land), `stormlight` (the
   same with a low sun), `snowcap`, `snowlight` (snowy peak at dawn/dusk), `snow`, `clouds`,
   `litclouds` (clouds while the sun is low enough to light them),
@@ -398,6 +399,29 @@ to share when tuning.
   do (10-14 changed blocks), so 2 of 5 penalised February frames had no car.
   Brightness alone can't separate them; per-block colour could (bare dirt is
   brown, cars are grey/black/white).
+* Spring 2024 review and the first best-of batch (top 200 of the whole
+  collection): nearly every 5 had warm and cool colour side by side in the
+  sky. That means orange or pink clouds with blue gaps, or pale pink streaks
+  over pale cyan ("love the warm and cool contrasting clouds"). A clear sky's
+  smooth orange-to-blue gradient doesn't count. `sky_wc` (metrics v8)
+  measures it as the local range of warmth (R-B)/(R+G+B) over 8 px blocks of
+  sky, and feeds `warmcool` (weight 3, as high as `redsky`). Higher weights
+  just trade February's order for spring's. In spring every clear dawn lights
+  the snowy peak, and those were rated 2-3, so `alpensnow` keeps only a
+  quarter of its value unless the sky has warm/cool clouds, lit clouds or
+  sunset colour. Pairs in order, measured on metrics computed from the
+  review photos themselves: spring 65% -> 74%, July 70% -> 81%, February
+  86% -> 80%, fall and winter about the same; all reviews 81% -> 83%. The
+  gold examples are unchanged (256/265 pairs, 47/50 picked). A bonus for
+  snow or green meadow under a colourful sky made no difference, so there
+  isn't one; `fg_green` and the sky's warm/blue/pastel fractions are stored
+  for later. A spring 5 with a dark storm deck over a bright band of sky
+  still scores low: sky brightness range didn't track ratings overall.
+* Rainbows (one best-of 5): at the 1/8-scale decode a rainbow is a faint
+  orange streak, its green and blue blurred away, so it can't be told from
+  a lit cloud edge. Detecting one would need a sharper decode of the sky,
+  e.g. only for frames that already score well with the sun low behind the
+  camera. Not done yet.
 * Scale: rated 2 average ~1.8, 3 ~3.7, 4-5 ~5.4. With `--min-score 3`, all
   4-5s and most 3s of the review are kept, and 4 of 66 2s.
 * The parked-vehicle check was tuned on only ~100 sample photos; on those it

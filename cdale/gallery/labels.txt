@@ -227,3 +227,98 @@
 2024-07-19/20-10-16.jpg mid  # 3
 2024-07-26/20-01-16.jpg mid  # 3
 2024-07-27/06-26-16.jpg mid  # 3
+
+[review 2024-04-01..05-31]
+# Spring review pass (review.html): 5/4 -> good, 3 -> mid, 2 -> low.
+2024-04-01/07-47-16.jpg low  # 2
+2024-04-01/19-12-16.jpg mid  # 3
+2024-04-02/07-16-16.jpg mid  # 3
+2024-04-03/07-16-16.jpg low  # 2
+2024-04-03/19-05-16.jpg mid  # 3
+2024-04-04/07-13-16.jpg low  # 2
+2024-04-04/18-55-16.jpg good  # 4
+2024-04-04/19-42-16.jpg good  # 5
+2024-04-05/06-51-16.jpg mid  # 3
+2024-04-28/19-41-16.jpg low  # 2
+2024-04-29/19-15-16.jpg mid  # 3
+2024-04-30/07-03-16.jpg mid  # 3
+2024-04-30/19-18-16.jpg low  # 2
+2024-05-01/06-39-16.jpg mid  # 3
+2024-05-01/20-03-16.jpg good  # 5 the bright warm sky and the dark sky at the same time
+2024-05-02/19-45-16.jpg low  # 2
+2024-05-03/06-32-16.jpg low  # 2
+2024-05-03/19-40-16.jpg mid  # 3
+2024-05-04/06-35-16.jpg low  # 2
+2024-05-04/19-25-16.jpg mid  # 3
+2024-05-06/19-44-16.jpg mid  # 3
+2024-05-07/19-12-16.jpg mid  # 3
+2024-05-07/19-46-16.jpg mid  # 3
+2024-05-08/06-31-16.jpg low  # 2
+2024-05-08/19-58-16.jpg good  # 4
+2024-05-10/19-24-17.jpg good  # 4 the dark clouds contrasted with the almost sunny meadow
+2024-05-12/19-35-16.jpg mid  # 3
+2024-05-13/06-29-16.jpg mid  # 3
+2024-05-13/19-57-16.jpg good  # 4
+2024-05-14/06-07-16.jpg good  # 4
+2024-05-15/06-44-16.jpg good  # 4
+2024-05-15/19-38-16.jpg mid  # 3
+2024-05-16/06-19-16.jpg mid  # 3
+2024-05-16/15-24-16.jpg mid  # 3
+2024-05-16/19-58-16.jpg mid  # 3
+2024-05-17/06-21-16.jpg mid  # 3
+2024-05-17/18-44-16.jpg good  # 4
+2024-05-18/06-22-16.jpg good  # 4
+2024-05-18/19-26-16.jpg mid  # 3
+2024-05-19/06-36-16.jpg mid  # 3
+2024-05-19/19-51-16.jpg mid  # 3
+2024-05-20/06-19-16.jpg mid  # 3
+2024-05-22/08-19-16.jpg low  # 2
+2024-05-22/18-49-16.jpg mid  # 3
+2024-05-22/19-22-16.jpg mid  # 3
+2024-05-23/06-14-16.jpg low  # 2
+2024-05-23/20-21-16.jpg good  # 5
+2024-05-24/06-16-16.jpg mid  # 3
+2024-05-24/19-42-16.jpg mid  # 3
+2024-05-26/06-52-16.jpg mid  # 3
+2024-05-26/19-41-16.jpg mid  # 3
+2024-05-27/06-17-16.jpg low  # 2
+2024-05-27/19-30-16.jpg mid  # 3
+2024-05-28/06-19-16.jpg low  # 2
+2024-05-28/15-55-17.jpg low  # 2
+2024-05-28/20-10-16.jpg mid  # 3
+2024-05-29/06-19-16.jpg mid  # 3
+2024-05-29/19-45-16.jpg good  # 4
+2024-05-30/06-16-16.jpg mid  # 3
+2024-05-30/19-30-16.jpg low  # 2
+2024-05-31/06-17-16.jpg low  # 2
+2024-05-31/19-52-16.jpg mid  # 3
+
+[best-of 2026-12 batch 1]
+# Refinement pass over the top 200 of the whole collection (export --limit 200).
+# Only standouts were rated; unrated frames are not disliked, so this section
+# has no low grades. 5/4 -> good.
+2022-11-06/17-06-16.jpg good  # 5 love the warm and cool contrasting clouds in sky
+2022-12-09/07-15-16.jpg good  # 5 love the warm colored sky and snow contrast
+2022-12-23/16-49-16.jpg good  # 5 love the warm colored sky and snow contrast, especially the warm/cool contrast in the clouds
+2023-03-02/17-59-17.jpg good  # 5 love the warm colored sky and snow contrast
+2023-06-04/20-32-16.jpg good  # 4 love the touch of alpenglow, snowcap and lush green foreground
+2024-05-23/20-21-16.jpg good  # 5 love the sky pastel colors contrasted with the lush green meadow
+2024-06-29/05-41-16.jpg good  # 5 love the contrasting pastels in the sky matching the lush green meadow
+2024-10-11/07-07-16.jpg good  # 5 love the warm and cool contrasting clouds in sky
+2025-01-01/16-52-17.jpg good  # 5 love the warm colored sky and snow contrast, and the warm/cool cloud contrasting colors
+2025-01-13/16-58-16.jpg good  # 5 love the warm and cool contrasting clouds in sky
+2025-03-23/19-28-16.jpg good  # 5 love the warm and cool contrasting clouds in sky
+2025-05-04/06-02-16.jpg good  # 5 love the warm and cool contrasting clouds in sky
+2025-07-14/20-30-16.jpg good  # 5 love the rainbow showing in the valley, maybe something we can add a dedicated score dimension for? not a deal breaker but nice to have, dont spend a bunch of extra CPU cycles compared to our other filters
+2025-09-12/19-23-16.jpg good  # 5 love the pastels in the sky
+2025-09-19/06-47-16.jpg good  # 5 love the warm and cool contrasting clouds in sky
+2025-09-21/19-05-16.jpg good  # 5 love the warm and cool contrasting clouds in sky
+2025-09-28/07-00-16.jpg good  # 5 love the warm and cool contrasting clouds in sky
+2025-10-06/18-44-16.jpg good  # 5 love the warm and cool contrasting clouds in sky, especially contrasted with the green lush meadow foreground
+2025-10-16/07-24-16.jpg good  # 5 love the warm and cool contrasting clouds in sky, the dusting of snow on mountain, and the fall colors in valley
+2025-10-26/18-19-16.jpg good  # 5 love the warm and cool contrasting clouds in sky
+2025-11-03/17-12-16.jpg good  # 5 love the warm/cool contrast in the sky, the touch of snow on mountain
+2025-11-28/16-48-16.jpg good  # 5 love the contrast and warm/cool clouds in sky
+2025-12-07/16-48-16.jpg good  # 5 love the warm colored sky and snow contrast, and again the warm/cool sky contrast
+2025-12-09/16-46-16.jpg good  # 5 love the warm colored sky and snow contrast, the warm/cool clouds contrast are also lovely
+2025-12-10/16-55-16.jpg good  # 5 love the warm colored sky and snow contrast
