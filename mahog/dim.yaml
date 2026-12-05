@@ -6,7 +6,7 @@ esphome:
   comment: $zone_friendly
 
 bk72xx:
-  board: generic-bk7231n-qfn32-tuya
+  board: ${board}
 
 uart:
   rx_pin: RX1

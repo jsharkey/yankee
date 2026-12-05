@@ -2,6 +2,7 @@
 substitutions:
   zone: office
   zone_friendly: "Office"
+  board: generic-bk7231n-qfn32-tuya
 
 packages:
   auto: !include dim.yaml
