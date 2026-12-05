@@ -13,16 +13,28 @@ template:
                       | selectattr('state', 'in', ['unavailable', 'unknown'])
                       | map(attribute='name') | list }}
   - binary_sensor:
+      # On when any critical outlet is switched off OR has stopped reporting
+      # power (binary_sensor.zigbee_outlet_power_stale). Name kept as-is so the
+      # entity_id, and the alerts built on it, don't change.
       - name: "Zigbee Critical Outlet Off"
         state: >
           {{ expand('switch.critical_outlets')
              | selectattr('state', 'eq', 'off')
-             | list | count > 0 }}
+             | list | count > 0
+             or is_state('binary_sensor.zigbee_outlet_power_stale', 'on') }}
         attributes:
           off_outlets: >
             {{ expand('switch.critical_outlets')
                | selectattr('state', 'eq', 'off')
                | map(attribute='name') | list }}
+          stale_outlets: >
+            {{ state_attr('binary_sensor.zigbee_outlet_power_stale', 'stale_outlets') or [] }}
+          problem_outlets: >
+            {{ (expand('switch.critical_outlets')
+                | selectattr('state', 'eq', 'off')
+                | map(attribute='name')
+                | map('regex_replace', '$', ' (off)') | list)
+               + (state_attr('binary_sensor.zigbee_outlet_power_stale', 'stale_outlets') or []) }}
   - binary_sensor:
       # Early warning: a power-monitoring outlet in switch.critical_outlets has
       # stopped sending power reports. ZHA re-sends readings at least every
@@ -60,7 +72,7 @@ template:
                           | selectattr('attributes.device_class', 'eq', 'power') %}
                 {% set age = (now() - s.last_reported).total_seconds() %}
                 {% if age > max_age %}
-                  {% set ns.out = ns.out + [sw.name ~ ' (' ~ (age / 60) | round(0) | int ~ ' min)'] %}
+                  {% set ns.out = ns.out + [sw.name ~ ' (no power data ' ~ (age / 60) | round(0) | int ~ ' min)'] %}
                 {% endif %}
               {% endfor %}
             {% endfor %}
