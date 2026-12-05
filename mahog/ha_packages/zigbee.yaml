@@ -23,3 +23,56 @@ template:
             {{ expand('switch.critical_outlets')
                | selectattr('state', 'eq', 'off')
                | map(attribute='name') | list }}
+  - binary_sensor:
+      # Early warning: a power-monitoring outlet in switch.critical_outlets has
+      # stopped sending power reports. ZHA re-sends readings at least every
+      # ~15 min even when unchanged (updating last_reported), so silence longer
+      # than max_age means the outlet has likely dropped off, well before ZHA's
+      # own mains-powered unavailable timeout (2 h by default).
+      - name: "Zigbee Outlet Power Stale"
+        unique_id: zigbee_outlet_power_stale
+        icon: mdi:power-plug-off-outline
+        device_class: problem
+        state: >
+          {% set max_age = 20 * 60 %}
+          {% set ns = namespace(n=0) %}
+          {% for sw in expand('switch.critical_outlets') %}
+            {% set dev = device_id(sw.entity_id) %}
+            {% for s in expand(device_entities(dev) if dev else [])
+                        | selectattr('domain', 'eq', 'sensor')
+                        | selectattr('attributes.device_class', 'defined')
+                        | selectattr('attributes.device_class', 'eq', 'power') %}
+              {% if (now() - s.last_reported).total_seconds() > max_age %}
+                {% set ns.n = ns.n + 1 %}
+              {% endif %}
+            {% endfor %}
+          {% endfor %}
+          {{ ns.n > 0 }}
+        attributes:
+          stale_outlets: >
+            {% set max_age = 20 * 60 %}
+            {% set ns = namespace(out=[]) %}
+            {% for sw in expand('switch.critical_outlets') %}
+              {% set dev = device_id(sw.entity_id) %}
+              {% for s in expand(device_entities(dev) if dev else [])
+                          | selectattr('domain', 'eq', 'sensor')
+                          | selectattr('attributes.device_class', 'defined')
+                          | selectattr('attributes.device_class', 'eq', 'power') %}
+                {% set age = (now() - s.last_reported).total_seconds() %}
+                {% if age > max_age %}
+                  {% set ns.out = ns.out + [sw.name ~ ' (' ~ (age / 60) | round(0) | int ~ ' min)'] %}
+                {% endif %}
+              {% endfor %}
+            {% endfor %}
+            {{ ns.out }}
+          monitored_outlets: >
+            {% set ns = namespace(n=0) %}
+            {% for sw in expand('switch.critical_outlets') %}
+              {% set dev = device_id(sw.entity_id) %}
+              {% set ns.n = ns.n + (expand(device_entities(dev) if dev else [])
+                          | selectattr('domain', 'eq', 'sensor')
+                          | selectattr('attributes.device_class', 'defined')
+                          | selectattr('attributes.device_class', 'eq', 'power')
+                          | list | count) %}
+            {% endfor %}
+            {{ ns.n }}
