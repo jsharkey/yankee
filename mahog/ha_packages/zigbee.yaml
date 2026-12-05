@@ -41,6 +41,9 @@ template:
       # ~15 min even when unchanged (updating last_reported), so silence longer
       # than max_age means the outlet has likely dropped off, well before ZHA's
       # own mains-powered unavailable timeout (2 h by default).
+      # Some outlets expose more than one power sensor (e.g. active power plus a
+      # metering "instantaneous demand" that rarely updates), so each outlet is
+      # judged by its most recently reported power sensor.
       - name: "Zigbee Outlet Power Stale"
         unique_id: zigbee_outlet_power_stale
         icon: mdi:power-plug-off-outline
@@ -50,14 +53,14 @@ template:
           {% set ns = namespace(n=0) %}
           {% for sw in expand('switch.critical_outlets') %}
             {% set dev = device_id(sw.entity_id) %}
-            {% for s in expand(device_entities(dev) if dev else [])
+            {% set pw = expand(device_entities(dev) if dev else [])
                         | selectattr('domain', 'eq', 'sensor')
                         | selectattr('attributes.device_class', 'defined')
-                        | selectattr('attributes.device_class', 'eq', 'power') %}
-              {% if (now() - s.last_reported).total_seconds() > max_age %}
-                {% set ns.n = ns.n + 1 %}
-              {% endif %}
-            {% endfor %}
+                        | selectattr('attributes.device_class', 'eq', 'power')
+                        | sort(attribute='last_reported', reverse=true) | list %}
+            {% if pw and (now() - pw[0].last_reported).total_seconds() > max_age %}
+              {% set ns.n = ns.n + 1 %}
+            {% endif %}
           {% endfor %}
           {{ ns.n > 0 }}
         attributes:
@@ -66,25 +69,31 @@ template:
             {% set ns = namespace(out=[]) %}
             {% for sw in expand('switch.critical_outlets') %}
               {% set dev = device_id(sw.entity_id) %}
-              {% for s in expand(device_entities(dev) if dev else [])
-                          | selectattr('domain', 'eq', 'sensor')
-                          | selectattr('attributes.device_class', 'defined')
-                          | selectattr('attributes.device_class', 'eq', 'power') %}
-                {% set age = (now() - s.last_reported).total_seconds() %}
-                {% if age > max_age %}
-                  {% set ns.out = ns.out + [sw.name ~ ' (no power data ' ~ (age / 60) | round(0) | int ~ ' min)'] %}
-                {% endif %}
-              {% endfor %}
-            {% endfor %}
-            {{ ns.out }}
-          monitored_outlets: >
-            {% set ns = namespace(n=0) %}
-            {% for sw in expand('switch.critical_outlets') %}
-              {% set dev = device_id(sw.entity_id) %}
-              {% set ns.n = ns.n + (expand(device_entities(dev) if dev else [])
+              {% set pw = expand(device_entities(dev) if dev else [])
                           | selectattr('domain', 'eq', 'sensor')
                           | selectattr('attributes.device_class', 'defined')
                           | selectattr('attributes.device_class', 'eq', 'power')
-                          | list | count) %}
+                          | sort(attribute='last_reported', reverse=true) | list %}
+              {% if pw %}
+                {% set age = (now() - pw[0].last_reported).total_seconds() %}
+                {% if age > max_age %}
+                  {% set ns.out = ns.out + [sw.name ~ ' (no power data ' ~ (age / 60) | round(0) | int ~ ' min)'] %}
+                {% endif %}
+              {% endif %}
             {% endfor %}
-            {{ ns.n }}
+            {{ ns.out }}
+          freshest_power_sensors: >
+            {% set ns = namespace(out=[]) %}
+            {% for sw in expand('switch.critical_outlets') %}
+              {% set dev = device_id(sw.entity_id) %}
+              {% set pw = expand(device_entities(dev) if dev else [])
+                          | selectattr('domain', 'eq', 'sensor')
+                          | selectattr('attributes.device_class', 'defined')
+                          | selectattr('attributes.device_class', 'eq', 'power')
+                          | sort(attribute='last_reported', reverse=true) | list %}
+              {% if pw %}
+                {% set ns.out = ns.out + [sw.name ~ ': ' ~ pw[0].entity_id
+                                          ~ ' (of ' ~ pw | count ~ ' power sensors)'] %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.out }}
