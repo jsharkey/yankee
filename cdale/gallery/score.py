@@ -9,6 +9,7 @@ import numpy as np
 
 import metrics
 from metrics import COL
+from progress import Progress
 
 # Frames below this are never picked.
 MIN_SCORE = 3.0
@@ -293,7 +294,9 @@ def parked(m, elev, days, minutes):
     # (years of days would make an all-pairs search slow).
     order = np.argsort(kd, kind='stable')
     kd_sorted = kd[order]
+    bar = Progress(len(keys), 'score: parked check', '10-min slots')
     for j, ((d, b), rows) in enumerate(keys.items()):
+        bar.update(1)
         lo = np.searchsorted(kd_sorted, d - DRV_REF_DAYS, 'left')
         hi = np.searchsorted(kd_sorted, d + DRV_REF_DAYS, 'right')
         cand = order[lo:hi]
@@ -309,6 +312,7 @@ def parked(m, elev, days, minutes):
         v = ramp(changed, *DRV_BLOCKS)
         v[changed > DRV_MAX_FRAC * k] = 0
         out[rows] = v
+    bar.close()
     return out
 
 
@@ -333,7 +337,9 @@ def off_aim(m, elev, days):
             strong = r & (strength >= np.median(strength[r]))
             med[d] = np.median(ys[strong], axis=0)
     judge = (elev > -8) & ~excluded(m, elev)
+    bar = Progress(len(udays), 'score: aim check', 'days')
     for d in udays:
+        bar.update(1)
         refs = [v for e, v in med.items() if e != d and abs(e - d) <= AIM_REF_DAYS]
         if len(refs) < 3:
             continue
@@ -355,6 +361,7 @@ def off_aim(m, elev, days):
             better = res < best_res
             best_res[better], best_dx[better], best_dy[better] = res[better], dx, dy[better]
         out[rows] = (best_res < AIM_FIT) & ((np.abs(best_dx) >= AIM_DX) | (np.abs(best_dy) > AIM_DY))
+    bar.close()
     return out
 
 

@@ -35,6 +35,7 @@ import numpy as np
 import detect
 import metrics
 import score
+from progress import Progress
 
 PHOTO_W = 1024          # long side of photo copies
 WINDOW_W = 640          # long side of --window sequence frames
@@ -242,7 +243,9 @@ def build(S, picks, args, root, here):
         mw.writerow(['file', 'reason', 'day', 'name', 'score', 'day_rank', 'elev', 'parts'])
         counts, skipped = {}, {}
         num = 0
+        bar = Progress(len(chosen), 'bundle photos', 'photos')
         for reason, i, focus in chosen:
+            bar.update(1)
             if zf.fp.tell() > budget:
                 skipped[reason] = skipped.get(reason, 0) + 1
                 continue
@@ -250,7 +253,7 @@ def build(S, picks, args, root, here):
                 data = _photo(root / S.days[i] / S.names[i], focus,
                               WINDOW_W if reason == 'window' else PHOTO_W)
             except Exception as e:
-                print(f'  skip photo {S.days[i]}/{S.names[i]}: {e}', file=sys.stderr)
+                bar.write(f'  skip photo {S.days[i]}/{S.names[i]}: {e}')
                 continue
             if zf.fp.tell() + len(data) > budget:
                 skipped[reason] = skipped.get(reason, 0) + 1
@@ -261,6 +264,7 @@ def build(S, picks, args, root, here):
             counts[reason] = counts.get(reason, 0) + 1
             mw.writerow([name, reason, S.days[i], S.names[i], f'{S.total[i]:.3f}', rank[i],
                          f'{S.elev[i]:.1f}', S.describe(i)])
+        bar.close()
         zf.writestr('photos.csv', manifest.getvalue())
 
         info = {
