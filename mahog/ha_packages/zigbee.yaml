@@ -1,0 +1,25 @@
+template:
+  - binary_sensor:
+      - name: "Zigbee Device Offline"
+        state: >
+          {{ states | selectattr('domain', 'in', ['sensor', 'binary_sensor', 'light', 'switch'])
+                    | selectattr('entity_id', 'in', integration_entities('zha'))
+                    | selectattr('state', 'in', ['unavailable', 'unknown'])
+                    | list | count > 0 }}
+        attributes:
+          offline_devices: >
+            {{ states | selectattr('domain', 'in', ['sensor', 'binary_sensor', 'light', 'switch'])
+                      | selectattr('entity_id', 'in', integration_entities('zha'))
+                      | selectattr('state', 'in', ['unavailable', 'unknown'])
+                      | map(attribute='name') | list }}
+  - binary_sensor:
+      - name: "Zigbee Critical Outlet Off"
+        state: >
+          {{ expand('switch.critical_outlets')
+             | selectattr('state', 'eq', 'off')
+             | list | count > 0 }}
+        attributes:
+          off_outlets: >
+            {{ expand('switch.critical_outlets')
+               | selectattr('state', 'eq', 'off')
+               | map(attribute='name') | list }}
