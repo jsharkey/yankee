@@ -21,13 +21,17 @@ WEIGHTS = {
     'light': 0.6,      # sun near the horizon: blue hour / golden hour
     'sunset': 4.0,     # warm (red/orange/pink/gold) sky: the main event
     'colorful': 2.0,   # overall sky colourfulness
-    'alpenglow': 0.6,  # warm light on the summit (common on any clear dawn/dusk)
+    'alpenglow': 0.3,  # warm light on the summit (common on any clear dawn/dusk;
+                       # on snow see alpensnow)
     'golden': 0.5,     # warm low sun on the meadow
     'sunlit': 0.3,     # direct sun on the land (crisp shadows), daytime
     'drama': 0.8,      # textured clouds while the land is sunlit
     'snowcap': 1.0,    # snow on the peak, visible (not fogged in)
     'snowlight': 1.0,  # snowcapped peak in dawn/dusk light (pastel skies too)
     'snow': 0.5,       # snow on the ground
+    'redsky': 3.0,     # red/orange-red/pink in the sky with a low sun
+    'alpensnow': 2.0,  # warm light on a snowy peak
+    'stormlight': 0.5, # dramatic clouds over land lit by a low sun
     'clouds': 0.3,     # structure in the sky rather than flat blue/grey
     'litclouds': 1.2,  # textured clouds while the sun is low enough to light them warmly
     'contrast': 0.3,   # daytime tonal range: storm light works without any colour
@@ -42,6 +46,9 @@ WEIGHTS = {
     'fog': -2.0,       # whole valley fogged in
     'hidden': -2.5,    # mountain hidden by cloud (partly covered is fine)
 }
+
+# Red/pink fraction of the sky (sky_hue bins) -> 0..1 for 'redsky'.
+RED_SKY = (0.01, 0.05)
 
 # Detector confidence -> 0..1 for the 'animal' component.
 ANIMAL_CONF = (0.20, 0.70)
@@ -65,6 +72,32 @@ DRV_DEV = 0.5
 DRV_BLOCKS = (3, 7)     # changed blocks -> 0..1; a truck covers ~6
 DRV_MAX_FRAC = 0.4      # more of the driveway than this changed: snow, a
                         # different light; not a vehicle
+
+# Snow melting off the gravel (or falling on it) changes a block as much as
+# a car does. A changed block doesn't count when it is bare brown dirt that
+# was brighter (snow) on the reference days, or white that was brown dirt:
+# dirt is warm and saturated (warmth 0.11-0.33, saturation 0.30+ in winter
+# 2024-25), cars neutral (warmth ~0, saturation <0.25).
+DRV_DIRT_WARM = 0.10
+DRV_DIRT_SAT = 0.28
+DRV_DIRT_LUM = 0.09     # absolute brightness; dark blocks at dusk aren't judged
+DRV_WHITE_SAT = 0.15
+
+# Camera aim: each frame's skyline (metrics sky_y*) against the median of
+# the other days within AIM_REF_DAYS (frames with the sun above 5 deg and a
+# strong skyline). The best horizontal shift (up to AIM_MAX_DX column bands
+# of 1/64 frame) and vertical offset are fitted on the stronger half of the
+# columns. A good fit (residual < AIM_FIT) that is shifted by AIM_DX bands or
+# AIM_DY of the frame height means the camera was knocked: July 2024 had
+# shifts of 2-4 bands / 3-18%; aligned frames stay within 1 band and 3%.
+# Frames where storm or fog hides all but the near hill can be flagged too;
+# they score low anyway.
+AIM_REF_DAYS = 14
+AIM_MAX_DX = 4
+AIM_DX = 2
+AIM_DY = 0.03
+AIM_FIT = 0.02
+AIM_MIN_FRAMES = 5     # daylight frames for a day to serve as reference
 
 # Motion at the same spot and time of day on several days is light moving
 # over the scenery (sunrise on a tree), not an animal.
@@ -133,8 +166,19 @@ def _raw_motion(m, elev=None):
     return out
 
 
+# The parking spots right under the camera, either side of the gravel's
+# near end: a car's roof box or people walking past fill a corner (July
+# 2024: both counted as animal motion).
+NEAR_CORNERS = [(0.00, 0.88, 0.15, 1.00), (0.70, 0.92, 1.00, 1.00)]   # x0, y0, x1, y1
+
+
 def in_driveway(m):
-    return metrics.inside(metrics.DRIVEWAY, m[:, COL['chg_x']], m[:, COL['chg_y']])
+    """Change centred on the gravel or in a parking corner under the camera."""
+    x, y = m[:, COL['chg_x']], m[:, COL['chg_y']]
+    out = metrics.inside(metrics.DRIVEWAY, x, y)
+    for x0, y0, x1, y1 in NEAR_CORNERS:
+        out |= (x >= x0) & (x <= x1) & (y >= y0) & (y <= y1)
+    return out
 
 
 def recurring(m, mot, days, minutes):
@@ -227,6 +271,11 @@ def parked(m, elev, days, minutes):
     c0 = COL['drv0']
     k = len(metrics.DRV_BLOCKS)
     sig = np.log(np.maximum(m[:, c0:c0 + k], 0.05))
+    warm = m[:, COL['drw0']:COL['drw0'] + k]
+    sat = m[:, COL['drs0']:COL['drs0'] + k]
+    lum = m[:, c0:c0 + k] * m[:, [COL['drv_med']]]
+    dirt = (warm > DRV_DIRT_WARM) & (sat > DRV_DIRT_SAT) & (lum > DRV_DIRT_LUM)
+    white = sat < DRV_WHITE_SAT
     ok = (elev > -4) & ~excluded(m, elev)
     dnum = np.array([np.datetime64(d, 'D').astype(np.int64) for d in days])
     tbin = (np.asarray(minutes) // 10).astype(np.int64)
@@ -238,16 +287,66 @@ def parked(m, elev, days, minutes):
     kd = np.array([a for a, _ in keys], dtype=np.int64)
     kb = np.array([b for _, b in keys], dtype=np.int64)
     kmed = np.stack([np.median(sig[v], axis=0) for v in keys.values()]) if keys else np.zeros((0, k))
+    kdirt = np.stack([np.mean(dirt[v], axis=0) for v in keys.values()]) if keys else np.zeros((0, k))
     span = DRV_REF_MIN // 10 + 1
     for j, ((d, b), rows) in enumerate(keys.items()):
         ref = (kd != d) & (np.abs(kd - d) <= DRV_REF_DAYS) & (np.abs(kb - b) <= span)
         if len(np.unique(kd[ref])) < DRV_REF_MIN_DAYS:
             continue
         refsig = np.median(kmed[ref], axis=0)
-        changed = (np.abs(sig[rows] - refsig) > DRV_DEV).sum(axis=1)
+        refdirt = np.mean(kdirt[ref], axis=0) > 0.5
+        dev = sig[rows] - refsig
+        # Snow gone (dirt now, brighter before) or come (white now, dirt before).
+        ground = ((dirt[rows] & (dev < 0)) | (white[rows] & refdirt & (dev > 0)))
+        changed = ((np.abs(dev) > DRV_DEV) & ~ground).sum(axis=1)
         v = ramp(changed, *DRV_BLOCKS)
         v[changed > DRV_MAX_FRAC * k] = 0
         out[rows] = v
+    return out
+
+
+def off_aim(m, elev, days):
+    """Bool per row: the camera's view is shifted from the neighbouring days' (see AIM_*)."""
+    n = len(m)
+    out = np.zeros(n, dtype=bool)
+    if days is None or not n:
+        return out
+    k = metrics.AIM_COLS
+    ys = m[:, COL['sky_y0']:COL['sky_y0'] + k]
+    es = m[:, COL['sky_e0']:COL['sky_e0'] + k]
+    days = np.asarray(days)
+    dnum = np.array([np.datetime64(d, 'D').astype(np.int64) for d in days])
+    ok = (elev > 5) & ~excluded(m, elev)
+    strength = np.median(es, axis=1)
+    udays = np.unique(dnum)
+    med = {}
+    for d in udays:
+        r = ok & (dnum == d)
+        if r.sum() >= AIM_MIN_FRAMES:
+            strong = r & (strength >= np.median(strength[r]))
+            med[d] = np.median(ys[strong], axis=0)
+    judge = (elev > -8) & ~excluded(m, elev)
+    for d in udays:
+        refs = [v for e, v in med.items() if e != d and abs(e - d) <= AIM_REF_DAYS]
+        if len(refs) < 3:
+            continue
+        ref = np.median(refs, axis=0)
+        rows = np.flatnonzero(judge & (dnum == d))
+        if not len(rows):
+            continue
+        best_res = np.full(len(rows), np.inf)
+        best_dx = np.zeros(len(rows))
+        best_dy = np.zeros(len(rows))
+        for dx in range(-AIM_MAX_DX, AIM_MAX_DX + 1):
+            a, b = slice(max(0, dx), k + min(0, dx)), slice(max(0, -dx), k + min(0, -dx))
+            diff, w = ys[rows, a] - ref[b], es[rows, a]
+            # Fit on each frame's stronger half of the columns.
+            diff = np.where(w >= np.median(w, axis=1, keepdims=True), diff, np.nan)
+            dy = np.nanmedian(diff, axis=1)
+            res = np.nanmedian(np.abs(diff - dy[:, None]), axis=1)
+            better = res < best_res
+            best_res[better], best_dx[better], best_dy[better] = res[better], dx, dy[better]
+        out[rows] = (best_res < AIM_FIT) & ((np.abs(best_dx) >= AIM_DX) | (np.abs(best_dy) > AIM_DY))
     return out
 
 
@@ -274,6 +373,14 @@ def score(m, elev, am, days, det=None, minutes=None):
     parts['sunset'] = np.maximum(ramp(g('sky_warm'), 0.02, 0.30),
                                  ramp(g('sky_hi_warm'), 0.02, 0.30)) * low_sun
     parts['colorful'] = ramp(g('sky_colorful'), 25, 70) * low_sun
+    # Red, orange-red and pink sky (hue 0-30 and 300-360 deg, by saturation):
+    # every review's 4-5s have ~1.5% of the sky in it, their 2-3s ~0.2%, and
+    # the gold examples (labels.txt top) up to 5%+; the ramp starts late so a
+    # glow just starting (2025-07-01 20:29, graded mid) doesn't outrank them. The
+    # warm fraction above also counts pale yellow, which summer evening
+    # clouds are full of (rated 3).
+    red = g('sky_hue0') + g('sky_hue10') + g('sky_hue11')
+    parts['redsky'] = ramp(red, RED_SKY[0], RED_SKY[1]) * low_sun
     # A warm-lit peak shows up on nearly every clear sunrise/sunset
     # (peak_warm 0.3-0.8), so it's a modest bonus rather than a highlight.
     parts['alpenglow'] = ramp(g('peak_warm'), 0.05, 0.40)
@@ -288,6 +395,10 @@ def score(m, elev, am, days, det=None, minutes=None):
     parts['sunlit'] = sunlit
     # Ordinary fair-weather cumulus is ~2-2.5; towering, contrasty clouds 3+.
     parts['drama'] = ramp(g('sky_grad'), 2.0, 3.5) * sunlit
+    # Storm light: the same with the sun low, the land lit gold under a
+    # dark, textured sky (gold 2022-11-05 16:48; July 2024's one 4). Midday
+    # drama was mostly rated 2, so this stays small.
+    parts['stormlight'] = parts['drama'] * ramp(elev, 2, 6) * ramp(elev, 22, 16)
     # How much of the mountain shows: texture on the snowcap face (hidden
     # ~0.005), or the peak's contrast against the sky, which survives the flat
     # hazy light of mid-morning when the face texture doesn't (hidden ~0.02,
@@ -303,6 +414,9 @@ def score(m, elev, am, days, det=None, minutes=None):
     # dawn under a plain grey or blue sky was rated "not very interesting".
     warm_hint = ramp(np.maximum(g('sky_warm'), g('sky_hi_warm')), 0.0, 0.08)
     parts['snowlight'] = parts['snowcap'] * np.maximum(parts['light'], ramp(elev, 12, 6)) * warm_hint
+    # Warm light on a snowy peak: February's 4-5s (alpenglow on bare summer
+    # rock was rated 2).
+    parts['alpensnow'] = parts['alpenglow'] * parts['snowcap']
     # Bright dry dirt and grass in summer reach ~0.06; snow cover is 0.1+.
     parts['snow'] = ramp(day_level(g('fg_white'), days, elev), 0.08, 0.30)
     # Clouds: large-scale light/dark variation plus fine structure. Overcast
@@ -336,12 +450,13 @@ def score(m, elev, am, days, det=None, minutes=None):
     parts['driveway'] = drive
     # Red ghost: no landscape colour here is that red (0 on clean frames,
     # ~0.01 with flare). Edge glow: the dark tree at the left edge lit up to
-    # twice the foreground's brightness (clean frames stay under ~1.1).
+    # twice the foreground's brightness (clean frames stay under ~1.1; the
+    # low summer evening sun lighting that tree directly reaches ~1.28).
     # Midday ghost: a soft reddish disc over the meadow (clean frames <= 0.31,
     # flared 0.42+); only with a high sun, since low sun reddens everything.
     blob = ramp(g('flare_blob'), 0.33, 0.42) * ramp(elev, 10, 16)
     parts['flare'] = np.maximum(np.maximum(ramp(g('flare_red'), 0.002, 0.006),
-                                           ramp(g('flare_edge'), 1.25, 1.6)) * ramp(elev, -2, 0), blob)
+                                           ramp(g('flare_edge'), 1.3, 1.6)) * ramp(elev, -2, 0), blob)
     parts['dark'] = ramp(g('mean_l'), 0.15, 0.06)
     # Fog flattens the valley's detail. Both cameras stay well above 1.5 on
     # clear frames (the 2024 camera is softer: ~2.3+, vs ~3+ in 2022).
@@ -353,5 +468,6 @@ def score(m, elev, am, days, det=None, minutes=None):
         total += parts[k]
 
 
-    total[excluded(m, elev)] = -1.0
+    # A camera knocked off aim puts every region in the wrong place.
+    total[excluded(m, elev) | off_aim(m, elev, days)] = -1.0
     return total, parts

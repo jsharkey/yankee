@@ -187,32 +187,58 @@ def extract_day(day_dir, cache, lat, lon, force=False, stale=(), redo_code=False
         if st == 'current' or (st == 'code' and not redo_code):
             return day, len(day_inputs(day_dir, stale)[1]), 'cached'
     files, names, sizes = day_inputs(day_dir, stale)
-    vecs, grays, keep = [], [], []
-    for f in files:
-        try:
-            v, g = metrics.image_metrics(f)
-        except Exception as e:  # truncated upload, etc.
-            print(f'  skip {f}: {e}', file=sys.stderr)
-            continue
-        vecs.append(v)
-        grays.append(g)
-        keep.append(f)
-    m = np.stack(vecs) if vecs else np.zeros((0, len(metrics.COLUMNS)), np.float32)
-    if len(grays):
+    results = []
+    for i, f in enumerate(files):
+        results.append(decode_one(i, f, f))
+    return save_day(cache, day, files, names, sizes, results)
+
+
+def decode_one(i, name, src):
+    """(i, metric vector, grey frame, error) for one image; src is a path or bytes."""
+    try:
+        v, g = metrics.image_metrics(src)
+        return i, v, g, None
+    except Exception as e:  # truncated upload, etc.
+        return i, None, None, f'{name}: {e}'
+
+
+def decode_batch(batch):
+    """Worker: decode [(i, name, bytes)] already read from disk."""
+    return [decode_one(i, name, data) for i, name, data in batch]
+
+
+def save_day(cache, day, files, names, sizes, results):
+    """Change metrics over the day's decoded frames, then write the cache file.
+
+    results: decode_one() tuples for files (any order). Returns (day, frames, 'extracted').
+    """
+    results = sorted(results, key=lambda r: r[0])
+    for _, v, _, err in results:
+        if err:
+            print(f'  skip {day}/{err}', file=sys.stderr)
+    good = [r for r in results if r[3] is None]
+    keep = [files[r[0]] for r in good]
+    m = np.stack([r[1] for r in good]) if good else np.zeros((0, len(metrics.COLUMNS)), np.float32)
+    if good:
         c = metrics.COL['chg_max']
-        m[:, c:c + 6] = metrics.change_metrics(grays, [minute_of_day(f.name) for f in keep])
+        m[:, c:c + 6] = metrics.change_metrics([r[2] for r in good], [minute_of_day(f.name) for f in keep])
     Path(cache).mkdir(parents=True, exist_ok=True)
     tmp = cache_path(cache, day).with_suffix('.tmp.npz')
     import PIL
     np.savez_compressed(
         tmp, version=metrics.METRICS_VERSION, columns=np.array(metrics.COLUMNS),
         names=np.array([f.name for f in keep]),
-        sizes=np.array([f.stat().st_size for f in keep], dtype=np.int64),
+        sizes=np.array([sizes[r[0]] for r in good], dtype=np.int64),
         input_names=np.array(names), input_sizes=sizes,
         code_hash=metrics.CODE_HASH, created=datetime.now().isoformat(timespec='seconds'),
         pillow=PIL.__version__, metrics=m)
     os.replace(tmp, cache_path(cache, day))
     return day, len(keep), 'extracted'
+
+
+def finish_day(cache, day, files, names, sizes, results):
+    """Worker wrapper for save_day (runs change detection off the main process)."""
+    return save_day(cache, day, files, names, sizes, results)
 
 
 def load_all(args, pad_days=0):
@@ -436,11 +462,129 @@ def cmd_extract(args):
             print(*extract_day(d, args.cache, args.lat, args.lon, args.force, ranges, args.code_changed),
                   file=sys.stderr)
         return
+    extract_pipeline(days, args, ranges)
+
+
+READ_BATCH = 24          # frames per decode task
+
+
+def extract_pipeline(days, args, ranges):
+    """Readers -> decoders -> per-day finish.
+
+    The disk, not the CPU, is the limit: many processes each reading their
+    own day make the disk seek between folders. Here --readers threads each
+    read one day's files in order (whole files, so ZFS/readahead see
+    sequential reads) and hand the bytes to -j decoder processes. A day is
+    finished (change detection, cache write) by a worker once all its frames
+    are decoded. Memory in flight is bounded by a queue of read batches.
+    """
+    import queue
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(16) as tp:
+        sts = list(tp.map(lambda d: day_status(d, args.cache, ranges), days))
+    todo = []
+    for d, st in zip(days, sts):
+        if args.force or st not in ('current', 'code') or (st == 'code' and args.code_changed):
+            todo.append(d)
+    print(f'{len(days) - len(todo)} day(s) already current; extracting {len(todo)} with '
+          f'{args.readers} reader(s) and {args.jobs} decoder(s)', file=sys.stderr)
+    if not todo:
+        return
+
+    day_q = queue.Queue()
+    for d in todo:
+        day_q.put(d)
+    batch_q = queue.Queue(maxsize=max(4, args.jobs * 2))
+    info = {}                       # day -> (files, names, sizes)
+    lock = threading.Lock()
+    stats = {'bytes': 0, 'frames': 0}
+
+    def reader():
+        while True:
+            try:
+                d = day_q.get_nowait()
+            except queue.Empty:
+                batch_q.put(None)
+                return
+            files, names, sizes = day_inputs(d, ranges)
+            with lock:
+                info[d.name] = (files, names, sizes)
+            batch_q.put(('start', d.name, len(files)))
+            batch = []
+            for i, f in enumerate(files):
+                try:
+                    data = f.read_bytes()
+                except OSError as e:
+                    data = b''
+                    print(f'  unreadable {f}: {e}', file=sys.stderr)
+                with lock:
+                    stats['bytes'] += len(data)
+                batch.append((i, f.name, data))
+                if len(batch) >= READ_BATCH:
+                    batch_q.put(('batch', d.name, batch))
+                    batch = []
+            if batch:
+                batch_q.put(('batch', d.name, batch))
+
+    threads = [threading.Thread(target=reader, daemon=True) for _ in range(args.readers)]
+    for t in threads:
+        t.start()
+
+    expected, results, finishing = {}, {}, []
+    done_readers, done_days, t0 = 0, 0, time.time()
+    inflight = threading.Semaphore(args.jobs * 2)
     with ProcessPoolExecutor(args.jobs) as ex:
-        futs = [ex.submit(extract_day, d, args.cache, args.lat, args.lon, args.force, ranges, args.code_changed)
-                for d in days]
-        for f in as_completed(futs):
-            print(*f.result(), file=sys.stderr)
+        def maybe_finish(day):
+            if day in expected and len(results[day]) == expected[day]:
+                files, names, sizes = info[day]
+                finishing.append(ex.submit(finish_day, args.cache, day, files, names, sizes, results.pop(day)))
+                del expected[day]
+
+        def collect(fut, day, idx):
+            inflight.release()
+            try:
+                out = fut.result()
+            except Exception as e:         # a worker died: count the frames as skipped
+                out = [(i, None, None, f'frame {i}: {type(e).__name__}: {e}') for i in idx]
+            with lock:
+                results[day].extend(out)
+                maybe_finish(day)
+
+        while done_readers < len(threads):
+            item = batch_q.get()
+            if item is None:
+                done_readers += 1
+                continue
+            kind, day, payload = item
+            if kind == 'start':
+                with lock:
+                    expected[day] = payload
+                    results[day] = []
+                    maybe_finish(day)          # a day with no files
+                continue
+            inflight.acquire()
+            fut = ex.submit(decode_batch, payload)
+            fut.add_done_callback(lambda f, day=day, idx=[b[0] for b in payload]: collect(f, day, idx))
+            # Report finished days as they come.
+            while finishing and finishing[0].done():
+                print(*finishing.pop(0).result(), _rate(stats, t0, done_days := done_days + 1, len(todo)),
+                      file=sys.stderr)
+        while inflight._value < args.jobs * 2 or expected:
+            time.sleep(0.2)
+            while finishing and finishing[0].done():
+                print(*finishing.pop(0).result(), _rate(stats, t0, done_days := done_days + 1, len(todo)),
+                      file=sys.stderr)
+        for f in finishing:
+            print(*f.result(), _rate(stats, t0, done_days := done_days + 1, len(todo)), file=sys.stderr)
+
+
+def _rate(stats, t0, done, total):
+    import time
+    dt = max(time.time() - t0, 1e-3)
+    return f'[{done}/{total} days, {stats["bytes"] / dt / 1e6:.0f} MB/s read]'
 
 
 def _spans(names):
@@ -900,7 +1044,11 @@ def main():
 
     sp = sub.add_parser('extract', help='decode images and cache metrics (slow, incremental)')
     common(sp)
-    sp.add_argument('-j', '--jobs', type=int, default=os.cpu_count() or 1)
+    sp.add_argument('-j', '--jobs', type=int, default=os.cpu_count() or 1,
+                    help='decoder processes (default: all cores)')
+    sp.add_argument('--readers', type=int, default=4,
+                    help='threads reading files from disk, one day each (default: %(default)s); '
+                         'more helps on SSD or a wide pool, fewer on a single disk')
     sp.add_argument('--force', action='store_true', help='recompute even if cached')
     sp.add_argument('--code-changed', action='store_true',
                     help='also redo days extracted by a different metrics.py (see status)')
