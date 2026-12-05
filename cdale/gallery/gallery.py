@@ -40,6 +40,7 @@ import metrics
 import score
 import stale as stale_mod
 import sun
+from progress import Progress
 
 TZ = ZoneInfo('America/Denver')
 DAY_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
@@ -212,9 +213,7 @@ def save_day(cache, day, files, names, sizes, results):
     results: decode_one() tuples for files (any order). Returns (day, frames, 'extracted').
     """
     results = sorted(results, key=lambda r: r[0])
-    for _, v, _, err in results:
-        if err:
-            print(f'  skip {day}/{err}', file=sys.stderr)
+    errors = [r[3] for r in results if r[3]]
     good = [r for r in results if r[3] is None]
     keep = [files[r[0]] for r in good]
     m = np.stack([r[1] for r in good]) if good else np.zeros((0, len(metrics.COLUMNS)), np.float32)
@@ -232,7 +231,8 @@ def save_day(cache, day, files, names, sizes, results):
         code_hash=metrics.CODE_HASH, created=datetime.now().isoformat(timespec='seconds'),
         pillow=PIL.__version__, metrics=m)
     os.replace(tmp, cache_path(cache, day))
-    return day, len(keep), 'extracted'
+    note = f'extracted, {len(errors)} unreadable (e.g. {errors[0]})' if errors else 'extracted'
+    return day, len(keep), note
 
 
 def finish_day(cache, day, files, names, sizes, results):
@@ -262,8 +262,12 @@ def load_all(args, pad_days=0):
     from concurrent.futures import ThreadPoolExecutor
     load = [d for d in load if not day_stale(ranges, d.name)]
     # Decompressing the cache files releases the GIL, so threads overlap it.
-    with ThreadPoolExecutor(8) as ex:
-        loaded = list(ex.map(lambda d: load_day(args.cache, d.name), load))
+    with ThreadPoolExecutor(8) as ex, Progress(len(load), 'load cache', 'days') as bar:
+        def one(d):
+            z = load_day(args.cache, d.name)
+            bar.update(1)
+            return z
+        loaded = list(ex.map(one, load))
     for d, z in zip(load, loaded):
         if z is None:
             if d.name in chosen:
@@ -459,9 +463,11 @@ def cmd_extract(args):
     print(f'{len(days)} day(s), {args.jobs} worker(s)'
           + (f', {len(skip)} stale day(s) skipped' if skip else ''), file=sys.stderr)
     if args.jobs <= 1:
-        for d in days:
-            print(*extract_day(d, args.cache, args.lat, args.lon, args.force, ranges, args.code_changed),
-                  file=sys.stderr)
+        with Progress(len(days), 'extract', 'days') as bar:
+            for d in days:
+                bar.write(' '.join(map(str, extract_day(d, args.cache, args.lat, args.lon, args.force,
+                                                        ranges, args.code_changed))))
+                bar.update(1)
         return
     extract_pipeline(days, args, ranges)
 
@@ -494,6 +500,9 @@ def extract_pipeline(days, args, ranges):
           f'{args.readers} reader(s) and {args.jobs} decoder(s)', file=sys.stderr)
     if not todo:
         return
+    with ThreadPoolExecutor(16) as tp:
+        n_frames = sum(tp.map(lambda d: len(day_files(d)), todo))
+    bar = Progress(n_frames, 'extract', 'frames')
 
     day_q = queue.Queue()
     for d in todo:
@@ -520,7 +529,7 @@ def extract_pipeline(days, args, ranges):
                     data = f.read_bytes()
                 except OSError as e:
                     data = b''
-                    print(f'  unreadable {f}: {e}', file=sys.stderr)
+                    bar.write(f'  unreadable {f}: {e}')
                 with lock:
                     stats['bytes'] += len(data)
                 batch.append((i, f.name, data))
@@ -553,6 +562,8 @@ def extract_pipeline(days, args, ranges):
             with lock:
                 results[day].extend(out)
                 maybe_finish(day)
+            dt = max(time.time() - t0, 1e-3)
+            bar.update(len(out), extra=f'{stats["bytes"] / dt / 1e6:.0f} MB/s')
 
         while done_readers < len(threads):
             item = batch_q.get()
@@ -571,21 +582,17 @@ def extract_pipeline(days, args, ranges):
             fut.add_done_callback(lambda f, day=day, idx=[b[0] for b in payload]: collect(f, day, idx))
             # Report finished days as they come.
             while finishing and finishing[0].done():
-                print(*finishing.pop(0).result(), _rate(stats, t0, done_days := done_days + 1, len(todo)),
-                      file=sys.stderr)
+                done_days += 1
+                bar.write(' '.join(map(str, finishing.pop(0).result())) + f'  [{done_days}/{len(todo)} days]')
         while inflight._value < args.jobs * 2 or expected:
             time.sleep(0.2)
             while finishing and finishing[0].done():
-                print(*finishing.pop(0).result(), _rate(stats, t0, done_days := done_days + 1, len(todo)),
-                      file=sys.stderr)
+                done_days += 1
+                bar.write(' '.join(map(str, finishing.pop(0).result())) + f'  [{done_days}/{len(todo)} days]')
         for f in finishing:
-            print(*f.result(), _rate(stats, t0, done_days := done_days + 1, len(todo)), file=sys.stderr)
-
-
-def _rate(stats, t0, done, total):
-    import time
-    dt = max(time.time() - t0, 1e-3)
-    return f'[{done}/{total} days, {stats["bytes"] / dt / 1e6:.0f} MB/s read]'
+            done_days += 1
+            bar.write(' '.join(map(str, f.result())) + f'  [{done_days}/{len(todo)} days]')
+    bar.close()
 
 
 def _spans(names):
@@ -611,8 +618,14 @@ def cmd_status(args):
     ranges = stale_ranges(args)
     stale_days = [d.name for d in days if day_stale(ranges, d.name)]
     days = [d for d in days if not day_stale(ranges, d.name)]
+    bar = Progress(len(days), 'status', 'days')
+    def one(d):
+        st = day_status(d, args.cache, ranges)
+        bar.update(1)
+        return st
     with ThreadPoolExecutor(16) as ex:
-        sts = list(ex.map(lambda d: day_status(d, args.cache, ranges), days))
+        sts = list(ex.map(one, days))
+    bar.close()
     groups = {}
     for d, st in zip(days, sts):
         groups.setdefault(st, []).append(d.name)
@@ -811,22 +824,24 @@ def cmd_detect(args):
     if DAY_RE.match(root.name):
         root = root.parent
     t0, done = time.time(), 0
+    bar = Progress(n, 'detect', 'frames')
     for d, idx in sorted(todo.items()):
         data = detect.load_day(args.cache, d)
         for i in idx:
             try:
                 dets = det.detect(root / d / S.names[i], focus.get(i))
             except Exception as e:
-                print(f'  skip {d}/{S.names[i]}: {e}', file=sys.stderr)
+                bar.write(f'  skip {d}/{S.names[i]}: {e}')
+                bar.update(1)
                 continue
             data.setdefault(S.names[i], {})[args.model] = dets
             done += 1
+            bar.update(1)
             hits = ' '.join(f"{x['label']}:{x['conf']:.2f}" for x in dets if x['conf'] >= 0.2)
             if hits:
-                print(f'{d}/{S.names[i]}  {hits}')
+                bar.write(f'{d}/{S.names[i]}  {hits}')
         detect.save_day(args.cache, d, data)
-        rate = done / max(1e-6, time.time() - t0)
-        print(f'  {d}: {len(idx)} frame(s); {done}/{n} done, {rate:.2f}/s', file=sys.stderr)
+    bar.close()
 
 
 def cmd_report(args):
@@ -900,7 +915,9 @@ def cmd_export(args):
     with open(out / 'picks.csv', 'w', newline='') as f:
         w = csv.writer(f)
         w.writerow(['file', 'rank', 'score', 'day', 'name', 'elev', 'parts'])
+        bar = Progress(len(order), 'export', 'files')
         for r, i in enumerate(order, 1):
+            bar.update(1)
             stem = f'{S.days[i]}_{Path(S.names[i]).stem}'
             name = f'{r:04d}_{stem}.jpg' if args.by_score else f'{stem}.jpg'
             src = root / S.days[i] / S.names[i]
@@ -912,6 +929,7 @@ def cmd_export(args):
             else:
                 shutil.copy2(src, dst)
             w.writerow([name, r, f'{S.total[i]:.2f}', S.days[i], S.names[i], f'{S.elev[i]:.1f}', S.describe(i)])
+        bar.close()
     print(f'{out}: {len(order)} picks from {len(set(S.days))} days (picks.csv lists them best first)')
 
 
@@ -927,16 +945,18 @@ def cmd_clock(args):
     work = partial(clock.check_day, step=args.step, tz=TZ, lat=args.lat, lon=args.lon,
                    file_list=day_files, minute_of_day=minute_of_day)
     rows, shots = [], {}
+    bar = Progress(len(days), 'clock', 'days')
     with ProcessPoolExecutor(max(1, args.jobs)) as ex:
         for fut in as_completed([ex.submit(work, d) for d in days]):
             row, files = fut.result()
             rows.append(row)
             shots[row['day']] = files
-            print(f"{row['day']}  utc{row['utc_offset_h']:+.0f}  noon {row['solar_noon']}  "
+            bar.update(1)
+            bar.write(f"{row['day']}  utc{row['utc_offset_h']:+.0f}  noon {row['solar_noon']}  "
                   f"IR {row['ir_am'] or '--:--'}-{row['ir_pm'] or '--:--'} -> {row['ir_offset_min']!s:>4} min  "
                   f"bright {row['lum_am'] or '--:--'}-{row['lum_pm'] or '--:--'} -> {row['lum_offset_min']!s:>4} min"
-                  + (f"  [{row['unreadable']} unreadable: {row.get('error', '')}]" if row['unreadable'] else ''),
-                  flush=True)
+                  + (f"  [{row['unreadable']} unreadable: {row.get('error', '')}]" if row['unreadable'] else ''))
+    bar.close()
     rows.sort(key=lambda r: r['day'])
     out = Path(args.zip or HERE / 'out' / f'clock_{days[0].name}_{days[-1].name}.zip') if days else None
     if out:
@@ -951,13 +971,13 @@ def cmd_stale(args):
     print(f'{len(days)} day(s), {args.jobs} worker(s)', file=sys.stderr)
     results = []
     reads = 0
+    bar = Progress(len(days), 'stale', 'days')
     def show(r):
         if r['spans']:
             n = sum(b - a + 1 for a, b in r['spans'])
             hm = lambda name: name[:5].replace('-', ':')
-            print(f"{r['day']}  {n}/{r['frames']} stale  "
-                  + ', '.join(f'{hm(a)}-{hm(b)}' for a, b in r['names']) + f"  image {r['hash'][:10]}",
-                  flush=True)
+            bar.write(f"{r['day']}  {n}/{r['frames']} stale  "
+                      + ', '.join(f'{hm(a)}-{hm(b)}' for a, b in r['names']) + f"  image {r['hash'][:10]}")
 
     by_name = {d.name: d for d in days}
     with ProcessPoolExecutor(max(1, args.jobs)) as ex:
@@ -965,7 +985,9 @@ def cmd_stale(args):
             r = fut.result()
             results.append(r)
             reads += r['reads']
+            bar.update(1)
             show(r)
+        bar.close()
         # Stale runs carried over from a neighbouring day, too short for the samples.
         while True:
             again = stale_mod.continued(results)

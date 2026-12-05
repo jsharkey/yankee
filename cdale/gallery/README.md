@@ -67,8 +67,15 @@ pipeline: `--readers` threads (default 4) each read one day's files in
 order, as whole files, and pass the bytes to `-j` decoder processes (default:
 all cores). Many processes each reading their own folder make a spinning
 pool seek constantly (on a 48-core ZFS box: ~100 MB/s with 42 processes
-blocked on I/O). Try `--readers 2` to `8` and watch the MB/s figure on each
-progress line; `-j 1` runs everything in one process, as before.
+blocked on I/O). Try `--readers 2` to `8` and watch the MB/s figure on the
+progress bar; `-j 1` runs everything in one process, as before.
+
+Anything slow (extract, loading the cache, the parked and aim checks while
+scoring, status, stale, clock, detect, export, bundle photos) shows a progress
+bar on stderr with a rate and an ETA. It appears only once a step has run for
+2 s, so quick runs stay quiet. On a terminal it redraws in place; when stderr
+goes to a file or pipe (`2>&1 | tee extract.log`) it prints a plain line every
+30 s instead. Per-day lines still print above the bar.
 
 Every stage is incremental. `extract` skips days whose files haven't changed,
 and `detect` skips frames it has already run with the same model. Scores are
