@@ -81,9 +81,8 @@ def day_files(day_dir):
 
 
 def timestamp(day, name):
-    hh, mm, ss = (int(x) for x in TIME_RE.search(Path(name).stem).groups())
-    d = datetime.strptime(day, '%Y-%m-%d')
-    return d.replace(hour=hh, minute=mm, second=ss, tzinfo=TZ)
+    hh, mm, ss = (int(x) for x in TIME_RE.search(os.path.splitext(name)[0]).groups())
+    return datetime(int(day[:4]), int(day[5:7]), int(day[8:10]), hh, mm, ss, tzinfo=TZ)
 
 
 def minute_of_day(name):
@@ -260,10 +259,12 @@ def load_all(args, pad_days=0):
     missing = []
     code_seen = {}
     ranges = stale_ranges(args)
-    for d in load:
-        if day_stale(ranges, d.name):
-            continue
-        z = load_day(args.cache, d.name)
+    from concurrent.futures import ThreadPoolExecutor
+    load = [d for d in load if not day_stale(ranges, d.name)]
+    # Decompressing the cache files releases the GIL, so threads overlap it.
+    with ThreadPoolExecutor(8) as ex:
+        loaded = list(ex.map(lambda d: load_day(args.cache, d.name), load))
+    for d, z in zip(load, loaded):
         if z is None:
             if d.name in chosen:
                 missing.append(d.name)
@@ -284,7 +285,7 @@ def load_all(args, pad_days=0):
               f'{", ".join(missing[:5])}{" ..." if len(missing) > 5 else ""}', file=sys.stderr)
     m = np.concatenate(mats) if mats else np.zeros((0, len(metrics.COLUMNS)), np.float32)
     ts = [timestamp(d, n) for d, n in zip(rows_day, rows_name)]
-    elev = np.array([sun.elevation(t, args.lat, args.lon) for t in ts], dtype=np.float32)
+    elev = sun.elevation_array([t.timestamp() for t in ts], args.lat, args.lon).astype(np.float32)
     # Sun is rising (morning) or setting (evening); sunrise colour and alpenglow
     # behave a bit differently, and it lets scoring tell dawn from dusk.
     am = np.array([t.hour < 12 for t in ts])

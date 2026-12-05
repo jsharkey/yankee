@@ -289,8 +289,15 @@ def parked(m, elev, days, minutes):
     kmed = np.stack([np.median(sig[v], axis=0) for v in keys.values()]) if keys else np.zeros((0, k))
     kdirt = np.stack([np.mean(dirt[v], axis=0) for v in keys.values()]) if keys else np.zeros((0, k))
     span = DRV_REF_MIN // 10 + 1
+    # Keys sorted by day, so each key's reference is searched in a window
+    # (years of days would make an all-pairs search slow).
+    order = np.argsort(kd, kind='stable')
+    kd_sorted = kd[order]
     for j, ((d, b), rows) in enumerate(keys.items()):
-        ref = (kd != d) & (np.abs(kd - d) <= DRV_REF_DAYS) & (np.abs(kb - b) <= span)
+        lo = np.searchsorted(kd_sorted, d - DRV_REF_DAYS, 'left')
+        hi = np.searchsorted(kd_sorted, d + DRV_REF_DAYS, 'right')
+        cand = order[lo:hi]
+        ref = cand[(kd[cand] != d) & (np.abs(kb[cand] - b) <= span)]
         if len(np.unique(kd[ref])) < DRV_REF_MIN_DAYS:
             continue
         refsig = np.median(kmed[ref], axis=0)
@@ -341,9 +348,10 @@ def off_aim(m, elev, days):
             a, b = slice(max(0, dx), k + min(0, dx)), slice(max(0, -dx), k + min(0, -dx))
             diff, w = ys[rows, a] - ref[b], es[rows, a]
             # Fit on each frame's stronger half of the columns.
-            diff = np.where(w >= np.median(w, axis=1, keepdims=True), diff, np.nan)
-            dy = np.nanmedian(diff, axis=1)
-            res = np.nanmedian(np.abs(diff - dy[:, None]), axis=1)
+            top = np.argsort(-w, axis=1)[:, :max(1, w.shape[1] // 2)]
+            diff = np.take_along_axis(diff, top, axis=1)
+            dy = np.median(diff, axis=1)
+            res = np.median(np.abs(diff - dy[:, None]), axis=1)
             better = res < best_res
             best_res[better], best_dx[better], best_dy[better] = res[better], dx, dy[better]
         out[rows] = (best_res < AIM_FIT) & ((np.abs(best_dx) >= AIM_DX) | (np.abs(best_dy) > AIM_DY))
