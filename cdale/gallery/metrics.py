@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-METRICS_VERSION = 8
+METRICS_VERSION = 9
 
 
 def _code_hash():
@@ -158,7 +158,7 @@ def columns():
     cols += [f'sky_y{i}' for i in range(AIM_COLS)]
     cols += [f'sky_e{i}' for i in range(AIM_COLS)]
     # Warm/cool sky and foreground colour (see _warm_cool, image_metrics).
-    cols += ['sky_wc', 'sky_wfrac', 'sky_cfrac', 'sky_pastel', 'fg_green']
+    cols += ['sky_wc', 'sky_wfrac', 'sky_cfrac', 'sky_pastel', 'fg_green', 'fg_gchrom']
     return cols
 
 
@@ -355,6 +355,14 @@ def image_metrics(path):
     fgh = hsv[_box('fg')]
     out['fg_green'] = float(((fgh[..., 0] * 360 >= 65) & (fgh[..., 0] * 360 <= 170)
                              & (fgh[..., 1] > 0.25) & (fgh[..., 2] > 0.12)).mean())
+    # Green chromaticity G/(R+G+B), median over the foreground: how lush the
+    # meadow is. Unlike a hue test it still works at dawn/dusk, when warm
+    # light turns green grass yellow: daylight May ~0.40, July ~0.39, Oct
+    # ~0.37, Feb ~0.34; the lush late-spring dusks rated 4-5 reach 0.38-0.40.
+    fgc = rgb[_box('fg')].reshape(-1, 3)
+    fs = fgc.sum(axis=1)
+    lit = fs > 0.09
+    out['fg_gchrom'] = float(np.median(fgc[lit, 1] / fs[lit])) if lit.any() else 1 / 3
 
     vec = np.zeros(len(COLUMNS), dtype=np.float32)
     for k, v in out.items():

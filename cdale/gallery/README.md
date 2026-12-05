@@ -224,7 +224,13 @@ A line `[name]` starts a section. Grades from different passes aren't on the
 same scale (a "good" July alpenglow from one pass vs a "mid" vivid sunset from
 a review), so `check` only compares pairs within a section, and prints a
 count per section. Ratings from `review.html` go in their own section
-(4-5 good, 3 mid, 2 low).
+(4-5 good, 3 mid, 2 low). A frame listed twice keeps its first grade and
+section.
+
+`[gold]` is the reference set: the 23 frames first sent as "really
+impressive". Every one must be picked on its day, and `check` flags any that
+isn't. Good frames elsewhere (later reviews, the best-of pass) are desirable:
+`check` counts how many are picked but doesn't flag a miss.
 
 ## How it works
 
@@ -268,7 +274,8 @@ count per section. Ratings from `review.html` go in their own section
   `light` (sun near the horizon), `sunset` and `colorful` (sky colour, only
   with the sun below ~10°), `redsky` (true red, orange-red or pink in the
   sky, not pale yellow), `warmcool` (warm-lit or pastel clouds against
-  blue, side by side), `alpenglow`, `alpensnow` (warm light on a snowy
+  blue, side by side), `pastel` (much of the sky soft pink/peach),
+  `verdant` (lush green meadow under a colourful sky), `alpenglow`, `alpensnow` (warm light on a snowy
   peak; full credit only with something in the sky too), `golden` (low warm sun on the land), `sunlit` (crisp daytime
   shadows), `drama` (textured clouds over sunlit land), `stormlight` (the
   same with a low sun), `snowcap`, `snowlight` (snowy peak at dawn/dusk), `snow`, `clouds`,
@@ -403,7 +410,7 @@ to share when tuning.
   collection): nearly every 5 had warm and cool colour side by side in the
   sky. That means orange or pink clouds with blue gaps, or pale pink streaks
   over pale cyan ("love the warm and cool contrasting clouds"). A clear sky's
-  smooth orange-to-blue gradient doesn't count. `sky_wc` (metrics v8)
+  smooth orange-to-blue gradient doesn't count. `sky_wc` (metrics v8+)
   measures it as the local range of warmth (R-B)/(R+G+B) over 8 px blocks of
   sky, and feeds `warmcool` (weight 3, as high as `redsky`). Higher weights
   just trade February's order for spring's. In spring every clear dawn lights
@@ -417,6 +424,21 @@ to share when tuning.
   isn't one; `fg_green` and the sky's warm/blue/pastel fractions are stored
   for later. A spring 5 with a dark storm deck over a bright band of sky
   still scores low: sky brightness range didn't track ratings overall.
+* Second pass on the best-of batch, against a pool of 628 photos: every
+  rated photo, every full-frame bundle photo as unrated competition, and the
+  23 gold originals. Raising `warmcool` didn't lift the 5s, because the
+  colourful skies they compete with have just as much of it (median sky_wc
+  0.097 for both). What sets them apart is pastel. A median 24% of their
+  sky is soft pink/peach, against 18% for other high scorers, hence
+  `pastel` (weight 2). A green meadow can't be judged by hue at dawn/dusk,
+  since warm light turns the grass yellow. Green chromaticity G/(R+G+B)
+  still works: daylight May ~0.40, July ~0.39, Oct ~0.37, Feb ~0.34, and
+  the lush dusks rated 4-5 are 0.38-0.40. `fg_gchrom` (metrics v9), or the
+  day's daylight level if higher, feeds `verdant` (weight 2), only under a
+  colourful sky: spring's plain dusks are just as green and were rated 2-3.
+  Median rank of the best-of 5s in the pool 31 -> 21; the frames noted for a
+  green meadow 18/19/34/127 -> 5/6/15/76; review pairs in order about the
+  same or slightly better; gold still all picked (23/23).
 * Rainbows (one best-of 5): at the 1/8-scale decode a rainbow is a faint
   orange streak, its green and blue blurred away, so it can't be told from
   a lit cloud edge. Detecting one would need a sharper decode of the sky,

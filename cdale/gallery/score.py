@@ -33,6 +33,8 @@ WEIGHTS = {
     'redsky': 3.0,     # red/orange-red/pink in the sky with a low sun
     'warmcool': 3.0,   # warm-lit clouds against blue sky, side by side (and
                        # pink/peach pastels against pale blue)
+    'verdant': 2.0,    # lush green meadow under a colourful sky
+    'pastel': 2.0,     # much of the sky in soft pink/peach
     'alpensnow': 2.0,  # warm light on a snowy peak
     'stormlight': 0.5, # dramatic clouds over land lit by a low sun
     'clouds': 0.3,     # structure in the sky rather than flat blue/grey
@@ -55,6 +57,13 @@ RED_SKY = (0.01, 0.05)
 # Local warm/cool range of the sky (sky_wc) -> 0..1 for 'warmcool'. Clear and
 # overcast skies sit at 0.02-0.04; the best-of 5s at 0.05-0.15.
 WARM_COOL = (0.03, 0.12)
+# Pastel (pale but bright warm) fraction of the sky band -> 0..1 for 'pastel'.
+# Among skies that already score well, the best-of 5s have ~0.24 of it,
+# the rest ~0.18.
+PASTEL = (0.12, 0.28)
+# Meadow green chromaticity (fg_gchrom) -> 0..1 for 'verdant': dry or snowy
+# ground ~0.33-0.36, lush late spring and summer 0.38-0.40.
+VERDANT = (0.36, 0.39)
 # alpensnow keeps this share without anything interesting in the sky.
 ALPENSNOW_PLAIN = 0.25
 
@@ -452,6 +461,9 @@ def score(m, elev, am, days, det=None, minutes=None):
     # between them. The best-of review's 5s nearly all had it ("love the warm
     # and cool contrasting clouds"); a clear sky's smooth gradient doesn't count.
     parts['warmcool'] = ramp(g('sky_wc'), *WARM_COOL) * low_sun
+    # Soft pinks and peaches over much of the sky ("love the pastels in the
+    # sky"): what set the best-of 5s apart from other colourful skies.
+    parts['pastel'] = ramp(g('sky_pastel'), *PASTEL) * low_sun
     # Bright dry dirt and grass in summer reach ~0.06; snow cover is 0.1+.
     parts['snow'] = ramp(day_level(g('fg_white'), days, elev), 0.08, 0.30)
     # Clouds: large-scale light/dark variation plus fine structure. Overcast
@@ -468,6 +480,13 @@ def score(m, elev, am, days, det=None, minutes=None):
     # rock was rated 2). But in spring every clear dawn lights the snowy peak,
     # and those were rated 2-3: full credit only with something in the sky
     # too (warm/cool clouds, lit clouds or sunset colour).
+    # A lush green meadow under a colourful sky ("pastel colors contrasted
+    # with the lush green meadow"). Green alone isn't enough: spring's plain
+    # dusks are just as green and were rated 2-3. Warm light turns grass
+    # yellow, so a day's daylight greenness counts too.
+    green = np.maximum(g('fg_gchrom'), day_level(g('fg_gchrom'), days, elev))
+    sky_colour = np.maximum.reduce([ramp(g('sky_wc'), 0.04, 0.10), parts['sunset'], parts['redsky']])
+    parts['verdant'] = ramp(green, *VERDANT) * sky_colour * low_sun
     sky_interest = np.maximum.reduce([ramp(g('sky_wc'), WARM_COOL[0], 0.07),
                                       ramp(parts['litclouds'], 0.0, 0.4),
                                       ramp(parts['sunset'], 0.05, 0.3)])
