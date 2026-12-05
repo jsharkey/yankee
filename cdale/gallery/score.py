@@ -31,6 +31,8 @@ WEIGHTS = {
     'snowlight': 1.0,  # snowcapped peak in dawn/dusk light (pastel skies too)
     'snow': 0.5,       # snow on the ground
     'redsky': 3.0,     # red/orange-red/pink in the sky with a low sun
+    'warmcool': 3.0,   # warm-lit clouds against blue sky, side by side (and
+                       # pink/peach pastels against pale blue)
     'alpensnow': 2.0,  # warm light on a snowy peak
     'stormlight': 0.5, # dramatic clouds over land lit by a low sun
     'clouds': 0.3,     # structure in the sky rather than flat blue/grey
@@ -50,6 +52,11 @@ WEIGHTS = {
 
 # Red/pink fraction of the sky (sky_hue bins) -> 0..1 for 'redsky'.
 RED_SKY = (0.01, 0.05)
+# Local warm/cool range of the sky (sky_wc) -> 0..1 for 'warmcool'. Clear and
+# overcast skies sit at 0.02-0.04; the best-of 5s at 0.05-0.15.
+WARM_COOL = (0.03, 0.12)
+# alpensnow keeps this share without anything interesting in the sky.
+ALPENSNOW_PLAIN = 0.25
 
 # Detector confidence -> 0..1 for the 'animal' component.
 ANIMAL_CONF = (0.20, 0.70)
@@ -441,9 +448,10 @@ def score(m, elev, am, days, det=None, minutes=None):
     # dawn under a plain grey or blue sky was rated "not very interesting".
     warm_hint = ramp(np.maximum(g('sky_warm'), g('sky_hi_warm')), 0.0, 0.08)
     parts['snowlight'] = parts['snowcap'] * np.maximum(parts['light'], ramp(elev, 12, 6)) * warm_hint
-    # Warm light on a snowy peak: February's 4-5s (alpenglow on bare summer
-    # rock was rated 2).
-    parts['alpensnow'] = parts['alpenglow'] * parts['snowcap']
+    # Warm light and pastels side by side: orange or pink clouds with blue
+    # between them. The best-of review's 5s nearly all had it ("love the warm
+    # and cool contrasting clouds"); a clear sky's smooth gradient doesn't count.
+    parts['warmcool'] = ramp(g('sky_wc'), *WARM_COOL) * low_sun
     # Bright dry dirt and grass in summer reach ~0.06; snow cover is 0.1+.
     parts['snow'] = ramp(day_level(g('fg_white'), days, elev), 0.08, 0.30)
     # Clouds: large-scale light/dark variation plus fine structure. Overcast
@@ -456,6 +464,15 @@ def score(m, elev, am, days, det=None, minutes=None):
     # Lit from below by a sun a few degrees up; after sunset they go grey
     # unless they glow, which 'sunset' already rewards.
     parts['litclouds'] = parts['clouds'] * np.minimum(ramp(elev, -2, 3), ramp(elev, 15, 6))
+    # Warm light on a snowy peak: February's 4-5s (alpenglow on bare summer
+    # rock was rated 2). But in spring every clear dawn lights the snowy peak,
+    # and those were rated 2-3: full credit only with something in the sky
+    # too (warm/cool clouds, lit clouds or sunset colour).
+    sky_interest = np.maximum.reduce([ramp(g('sky_wc'), WARM_COOL[0], 0.07),
+                                      ramp(parts['litclouds'], 0.0, 0.4),
+                                      ramp(parts['sunset'], 0.05, 0.3)])
+    parts['alpensnow'] = (parts['alpenglow'] * parts['snowcap']
+                          * (ALPENSNOW_PLAIN + (1 - ALPENSNOW_PLAIN) * sky_interest))
     # Twilight silhouettes always have high contrast, so it only counts by day.
     parts['contrast'] = ramp(g('std_l'), 0.12, 0.25) * ramp(elev, 0, 5)
     if det is not None:
