@@ -9,12 +9,13 @@ for any day whose stored version differs.
 """
 import ast
 import hashlib
+import io
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-METRICS_VERSION = 6
+METRICS_VERSION = 7
 
 
 def _code_hash():
@@ -74,6 +75,13 @@ DRV_GRID = (18, 6)   # columns, rows
 FLARE_LAND = (0.10, 0.45, 0.90, 0.80)
 FLARE_BLOB = (0.10, 0.45, 0.90, 0.85)
 FLARE_EDGE = (0.00, 0.35, 0.05, 0.90)
+
+# Aim signature: the skyline. In each of AIM_COLS column bands, the height
+# (frame fraction) of the strongest vertical brightness edge between
+# AIM_Y[0] and AIM_Y[1], and that edge's strength. Scoring compares it with
+# the neighbouring days' to spot a camera knocked off aim (July 2024).
+AIM_COLS = 64
+AIM_Y = (0.12, 0.62)
 
 # Hue histogram bins (12 x 30 degrees), saturation-weighted, for the sky.
 HUE_BINS = 12
@@ -136,6 +144,15 @@ def columns():
     cols += ['chg_max', 'chg_frac', 'chg_blocks', 'chg_x', 'chg_y', 'chg_spread']
     cols += ['flare_red', 'flare_edge', 'flare_blob']
     cols += [f'drv{i}' for i in range(len(DRV_BLOCKS))]
+    # Driveway block colour: warmth (R-B)/(R+G+B) and saturation, and the
+    # driveway's median brightness (drv* are relative to it). Bare brown dirt
+    # is warm and saturated; cars are neutral. Tells snow melting off the
+    # gravel from a parked vehicle.
+    cols += [f'drw{i}' for i in range(len(DRV_BLOCKS))]
+    cols += [f'drs{i}' for i in range(len(DRV_BLOCKS))]
+    cols += ['drv_med']
+    cols += [f'sky_y{i}' for i in range(AIM_COLS)]
+    cols += [f'sky_e{i}' for i in range(AIM_COLS)]
     return cols
 
 
@@ -144,11 +161,11 @@ COL = {c: i for i, c in enumerate(COLUMNS)}
 
 
 def load(path):
-    """Decode a JPEG at ~1/8 scale.
+    """Decode a JPEG at ~1/8 scale. path may also be the file's bytes.
 
     Returns (rgb float32 HxWx3 in 0..1, hsv same, source size).
     """
-    im = Image.open(path)
+    im = Image.open(io.BytesIO(path) if isinstance(path, (bytes, bytearray)) else path)
     src = im.size
     im.draft('RGB', (W, H))
     im = im.convert('RGB')
@@ -269,9 +286,30 @@ def image_metrics(path):
     d = gray[_frac_box(DRV_BOX)]
     bh, bw = d.shape[0] // ny, d.shape[1] // nx
     blocks = d[:bh * ny, :bw * nx].reshape(ny, bh, nx, bw).mean(axis=(1, 3)).ravel()[DRV_BLOCKS]
-    blocks = blocks / max(float(np.median(blocks)), 1e-3)
+    med = max(float(np.median(blocks)), 1e-3)
+    blocks = blocks / med
     for i, b in enumerate(blocks):
         out[f'drv{i}'] = b
+    out['drv_med'] = med
+    c = rgb[_frac_box(DRV_BOX)][:bh * ny, :bw * nx].reshape(ny, bh, nx, bw, 3).mean(axis=(1, 3))
+    c = c.reshape(ny * nx, 3)[DRV_BLOCKS]
+    warm = (c[:, 0] - c[:, 2]) / np.maximum(c.sum(axis=1), 1e-3)
+    sat = s[_frac_box(DRV_BOX)][:bh * ny, :bw * nx].reshape(ny, bh, nx, bw).mean(axis=(1, 3)).ravel()[DRV_BLOCKS]
+    for i in range(len(DRV_BLOCKS)):
+        out[f'drw{i}'] = warm[i]
+        out[f'drs{i}'] = sat[i]
+
+    # Aim signature (see AIM_*): per column band, the strongest vertical
+    # edge (smoothed over 3 rows) and its height.
+    gh, gw = gray.shape
+    band = gray[:, :gw // AIM_COLS * AIM_COLS].reshape(gh, AIM_COLS, -1).mean(axis=2)
+    gy = np.abs(np.diff(band, axis=0))
+    gy = (gy[:-2] + gy[1:-1] + gy[2:]) / 3
+    a, b = int(AIM_Y[0] * gh), int(AIM_Y[1] * gh)
+    for i in range(AIM_COLS):
+        k = int(np.argmax(gy[a:b, i]))
+        out[f'sky_y{i}'] = (a + 1 + k) / gh
+        out[f'sky_e{i}'] = gy[a + k, i]
 
     vec = np.zeros(len(COLUMNS), dtype=np.float32)
     for k, v in out.items():

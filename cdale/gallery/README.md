@@ -61,6 +61,15 @@ error for that day (e.g. 2025-07-15); that's weather, not the clock.
 | 3. animal detector on candidates (optional) | `detect` | ~1.5 s per pass on CPU; a day's ~5-10 candidates take ~30 s plus ~30 s to load the model | `cache/detect/DAY.json` |
 | scoring | `rank`, `check`, `report`, `dump` | seconds for years of frames | stdout / `out/index.html` |
 
+`extract` is limited by the disk, not the CPU (a 1/8-scale decode is
+cheap; every byte of each JPEG must still be read). So it runs as a
+pipeline: `--readers` threads (default 4) each read one day's files in
+order, as whole files, and pass the bytes to `-j` decoder processes (default:
+all cores). Many processes each reading their own folder make a spinning
+pool seek constantly (on a 48-core ZFS box: ~100 MB/s with 42 processes
+blocked on I/O). Try `--readers 2` to `8` and watch the MB/s figure on each
+progress line; `-j 1` runs everything in one process, as before.
+
 Every stage is incremental. `extract` skips days whose files haven't changed,
 and `detect` skips frames it has already run with the same model. Scores are
 never cached: they are recomputed from the cached metrics on every run, so
@@ -207,8 +216,10 @@ count per section. Ratings from `review.html` go in their own section
   three frames either side (exposure-normalised, ignoring frames more than 5
   minutes away). It records how strong the change is, where it is, and how
   scattered it is: an animal is one cluster, wind in the trees is everywhere.
-  It also measures lens flare and keeps a coarse brightness signature of the
-  gravel driveway (see `score.py` for how both are used).
+  It also measures lens flare and keeps a coarse brightness and colour
+  signature of the gravel driveway, and the skyline's height across the
+  frame (to spot a camera knocked off aim). See `score.py` for how they are
+  used.
   Run `./gallery.py regions IMG out.png` to see the regions, the driveway
   outline and the flare areas.
 * **`detect.py`** (stage 3) runs [MegaDetector](https://github.com/agentmorris/MegaDetector),
@@ -232,9 +243,11 @@ count per section. Ratings from `review.html` go in their own section
   night, twilight and day without looking at pixels.
 * **`score.py`** is the part to iterate on. It combines weighted components:
   `light` (sun near the horizon), `sunset` and `colorful` (sky colour, only
-  with the sun below ~10°), `alpenglow`, `golden` (low warm sun on the land),
-  `sunlit` (crisp daytime shadows), `drama` (textured clouds over sunlit
-  land), `snowcap`, `snowlight` (snowy peak at dawn/dusk), `snow`, `clouds`,
+  with the sun below ~10°), `redsky` (true red, orange-red or pink in the
+  sky, not pale yellow), `alpenglow`, `alpensnow` (warm light on a snowy
+  peak), `golden` (low warm sun on the land), `sunlit` (crisp daytime
+  shadows), `drama` (textured clouds over sunlit land), `stormlight` (the
+  same with a low sun), `snowcap`, `snowlight` (snowy peak at dawn/dusk), `snow`, `clouds`,
   `litclouds` (clouds while the sun is low enough to light them),
   `contrast`, `animal` (detector), `herd` (grazing animals, see below)
   and `motion` (an unconfirmed compact change, only a hint). Penalties are `dark`, `fog` (valley detail gone),
@@ -242,7 +255,8 @@ count per section. Ratings from `review.html` go in their own section
   `driveway`. A cloud partly over the peak costs little.
 
   `driveway` penalises people and vehicles without running the detector:
-  - A change centred on the gravel (`metrics.DRIVEWAY`) is someone coming or
+  - A change centred on the gravel (`metrics.DRIVEWAY`), or in the parking
+    corners right under the camera (`score.NEAR_CORNERS`), is someone coming or
     going. It is penalised rather than counted as motion. Changes in the
     meadow around it still count, since that's where deer turn up.
   - A parked vehicle doesn't move, so each frame's driveway signature is
@@ -251,7 +265,11 @@ count per section. Ratings from `review.html` go in their own section
     cancel out; a vehicle shows as several blocks that differ. With fewer
     than 4 such days cached there is no verdict, so extract at least a few
     weeks around the days you care about. A vehicle that is there nearly
-    every day becomes part of the reference and isn't penalised.
+    every day becomes part of the reference and isn't penalised. Snow
+    melting off the gravel, or falling on it, changes blocks as much as a car
+    does, so a changed block doesn't count when it is now bare brown dirt
+    (warm and saturated) and was brighter before, or white where the other
+    days had dirt. Cars are neutral grey, black or white.
   - If `detect` has run, a detected person or vehicle anywhere counts too.
 
   Motion that recurs at the same spot and time of day on two or more other
@@ -276,6 +294,14 @@ count per section. Ratings from `review.html` go in their own section
 
   `flare` catches the red ghost the sun throws over the land when it is in
   the frame, and the glow up the left edge when it is just outside.
+
+  A camera knocked off aim puts every region in the wrong place, so those
+  frames are excluded. Each frame's skyline height across the frame is
+  fitted to the median of the other days within two weeks. A clean fit that
+  is shifted (2+ of 64 column bands sideways, or 3%+ of the height) means
+  the camera moved. July 22-25 2024 was off by 3-18%. Frames where a storm
+  hides everything but the near hill can be flagged too; they score low
+  anyway.
 
   Snow on the peak is judged by texture, since snow lies in streaks on dark
   rock. It is taken from the day's midday frames when there are any.
@@ -323,6 +349,24 @@ to share when tuning.
   winter grade order went from 230 to 249 of 320 pairs. The busiest other
   days (Christmas, 12-30, 01-03) had up to 12 qualifying frames within ±10
   minutes, but at most 2 off the gravel.
+* February and July reviews plus the gold examples (labels.txt top): every
+  4-5 and every gold sunrise/sunset has true red, orange-red or pink in the
+  sky, 1-5% of it; the 2-3s have ~0.2%. The `warm` measure also counts pale
+  yellow, which summer evening clouds are full of, so those were scored too
+  high (rated 3). `redsky` fixed that. In February the 4-5s were warm light
+  on a snowy peak (`alpensnow`); alpenglow on bare summer rock under a clear
+  sky stays a 2. Pairs in order across all four reviews went from 86% to 88%.
+  Gold frames picked (top section, within 10 minutes): 44/50 -> 47/50. The
+  misses: the 2025-01-07 17:22 elk (caught by `herd` once the day is fully
+  extracted), 2024-12-28 08:04 (fresh snow on the trees: nothing measures
+  that) and 2025-07-01 12:43 (towering midday clouds, which look like the
+  midday skies rated 2).
+* July 2024: the camera was knocked off aim on 07-22 and 07-23, back by 07-26
+  (see the aim check). A car's roof box and people right under the camera
+  counted as animal motion; the bottom corners now count as driveway. The
+  evening sun lighting the left-edge tree read as edge flare (~1.28, now
+  under the 1.3 threshold). The midday red ghost on winter mornings is real
+  (most sunny days, 09:00-13:00).
 * February 2025: the herd score's one hit (02-18 10:20-10:35) was people
   unloading cars, now vetoed by the parked check; the morning sun on the
   left-edge tree was correctly dropped as recurring. The parked check
