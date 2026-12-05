@@ -1,99 +1,71 @@
+# Zigbee trouble detector (binary_sensor.zigbee_device_offline)
+#
+# On when either:
+#   1. any ZHA sensor / binary_sensor / light / switch is unavailable or unknown
+#      (ZHA's own offline detection: 2 h for mains-powered devices by default), or
+#   2. any ZHA device with a power sensor hasn't reported power for max_age.
+#      ZHA re-sends power readings at least every ~15 min even when unchanged
+#      (updating last_reported), so silence means the device has likely dropped
+#      off, long before ZHA notices. A device with several power sensors (e.g.
+#      active power plus a rarely-updated metering "instantaneous demand") is
+#      judged by its most recently reported one. Power sensors that are already
+#      unavailable are left to check 1.
+#
+# Evaluated once a minute (and at startup) rather than on every power update.
+#
+# Attributes:
+#   offline_devices      everything wrong, one line each (use this in alerts)
+#   unavailable_entities ZHA entities that are unavailable / unknown
+#   stale_devices        devices whose power data has gone quiet, with age
+#   power_devices        how many power-reporting devices are being watched
+
 template:
-  - binary_sensor:
-      - name: "Zigbee Device Offline"
-        state: >
-          {{ states | selectattr('domain', 'in', ['sensor', 'binary_sensor', 'light', 'switch'])
-                    | selectattr('entity_id', 'in', integration_entities('zha'))
-                    | selectattr('state', 'in', ['unavailable', 'unknown'])
-                    | list | count > 0 }}
-        attributes:
-          offline_devices: >
-            {{ states | selectattr('domain', 'in', ['sensor', 'binary_sensor', 'light', 'switch'])
-                      | selectattr('entity_id', 'in', integration_entities('zha'))
-                      | selectattr('state', 'in', ['unavailable', 'unknown'])
-                      | map(attribute='name') | list }}
-  - binary_sensor:
-      # On when any critical outlet is switched off OR has stopped reporting
-      # power (binary_sensor.zigbee_outlet_power_stale). Name kept as-is so the
-      # entity_id, and the alerts built on it, don't change.
-      - name: "Zigbee Critical Outlet Off"
-        state: >
-          {{ expand('switch.critical_outlets')
-             | selectattr('state', 'eq', 'off')
-             | list | count > 0
-             or is_state('binary_sensor.zigbee_outlet_power_stale', 'on') }}
-        attributes:
-          off_outlets: >
-            {{ expand('switch.critical_outlets')
-               | selectattr('state', 'eq', 'off')
-               | map(attribute='name') | list }}
-          stale_outlets: >
-            {{ state_attr('binary_sensor.zigbee_outlet_power_stale', 'stale_outlets') or [] }}
-          problem_outlets: >
-            {{ (expand('switch.critical_outlets')
-                | selectattr('state', 'eq', 'off')
-                | map(attribute='name')
-                | map('regex_replace', '$', ' (off)') | list)
-               + (state_attr('binary_sensor.zigbee_outlet_power_stale', 'stale_outlets') or []) }}
-  - binary_sensor:
-      # Early warning: a power-monitoring outlet in switch.critical_outlets has
-      # stopped sending power reports. ZHA re-sends readings at least every
-      # ~15 min even when unchanged (updating last_reported), so silence longer
-      # than max_age means the outlet has likely dropped off, well before ZHA's
-      # own mains-powered unavailable timeout (2 h by default).
-      # Some outlets expose more than one power sensor (e.g. active power plus a
-      # metering "instantaneous demand" that rarely updates), so each outlet is
-      # judged by its most recently reported power sensor.
-      - name: "Zigbee Outlet Power Stale"
-        unique_id: zigbee_outlet_power_stale
-        icon: mdi:power-plug-off-outline
-        device_class: problem
-        state: >
-          {% set max_age = 20 * 60 %}
-          {% set ns = namespace(n=0) %}
-          {% for sw in expand('switch.critical_outlets') %}
-            {% set dev = device_id(sw.entity_id) %}
-            {% set pw = expand(device_entities(dev) if dev else [])
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+      - trigger: homeassistant
+        event: start
+    variables:
+      max_age: "{{ 20 * 60 }}"
+      zha: "{{ integration_entities('zha') }}"
+      unavailable: >
+        {{ expand(zha)
+           | selectattr('domain', 'in', ['sensor', 'binary_sensor', 'light', 'switch'])
+           | selectattr('state', 'in', ['unavailable', 'unknown'])
+           | map(attribute='name') | list }}
+      power: >
+        {% set ns = namespace(seen=[], stale=[]) %}
+        {% for s in expand(zha)
+                    | selectattr('domain', 'eq', 'sensor')
+                    | selectattr('attributes.device_class', 'defined')
+                    | selectattr('attributes.device_class', 'eq', 'power') %}
+          {% set dev = device_id(s.entity_id) %}
+          {% if dev and dev not in ns.seen %}
+            {% set ns.seen = ns.seen + [dev] %}
+            {% set pw = expand(device_entities(dev))
                         | selectattr('domain', 'eq', 'sensor')
                         | selectattr('attributes.device_class', 'defined')
                         | selectattr('attributes.device_class', 'eq', 'power')
+                        | rejectattr('state', 'in', ['unavailable', 'unknown'])
                         | sort(attribute='last_reported', reverse=true) | list %}
-            {% if pw and (now() - pw[0].last_reported).total_seconds() > max_age %}
-              {% set ns.n = ns.n + 1 %}
+            {% if pw %}
+              {% set age = (now() - pw[0].last_reported).total_seconds() %}
+              {% if age > max_age | float %}
+                {% set name = device_attr(dev, 'name_by_user') or device_attr(dev, 'name') %}
+                {% set ns.stale = ns.stale + [name ~ ' (no power data ' ~ (age / 60) | round(0) | int ~ ' min)'] %}
+              {% endif %}
             {% endif %}
-          {% endfor %}
-          {{ ns.n > 0 }}
+          {% endif %}
+        {% endfor %}
+        {{ {'stale': ns.stale, 'count': ns.seen | count} }}
+    binary_sensor:
+      - name: "Zigbee Device Offline"
+        unique_id: zigbee_device_offline
+        icon: mdi:zigbee
+        device_class: problem
+        state: "{{ (unavailable | count + power.stale | count) > 0 }}"
         attributes:
-          stale_outlets: >
-            {% set max_age = 20 * 60 %}
-            {% set ns = namespace(out=[]) %}
-            {% for sw in expand('switch.critical_outlets') %}
-              {% set dev = device_id(sw.entity_id) %}
-              {% set pw = expand(device_entities(dev) if dev else [])
-                          | selectattr('domain', 'eq', 'sensor')
-                          | selectattr('attributes.device_class', 'defined')
-                          | selectattr('attributes.device_class', 'eq', 'power')
-                          | sort(attribute='last_reported', reverse=true) | list %}
-              {% if pw %}
-                {% set age = (now() - pw[0].last_reported).total_seconds() %}
-                {% if age > max_age %}
-                  {% set ns.out = ns.out + [sw.name ~ ' (no power data ' ~ (age / 60) | round(0) | int ~ ' min)'] %}
-                {% endif %}
-              {% endif %}
-            {% endfor %}
-            {{ ns.out }}
-          freshest_power_sensors: >
-            {% set ns = namespace(out=[]) %}
-            {% for sw in expand('switch.critical_outlets') %}
-              {% set dev = device_id(sw.entity_id) %}
-              {% set pw = expand(device_entities(dev) if dev else [])
-                          | selectattr('domain', 'eq', 'sensor')
-                          | selectattr('attributes.device_class', 'defined')
-                          | selectattr('attributes.device_class', 'eq', 'power')
-                          | sort(attribute='last_reported', reverse=true) | list %}
-              {% if pw %}
-                {% set ns.out = ns.out + [sw.name ~ ': ' ~ pw[0].entity_id
-                                          ~ ' (of ' ~ pw | count ~ ' power sensors)'] %}
-              {% endif %}
-            {% endfor %}
-            {{ ns.out }}
+          offline_devices: "{{ unavailable + power.stale }}"
+          unavailable_entities: "{{ unavailable }}"
+          stale_devices: "{{ power.stale }}"
+          power_devices: "{{ power.count }}"
