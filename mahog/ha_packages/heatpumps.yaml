@@ -148,7 +148,7 @@ sensor:
     max_sub_interval:
       minutes: 5
   - platform: statistics
-    source: sensor.emporia_monitor_mitsubishi_power
+    entity_id: sensor.emporia_monitor_mitsubishi_power
     name: mitsubishi_power_median
     unique_id: mitsubishi_power_median
     state_characteristic: median
