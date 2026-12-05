@@ -5,7 +5,12 @@
 # Grades judge the scene as if no vehicles or people were there; `check`
 # leaves the driveway penalty out when comparing (--ignore).
 # `gallery.py check ROOT labels.txt` reports frames that come out of order.
+#
+# [gold] is the reference set: the first examples sent, chosen as "really
+# impressive". Every one must be picked; check flags any that isn't. Good
+# frames in other sections are desirable, but a miss there is only counted.
 
+[gold]
 # --- 2022-2024 examples: all good -------------------------------------------
 2022-10-16/18-35-16.jpg    good   # pink band over the peak at dusk
 2022-11-05/16-48-16.jpg    good   # storm clouds, fresh snowcap, sunlit meadow
@@ -31,6 +36,7 @@
 2024-11-22/16-55-16.jpg    good   # orange sunset glow
 2024-11-23/06-42-16.jpg    good   # pink/orange sunrise
 
+[examples 2025]
 # --- 2025-07-01, one summer day ---------------------------------------------
 2025-07-01/20-11-16.jpg    good   # alpenglow on the mountain, interesting clouds
 2025-07-01/20-12-16.jpg    good   # alpenglow on the mountain, interesting clouds

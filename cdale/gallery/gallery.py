@@ -661,12 +661,16 @@ def cmd_rank(args):
 GRADES = {'good': 3, 'mid': 2, 'low': 1, 'bad': 0, 'never': -1}
 
 
+GOLD = 'gold'          # labels.txt section whose good frames must all be picked
+
+
 def read_labels(path, sections=None):
     """{(day, name): grade} from a labels file; a line without a grade is 'good'.
 
     A line "[name]" starts a section: grades from separate grading passes
     aren't on the same scale, so `check` only compares frames within one
     section. sections, if given, is filled with {(day, name): section}.
+    A frame listed twice keeps its first grade and section.
     """
     labels = {}
     section = ''
@@ -682,6 +686,10 @@ def read_labels(path, sections=None):
         if grade not in GRADES:
             sys.exit(f'{path}: unknown grade {grade!r} (use {", ".join(GRADES)})')
         d, n = line[0].split('/', 1)
+        if (d, n) in labels:
+            # Listed again by a later pass: the first listing (gold, or the
+            # review it was graded in) keeps it.
+            continue
         labels[(d, n)] = grade
         if sections is not None:
             sections[(d, n)] = section
@@ -736,9 +744,10 @@ def cmd_check(args):
         if g == 'never' and S.total[i] >= 0:
             flag = '  <-- should be excluded'
             problems.append(f'not excluded: {k[0]}/{k[1]}')
-        elif g == 'good' and not any(S.days[j] == S.days[i] and abs(S.ts[j] - S.ts[i]) < timedelta(minutes=args.gap)
-                                     for j in picks):
-            flag = f'  <-- no pick within {args.gap} min (top {args.per_day}/day)'
+        elif g == 'good' and section[k] == GOLD and not any(
+                S.days[j] == S.days[i] and abs(S.ts[j] - S.ts[i]) < timedelta(minutes=args.gap) for j in picks):
+            flag = f'  <-- gold, but no pick within {args.gap} min (top {args.per_day}/day)'
+            problems.append(f'gold not picked: {k[0]}/{k[1]}')
         r, n = rank[i]
         print(f'{g:6} {S.total[i]:6.2f} {r:4d}/{n:<4d}  {k[0]}/{k[1]}  {S.describe(i)}{flag}')
 
@@ -764,14 +773,16 @@ def cmd_check(args):
             print(f'  {labels[ka]:4} {ka[0]}/{ka[1]} {sa:5.2f}  <=  {labels[kb]:4} {kb[0]}/{kb[1]} {sb:5.2f}')
         if len(worst) > args.show:
             print(f'  ... {len(worst) - args.show} more')
-    good = [i for k, g, i in found if g == 'good']
     gap = timedelta(minutes=args.gap)
-    covered = sum(any(S.days[j] == S.days[i] and abs(S.ts[j] - S.ts[i]) < gap for j in picks) for i in good)
+    near = lambda i: any(S.days[j] == S.days[i] and abs(S.ts[j] - S.ts[i]) < gap for j in picks)
+    gold = [i for k, g, i in found if g == 'good' and section[k] == GOLD]
+    good = [i for k, g, i in found if g == 'good' and section[k] != GOLD]
     if len(per) > 1:
         print('\npairs in order by section: ' + '   '.join(
             f'{name or "(top)"} {ok}/{n}' for name, (ok, n) in per.items()))
     print(f'\npairs in grade order: {pairs - bad}/{pairs}'
-          f'   good moments picked: {covered}/{len(good)} (a pick within {args.gap} min; top {args.per_day}/day)'
+          f'   gold picked: {sum(map(near, gold))}/{len(gold)}   other good picked: {sum(map(near, good))}/{len(good)}'
+          f' (a pick within {args.gap} min; top {args.per_day}/day)'
           f'   never excluded: {sum(S.total[i] < 0 for k, g, i in found if g == "never")}'
           f'/{sum(g == "never" for k, g, i in found)}')
     for p in problems:
