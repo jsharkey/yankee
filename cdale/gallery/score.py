@@ -190,13 +190,25 @@ def recurring(m, mot, days, minutes):
     idx = np.flatnonzero(mot > 0.1)
     if not len(idx):
         return out
-    x, y = m[idx, COL['chg_x']], m[idx, COL['chg_y']]
+    # Sorted by time of day, each row only looks at rows within RECUR_MIN
+    # (comparing every pair took hours on a year of windy days).
     t = np.asarray(minutes, dtype=np.float32)[idx]
-    d = np.asarray(days)[idx]
-    for k, i in enumerate(idx):
-        near = ((np.abs(x - x[k]) <= RECUR_DIST) & (np.abs(y - y[k]) <= RECUR_DIST)
-                & (np.abs(t - t[k]) <= RECUR_MIN) & (d != d[k]))
-        out[i] = len(np.unique(d[near])) >= RECUR_DAYS
+    order = np.argsort(t, kind='stable')
+    idx, t = idx[order], t[order]
+    x, y = m[idx, COL['chg_x']], m[idx, COL['chg_y']]
+    _, d = np.unique(np.asarray(days)[idx], return_inverse=True)
+    lo = np.searchsorted(t, t - RECUR_MIN, 'left')
+    hi = np.searchsorted(t, t + RECUR_MIN, 'right')
+    bar = Progress(len(idx), 'score: recurring motion', 'frames')
+    for k in range(len(idx)):
+        if k % 1000 == 0:
+            bar.update(min(1000, len(idx) - k))
+        a, b = lo[k], hi[k]
+        near = ((np.abs(x[a:b] - x[k]) <= RECUR_DIST) & (np.abs(y[a:b] - y[k]) <= RECUR_DIST)
+                & (d[a:b] != d[k]))
+        if near.sum() >= RECUR_DAYS:
+            out[idx[k]] = len(np.unique(d[a:b][near])) >= RECUR_DAYS
+    bar.close()
     return out
 
 

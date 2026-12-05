@@ -131,11 +131,27 @@ interesting (5 and 1 are there for the rare exceptional or broken frame,
 e.g. a camera glitch). Rated photos drop out of the rotation: Enter and Up/Down only visit
 photos still unrated (wrapping around), so you can skim, rate what stands
 out, and keep going round until nothing is left. Shift+Up/Down steps through
-every photo, to change a rating. Ctrl+S saves. Ratings are kept in the browser, so choosing the same
-folder again resumes where you stopped. Saving downloads
-`review_FOLDER.zip`: `ratings.csv` (rating, note, score and its components)
-plus 1024 px copies of the rated photos. Like everything with photos in it,
-never commit it.
+every photo, to change a rating. Ratings are kept in the browser, so choosing the same
+folder again resumes where you stopped. Only the photos `picks.csv` lists are
+shown, so files left from an older export into the same folder are ignored.
+
+Ctrl+S saves at any time, with however many photos are rated so far. It
+downloads `review_FOLDER_batchN.zip`: `ratings.csv` (rating, note, score and
+its components) plus 1024 px copies of the rated photos. The zip has to fit
+one upload (25 MB), so the info line shows the batch's size against a 24 MB
+cap. A rating that would push past it is refused, and the end screen asks you
+to save and send that zip, then start the next batch (N). Each zip holds only
+its own batch's ratings. Changing a rating from an earlier batch moves it into
+the current one. Like everything with photos in it, never commit it.
+
+A refinement pass over the best of the whole collection:
+
+```bash
+./gallery.py export --by-score --limit 200 --out out/best_all
+```
+
+Then open `out/best_all` in `review.html`; files are named by rank, so it goes
+best first.
 
 ## Stale images
 

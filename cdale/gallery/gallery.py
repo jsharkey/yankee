@@ -911,7 +911,7 @@ def cmd_export(args):
         root = root.parent
     out = Path(args.out or HERE / 'out' / f'picks_{min(S.days)}_{max(S.days)}')
     out.mkdir(parents=True, exist_ok=True)
-    order = sorted(picks, key=lambda i: -S.total[i])
+    order = sorted(picks, key=lambda i: -S.total[i])[:args.limit]
     with open(out / 'picks.csv', 'w', newline='') as f:
         w = csv.writer(f)
         w.writerow(['file', 'rank', 'score', 'day', 'name', 'elev', 'parts'])
@@ -1062,7 +1062,7 @@ def main():
                         help='how far the score must dip between two picks in a day (default: %(default)s)')
         sp.add_argument('--min-score', type=float, default=score.MIN_SCORE,
                         help='ignore frames scoring below this (default: %(default)s)')
-        sp.add_argument('--limit', type=int, help='print at most this many')
+        sp.add_argument('--limit', type=int, help='at most this many, best first')
         sp.add_argument('--chrono', action='store_true', help='sort output by time instead of score')
 
     sp = sub.add_parser('extract', help='decode images and cache metrics (slow, incremental)')
