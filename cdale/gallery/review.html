@@ -9,6 +9,11 @@
   Everything stays on this computer; "save" writes a zip with ratings.csv and
   1024 px copies of the photos. Progress is kept in the browser
   (localStorage) per folder, so closing the tab loses nothing.
+
+  Zips are capped at MAX_ZIP so they can be uploaded. Ratings go into
+  numbered batches: once a batch's zip would be full, further ratings are
+  refused until it is saved and the next batch started. A zip holds only its
+  own batch, so save whenever you like, with however many you have rated.
 -->
 <style>
   html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 15px system-ui, sans-serif; overflow: hidden; }
@@ -31,6 +36,8 @@
   #done { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: rgba(0,0,0,.9); text-align: center; }
   #done button { padding: 10px 20px; font-size: 16px; border: 0; border-radius: 6px; background: #2a5bd7; color: #fff; cursor: pointer; }
   #status { color: #aaa; min-height: 1.4em; }
+  #full { color: #fc6; max-width: 560px; line-height: 1.5; }
+  #next { background: #3a7d44 !important; display: none; }
 </style>
 </head>
 <body>
@@ -50,7 +57,7 @@
     <kbd>2</kbd> not very interesting<br>
     <span style="color:#888"><kbd>5</kbd> exceptional &nbsp; <kbd>1</kbd> bad / broken (rarely needed)</span><br>
     <span style="color:#888">Enter: save &amp; next unrated &nbsp; &uarr;/&darr;: prev/next unrated<br>
-    Shift+&uarr;/&darr;: every photo, to change a rating &nbsp; Ctrl+S: save zip<br>
+    Shift+&uarr;/&darr;: every photo, to change a rating &nbsp; Ctrl+S: save zip (any time)<br>
     F: fullscreen &nbsp; ?: hide this (with an empty field)</span>
   </div>
   <div id="bar">
@@ -60,8 +67,10 @@
   <div id="done">
     <h2 id="donetitle">All rated</h2>
     <div id="summary"></div>
+    <div id="full"></div>
     <button id="save">Save zip (Enter)</button>
     <div id="status"></div>
+    <button id="next">Start next batch (N)</button>
     <div style="color:#888;font-size:13px">Shift+&uarr; to go back and change a rating</div>
   </div>
 </div>
@@ -70,6 +79,10 @@
 'use strict';
 const TIERS = {1: 'bad', 2: 'not very interesting', 3: 'some interesting parts', 4: 'wow, I like this', 5: 'exceptional'};
 const PHOTO_W = 1024, PHOTO_Q = 0.8;
+// Largest zip Claude can take as one upload is 25 MB; keep some room.
+const MAX_ZIP = 24 * 1024 * 1024;
+const FIXED = 64 * 1024;      // ratings.csv, review.json, zip directory
+const PER_FILE = 600;         // zip headers + a csv line per photo
 const $ = id => document.getElementById(id);
 
 let files = [];          // [{name, file, meta}]
@@ -78,6 +91,10 @@ let idx = 0;
 let folder = '';
 let atEnd = false;
 let urls = new Map();    // name -> object URL (current and preloaded only)
+let batch = 1;           // ratings saved into the current zip carry this number
+let shrunk = new Map();  // name -> Promise<Uint8Array>, the 1024 px copy for the zip
+let sizes = new Map();   // name -> bytes of that copy, once known
+let busy = false;        // a rating is waiting for its photo to be measured
 
 // --- start -------------------------------------------------------------------
 
@@ -87,11 +104,19 @@ $('dir').addEventListener('change', async e => {
   folder = (all[0].webkitRelativePath || all[0].name).split('/')[0];
   const csv = all.find(f => f.name === 'picks.csv');
   const meta = csv ? parseCsv(await csv.text()) : {};
-  files = all.filter(f => /\.jpe?g$/i.test(f.name))
+  // Only the photos picks.csv lists: an older export into the same folder
+  // may have left others behind.
+  files = all.filter(f => /\.jpe?g$/i.test(f.name) && (!csv || meta[f.name]))
              .sort((a, b) => a.name.localeCompare(b.name))
              .map(f => ({name: f.name, file: f, meta: meta[f.name] || {}}));
   if (!files.length) { alert('No .jpg files in that folder.'); return; }
   ratings = JSON.parse(localStorage.getItem(key()) || '{}');
+  batch = +(localStorage.getItem(key() + ':batch') || 1);
+  for (const r of Object.values(ratings)) r.batch = r.batch || 1;
+  // Measure what this batch already holds before allowing more.
+  const mine = files.filter(f => inBatch(f.name));
+  $('start').querySelector('p').textContent = `measuring ${mine.length} rated photo(s)...`;
+  await Promise.all(mine.map(measure));
   // Resume at the first unrated photo.
   idx = Math.max(0, files.findIndex(f => !ratings[f.name]));
   if (files.every(f => ratings[f.name])) idx = files.length - 1;
@@ -102,7 +127,24 @@ $('dir').addEventListener('change', async e => {
 });
 
 function key() { return 'review:' + folder + ':' + files.length; }
-function persist() { localStorage.setItem(key(), JSON.stringify(ratings)); }
+function persist() {
+  localStorage.setItem(key(), JSON.stringify(ratings));
+  localStorage.setItem(key() + ':batch', String(batch));
+}
+
+function inBatch(name) { return !!ratings[name] && ratings[name].batch === batch; }
+function batchFiles() { return files.filter(f => inBatch(f.name)); }
+function measure(f) {
+  if (!shrunk.has(f.name)) {
+    const p = shrink(f.file).then(d => { sizes.set(f.name, d.length); return d; });
+    p.catch(() => shrunk.delete(f.name));
+    shrunk.set(f.name, p);
+  }
+  return shrunk.get(f.name);
+}
+function used() { return FIXED + batchFiles().reduce((s, f) => s + (sizes.get(f.name) || 0) + PER_FILE, 0); }
+function mb(b) { return (b / 1048576).toFixed(1); }   // MiB, as MAX_ZIP is set
+let isFull = false;      // the last rating was refused for lack of room
 
 function fullscreen() {
   const el = document.documentElement;
@@ -156,13 +198,17 @@ function show() {
     if (Math.abs(k - idx) > 2) { URL.revokeObjectURL(u); urls.delete(n); }
   }
   for (const k of [idx + 1, idx + 2]) if (k < files.length) new Image().src = url(k);
+  // Shrink ahead, so a rating can be checked against the size cap at once.
+  for (const k of [idx, idx + 1]) if (k < files.length && !inBatch(files[k].name)) measure(files[k]).catch(() => {});
 
   const r = ratings[f.name];
   const m = f.meta;
   const done = files.filter(x => ratings[x.name]).length;
   $('info').innerHTML = `<b>${idx + 1}/${files.length}</b> &nbsp; ${esc(f.name)}`
     + (m.score ? ` &nbsp; score <b>${esc(m.score)}</b> (#${esc(m.rank)})` : '')
-    + ` &nbsp; ${files.length - done} left` + (m.parts ? ` &nbsp; <span style="color:#777">${esc(m.parts)}</span>` : '');
+    + ` &nbsp; ${files.length - done} left &nbsp; batch ${batch}: ${batchFiles().length} in zip, ${mb(used())}/${mb(MAX_ZIP)} MB`
+    + (r && r.batch !== batch ? ` <span style="color:#fc6">(sent in batch ${r.batch}; re-rating adds it to this one)</span>` : '')
+    + (m.parts ? ` &nbsp; <span style="color:#777">${esc(m.parts)}</span>` : '');
   $('rated').textContent = r ? `${r.rating} · ${TIERS[r.rating]}` : '';
   const note = $('note');
   note.value = r ? (r.rating + (r.note ? ' ' + r.note : '')) : '';
@@ -175,8 +221,14 @@ function showEnd() {
   const done = files.filter(x => ratings[x.name]);
   const counts = [5, 4, 3, 2, 1].map(t => `${t}: ${done.filter(x => ratings[x.name].rating === t).length}`);
   $('donetitle').textContent = done.length === files.length ? 'All rated' : `${done.length} of ${files.length} rated`;
-  $('summary').textContent = counts.join('   ');
+  $('summary').textContent = counts.join('   ')
+    + `  —  batch ${batch}: ${batchFiles().length} photo(s), ${mb(used())} MB`;
+  $('full').textContent = isFull
+    ? `Batch ${batch}'s zip is full (${mb(MAX_ZIP)} MB is about what Claude can take in one upload). `
+      + `Save it and send it, then start the next batch to keep rating.`
+    : '';
   $('status').textContent = '';
+  $('next').style.display = 'none';
   $('done').style.display = 'flex';
   $('note').blur();
 }
@@ -212,11 +264,13 @@ function go(step, all = false) {
   showEnd();
 }
 
-document.addEventListener('keydown', e => {
+document.addEventListener('keydown', async e => {
   if ($('view').style.display !== 'block') return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); return; }
+  if (busy) { e.preventDefault(); return; }
   if (atEnd) {
     if (e.key === 'Enter') { e.preventDefault(); save(); }
+    else if ((e.key === 'n' || e.key === 'N') && $('next').style.display !== 'none') { e.preventDefault(); nextBatch(); }
     else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'Backspace') {
       e.preventDefault();
       if (e.shiftKey || files.every(f => ratings[f.name])) go(-1, true); else go(-1);
@@ -242,7 +296,21 @@ document.addEventListener('keydown', e => {
   }
   const m = text.match(/^([1-5])(?:\s+|$|(?=[^\d]))(.*)$/s);
   if (!m) { flash('bad'); return; }
-  ratings[f.name] = {rating: +m[1], note: m[2].trim()};
+  if (!inBatch(f.name)) {
+    // A new photo for this batch's zip: refuse it if the zip would overflow.
+    busy = true;
+    let data;
+    try { data = await measure(f); } catch (err) { data = null; }
+    busy = false;
+    if (data && used() + data.length + PER_FILE > MAX_ZIP) {
+      isFull = true;
+      flash('bad');
+      showEnd();
+      return;
+    }
+  }
+  isFull = false;
+  ratings[f.name] = {rating: +m[1], note: m[2].trim(), batch};
   persist();
   flash('ok');
   go(1);
@@ -251,16 +319,15 @@ document.addEventListener('keydown', e => {
 // --- saving ------------------------------------------------------------------
 
 async function save() {
-  const rated = files.filter(f => ratings[f.name]);
-  if (!rated.length) { alert('Nothing rated yet.'); return; }
+  const rated = batchFiles();
+  if (!rated.length) { alert(batch > 1 ? `Nothing rated in batch ${batch} yet.` : 'Nothing rated yet.'); return; }
   if (!atEnd) showEnd();
   const status = $('status');
   const entries = [];
   const head = ['file', 'rating', 'tier', 'note', 'day', 'name', 'score', 'rank', 'elev', 'parts'];
   const lines = [head.join(',')];
-  for (const f of files) {
+  for (const f of rated) {
     const r = ratings[f.name];
-    if (!r) continue;
     const m = f.meta;
     const day = m.day || (f.name.match(/\d{4}-\d{2}-\d{2}/) || [''])[0];
     const nm = m.name || (f.name.match(/\d{2}-\d{2}-\d{2}\.jpe?g$/i) || [''])[0];
@@ -269,12 +336,12 @@ async function save() {
   }
   entries.push({name: 'ratings.csv', data: new TextEncoder().encode(lines.join('\n') + '\n')});
   entries.push({name: 'review.json', data: new TextEncoder().encode(JSON.stringify({
-    folder, created: new Date().toISOString(), photos: files.length, rated: rated.length,
-    tiers: TIERS}, null, 1))});
+    folder, created: new Date().toISOString(), photos: files.length, rated: rated.length, batch,
+    rated_all_batches: files.filter(f => ratings[f.name]).length, tiers: TIERS}, null, 1))});
   for (let i = 0; i < rated.length; i++) {
     status.textContent = `shrinking photos ${i + 1}/${rated.length}...`;
     try {
-      entries.push({name: 'photos/' + rated[i].name, data: await shrink(rated[i].file)});
+      entries.push({name: 'photos/' + rated[i].name, data: await measure(rated[i])});
     } catch (err) {
       console.warn('skip', rated[i].name, err);
     }
@@ -283,13 +350,27 @@ async function save() {
   const blob = zip(entries);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `review_${folder}.zip`;
+  const zipName = `review_${folder}_batch${batch}.zip`;
+  a.download = zipName;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  status.textContent = `saved review_${folder}.zip (${(blob.size / 1e6).toFixed(1)} MB, ${rated.length} photos)`;
+  status.textContent = `saved ${zipName} (${mb(blob.size)} MB, ${rated.length} photos)`;
+  if (files.some(f => !ratings[f.name]) || isFull) $('next').style.display = 'inline-block';
 }
+
+// Everything rated so far stays rated; the next zip holds only new ratings
+// (and any earlier one changed from now on).
+function nextBatch() {
+  for (const f of batchFiles()) shrunk.delete(f.name);
+  batch += 1;
+  isFull = false;
+  persist();
+  go(1);
+}
+$('next').addEventListener('click', nextBatch);
+$('save').addEventListener('click', save);
 
 function csvCell(v) {
   v = String(v);
