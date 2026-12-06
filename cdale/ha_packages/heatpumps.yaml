@@ -6,7 +6,9 @@
 #   COP   = 2.1237 + 0.06473*T - 0.09031*P - 0.01159*T*P      (±0.07 COP vs NEEP)
 #   Btu/h = P * (8037.8 + 190.92*T - 527.47*P - 30.852*T*P)   (±290 Btu/h vs NEEP)
 #
-# Below 0.1 kW the unit is treated as off: COP reports unknown, Btu/h reports 0.
+# Below 0.3 kW the unit is treated as off: COP reports unknown, Btu/h reports 0.
+# (After each stop the outdoor unit idles at ~180 W with the compressor off; the
+# compressor's real minimum is ~0.5 kW, so 0.3 kW separates the two.)
 # Power sensors in W or kW, and temperature in °F or °C, are converted automatically.
 
 # Senville SENE-09EL-OH / SENE-09EL-IHH heat pump - estimated heating output and COP
@@ -40,6 +42,10 @@
 #   BTUs are 0. The kWh still counts, so the daily COP below includes the penalty.
 #   Tunables (in the defrost template): DEFROST_MIN_KW 1.5, DEFROST_RATIO 1.8,
 #   DEFROST_MAX_F 40.
+#
+# Rolling effective COP (sensor.<unit>_cop_2h): same ratio over the last 2 hours,
+#   from the change in the BTU and kWh totals. Responds within a couple of hours;
+#   change max_age on <unit>_btus_2h / <unit>_kwh_2h to widen or narrow it.
 #
 # Daily effective COP (sensor.<unit>_cop_today):
 #   btus_today / (kwh_today * 3412.14), where kWh is integrated only while the
@@ -78,7 +84,7 @@ template:
             {% set t = t * 9 / 5 + 32 %}
           {% endif %}
           {% set t = [5, [t, 47] | min] | max %}
-          {% if p < 0.1 or is_state('binary_sensor.heat_pump_bedrooms_defrost', 'on') %}
+          {% if p < 0.3 or is_state('binary_sensor.heat_pump_bedrooms_defrost', 'on') %}
             {{ none }}
           {% else %}
             {{ (2.1237 + 0.06473 * t - 0.09031 * p - 0.01159 * t * p) | round(2) }}
@@ -101,7 +107,7 @@ template:
             {% set t = t * 9 / 5 + 32 %}
           {% endif %}
           {% set t = [5, [t, 47] | min] | max %}
-          {% if p < 0.1 or is_state('binary_sensor.heat_pump_bedrooms_defrost', 'on') %}
+          {% if p < 0.3 or is_state('binary_sensor.heat_pump_bedrooms_defrost', 'on') %}
             0
           {% else %}
             {{ (p * (8037.8 + 190.92 * t - 527.47 * p - 30.852 * t * p)) | round(0) | int }}
@@ -124,7 +130,7 @@ template:
             {% set t = t * 9 / 5 + 32 %}
           {% endif %}
           {% set t = [5, [t, 47] | min] | max %}
-          {% if p < 0.1 or is_state('binary_sensor.heat_pump_living_defrost', 'on') %}
+          {% if p < 0.3 or is_state('binary_sensor.heat_pump_living_defrost', 'on') %}
             {{ none }}
           {% else %}
             {{ (2.1237 + 0.06473 * t - 0.09031 * p - 0.01159 * t * p) | round(2) }}
@@ -146,7 +152,7 @@ template:
             {% set t = t * 9 / 5 + 32 %}
           {% endif %}
           {% set t = [5, [t, 47] | min] | max %}
-          {% if p < 0.1 or is_state('binary_sensor.heat_pump_living_defrost', 'on') %}
+          {% if p < 0.3 or is_state('binary_sensor.heat_pump_living_defrost', 'on') %}
             0
           {% else %}
             {{ (p * (8037.8 + 190.92 * t - 527.47 * p - 30.852 * t * p)) | round(0) | int }}
@@ -289,6 +295,17 @@ template:
           {% set kwh = states('sensor.heat_pump_bedrooms_kwh_today') | float(0) %}
           {{ (btu / (kwh * 3412.14)) | round(2) if kwh > 0.05 else none }}
 
+      - name: "heat_pump_bedrooms_cop_2h"
+        unique_id: heat_pump_bedrooms_cop_2h
+        icon: mdi:heat-pump
+        state_class: measurement
+        availability: >
+          {{ has_value('sensor.heat_pump_bedrooms_btus_2h') and has_value('sensor.heat_pump_bedrooms_kwh_2h') }}
+        state: >
+          {% set btu = states('sensor.heat_pump_bedrooms_btus_2h') | float(0) %}
+          {% set kwh = states('sensor.heat_pump_bedrooms_kwh_2h') | float(0) %}
+          {{ (btu / (kwh * 3412.14)) | round(2) if kwh > 0.05 else none }}
+
       - name: "heat_pump_living_heating_power"
         unique_id: heat_pump_living_heating_power
         icon: mdi:heat-pump
@@ -312,6 +329,17 @@ template:
           {% set kwh = states('sensor.heat_pump_living_kwh_today') | float(0) %}
           {{ (btu / (kwh * 3412.14)) | round(2) if kwh > 0.05 else none }}
 
+      - name: "heat_pump_living_cop_2h"
+        unique_id: heat_pump_living_cop_2h
+        icon: mdi:heat-pump
+        state_class: measurement
+        availability: >
+          {{ has_value('sensor.heat_pump_living_btus_2h') and has_value('sensor.heat_pump_living_kwh_2h') }}
+        state: >
+          {% set btu = states('sensor.heat_pump_living_btus_2h') | float(0) %}
+          {% set kwh = states('sensor.heat_pump_living_kwh_2h') | float(0) %}
+          {{ (btu / (kwh * 3412.14)) | round(2) if kwh > 0.05 else none }}
+
       - name: "heat_pump_basement_heating_power"
         unique_id: heat_pump_basement_heating_power
         icon: mdi:heat-pump
@@ -333,6 +361,17 @@ template:
         state: >
           {% set btu = states('sensor.heat_pump_basement_btus_today') | float(0) %}
           {% set kwh = states('sensor.heat_pump_basement_kwh_today') | float(0) %}
+          {{ (btu / (kwh * 3412.14)) | round(2) if kwh > 0.05 else none }}
+
+      - name: "heat_pump_basement_cop_2h"
+        unique_id: heat_pump_basement_cop_2h
+        icon: mdi:heat-pump
+        state_class: measurement
+        availability: >
+          {{ has_value('sensor.heat_pump_basement_btus_2h') and has_value('sensor.heat_pump_basement_kwh_2h') }}
+        state: >
+          {% set btu = states('sensor.heat_pump_basement_btus_2h') | float(0) %}
+          {% set kwh = states('sensor.heat_pump_basement_kwh_2h') | float(0) %}
           {{ (btu / (kwh * 3412.14)) | round(2) if kwh > 0.05 else none }}
 
 sensor:
@@ -411,6 +450,54 @@ sensor:
     round: 3
     max_sub_interval:
       minutes: 5
+  - platform: statistics
+    entity_id: sensor.heat_pump_bedrooms_btus_total
+    name: heat_pump_bedrooms_btus_2h
+    unique_id: heat_pump_bedrooms_btus_2h
+    state_characteristic: change
+    max_age:
+      hours: 2
+    sampling_size: 5000
+  - platform: statistics
+    entity_id: sensor.heat_pump_bedrooms_kwh_total
+    name: heat_pump_bedrooms_kwh_2h
+    unique_id: heat_pump_bedrooms_kwh_2h
+    state_characteristic: change
+    max_age:
+      hours: 2
+    sampling_size: 5000
+  - platform: statistics
+    entity_id: sensor.heat_pump_living_btus_total
+    name: heat_pump_living_btus_2h
+    unique_id: heat_pump_living_btus_2h
+    state_characteristic: change
+    max_age:
+      hours: 2
+    sampling_size: 5000
+  - platform: statistics
+    entity_id: sensor.heat_pump_living_kwh_total
+    name: heat_pump_living_kwh_2h
+    unique_id: heat_pump_living_kwh_2h
+    state_characteristic: change
+    max_age:
+      hours: 2
+    sampling_size: 5000
+  - platform: statistics
+    entity_id: sensor.heat_pump_basement_btus_total
+    name: heat_pump_basement_btus_2h
+    unique_id: heat_pump_basement_btus_2h
+    state_characteristic: change
+    max_age:
+      hours: 2
+    sampling_size: 5000
+  - platform: statistics
+    entity_id: sensor.heat_pump_basement_kwh_total
+    name: heat_pump_basement_kwh_2h
+    unique_id: heat_pump_basement_kwh_2h
+    state_characteristic: change
+    max_age:
+      hours: 2
+    sampling_size: 5000
 
 # Daily totals, reset at local midnight.
 utility_meter:
