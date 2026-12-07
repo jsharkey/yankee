@@ -16,8 +16,17 @@
 // right after any control frame. They stop when the sensor is older than
 // follow_me_timeout or Home Assistant isn't connected, and the unit then falls
 // back to its own thermistor and holds the setpoint it was actually sent.
+//
+// Also different: optional vertical_vane / horizontal_vane selects, for units
+// whose remote sends standalone Coolix vane commands (B9 F5 xx). These move
+// only the vanes, without resending mode, setpoint or fan. With them set, the
+// climate's swing modes use the same explicit commands instead of upstream's
+// swing toggle, and the selects and swing mode stay in step.
 
 #include "esphome/components/climate_ir/climate_ir.h"
+#include "esphome/components/select/select.h"
+#include "esphome/core/helpers.h"
+#include "esphome/core/preferences.h"
 #include "midea_data.h"
 
 namespace esphome::yankee_midea_ir {
@@ -31,6 +40,30 @@ const uint8_t MIDEA_TEMPF_MAX = 86;  // Fahrenheit
 // Default setpoint range offered to Home Assistant; `visual:` can override it.
 const float YANKEE_TEMPC_MIN = 7.0f;   // ~45F
 const float YANKEE_TEMPC_MAX = 30.0f;  // ~86F
+
+class YankeeMideaIR;
+
+// Option order must match VERTICAL_VANE_OPTIONS / HORIZONTAL_VANE_OPTIONS in
+// climate.py: Swing, Stop, then (vertical only) fixed positions top to bottom.
+const size_t VANE_SWING = 0;
+const size_t VANE_STOP = 1;
+
+class VaneSelect : public select::Select, public Parented<YankeeMideaIR> {
+ public:
+  enum Axis : uint8_t { VERTICAL, HORIZONTAL };
+  explicit VaneSelect(Axis axis) : axis_(axis) {}
+  Axis axis() const { return this->axis_; }
+  bool swinging() const { return this->has_state() && this->active_index_ == VANE_SWING; }
+  /// Load the saved option (or Stop) and publish it, without transmitting.
+  void restore();
+  /// Save and publish an option, without transmitting.
+  void store(size_t index);
+
+ protected:
+  void control(size_t index) override;
+  Axis axis_;
+  ESPPreferenceObject pref_;
+};
 
 class YankeeMideaIR final : public climate_ir::ClimateIR {
  public:
@@ -58,6 +91,17 @@ class YankeeMideaIR final : public climate_ir::ClimateIR {
   void set_follow_me_min_interval(uint32_t ms) { this->follow_me_min_interval_ = ms; }
   void set_follow_me_timeout(uint32_t ms) { this->follow_me_timeout_ = ms; }
 
+  void set_vertical_vane(VaneSelect *vane) {
+    this->vertical_vane_ = vane;
+    this->update_swing_modes_();
+  }
+  void set_horizontal_vane(VaneSelect *vane) {
+    this->horizontal_vane_ = vane;
+    this->update_swing_modes_();
+  }
+  /// Move one axis's vanes (called by VaneSelect), keeping swing mode in step.
+  void vane_control(VaneSelect::Axis axis, size_t index);
+
   /// Setpoint (C) the unit is actually sent for the current target.
   float transmitted_target() const;
   /// Amount (C) added to the room temperature in Follow Me frames.
@@ -76,6 +120,18 @@ class YankeeMideaIR final : public climate_ir::ClimateIR {
   /// Send a Follow Me frame as soon as follow_me_min_interval allows.
   void request_follow_me_();
   bool follow_me_ready_() const;
+
+  bool has_vanes_() const { return this->vertical_vane_ != nullptr || this->horizontal_vane_ != nullptr; }
+  void update_swing_modes_();
+  /// Swing mode implied by the vane selects.
+  climate::ClimateSwingMode vane_swing_mode_() const;
+  /// Transmit the Coolix command for one axis's option and store it.
+  void send_vane_(VaneSelect *vane, size_t index);
+  /// Move the vanes to match a climate swing mode.
+  void apply_swing_(climate::ClimateSwingMode mode);
+
+  VaneSelect *vertical_vane_{nullptr};
+  VaneSelect *horizontal_vane_{nullptr};
 
   bool fahrenheit_{false};
   bool swing_{false};

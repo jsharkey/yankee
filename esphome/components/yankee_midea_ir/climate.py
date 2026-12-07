@@ -1,17 +1,35 @@
 import esphome.codegen as cg
-from esphome.components import climate_ir, remote_base
+from esphome.components import climate_ir, remote_base, select
 import esphome.config_validation as cv
 from esphome.const import CONF_USE_FAHRENHEIT
 from esphome.types import ConfigType
 
-AUTO_LOAD = ["climate_ir", "coolix"]
+AUTO_LOAD = ["climate_ir", "coolix", "select"]
 
 CONF_FOLLOW_ME_INTERVAL = "follow_me_interval"
 CONF_FOLLOW_ME_MIN_INTERVAL = "follow_me_min_interval"
 CONF_FOLLOW_ME_TIMEOUT = "follow_me_timeout"
+CONF_VERTICAL_VANE = "vertical_vane"
+CONF_HORIZONTAL_VANE = "horizontal_vane"
+
+# Order must match VANE_*_CODES in yankee_midea_ir.cpp.
+VERTICAL_VANE_OPTIONS = [
+    "Swing",
+    "Stop",
+    "Position 1 (top)",
+    "Position 2",
+    "Position 3",
+    "Position 4",
+    "Position 5 (bottom)",
+]
+HORIZONTAL_VANE_OPTIONS = ["Swing", "Stop"]
 
 yankee_midea_ir_ns = cg.esphome_ns.namespace("yankee_midea_ir")
 YankeeMideaIR = yankee_midea_ir_ns.class_("YankeeMideaIR", climate_ir.ClimateIR)
+VaneSelect = yankee_midea_ir_ns.class_(
+    "VaneSelect", select.Select, cg.Parented.template(YankeeMideaIR)
+)
+VaneAxis = VaneSelect.enum("Axis")
 
 
 CONFIG_SCHEMA = climate_ir.climate_ir_with_receiver_schema(YankeeMideaIR).extend(
@@ -29,6 +47,14 @@ CONFIG_SCHEMA = climate_ir.climate_ir_with_receiver_schema(YankeeMideaIR).extend
         cv.Optional(
             CONF_FOLLOW_ME_TIMEOUT, default="180min"
         ): cv.positive_time_period_milliseconds,
+        # Vane selects, for units whose remote sends standalone Coolix vane
+        # commands. Setting either also switches swing to those commands.
+        cv.Optional(CONF_VERTICAL_VANE): select.select_schema(
+            VaneSelect, icon="mdi:arrow-up-down"
+        ),
+        cv.Optional(CONF_HORIZONTAL_VANE): select.select_schema(
+            VaneSelect, icon="mdi:arrow-left-right"
+        ),
     }
 )
 
@@ -43,3 +69,12 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_follow_me_interval(config[CONF_FOLLOW_ME_INTERVAL]))
     cg.add(var.set_follow_me_min_interval(config[CONF_FOLLOW_ME_MIN_INTERVAL]))
     cg.add(var.set_follow_me_timeout(config[CONF_FOLLOW_ME_TIMEOUT]))
+
+    for key, axis, options, setter in (
+        (CONF_VERTICAL_VANE, VaneAxis.VERTICAL, VERTICAL_VANE_OPTIONS, "set_vertical_vane"),
+        (CONF_HORIZONTAL_VANE, VaneAxis.HORIZONTAL, HORIZONTAL_VANE_OPTIONS, "set_horizontal_vane"),
+    ):
+        if conf := config.get(key):
+            vane = await select.new_select(conf, axis, options=options)
+            await cg.register_parented(vane, var)
+            cg.add(getattr(var, setter)(vane))
