@@ -20,13 +20,20 @@ Requires Python 3.9+, numpy and Pillow. The optional `detect` stage also needs
 ROOT/2026-01-20/03-46-16.jpg     # one frame a minute; HH-MM-SS local time, America/Denver
 ```
 
-`ROOT` defaults to `/sierra/dump/cdale` (`DEFAULT_ROOT` in `gallery.py`),
-so every command below works without it; give a path to use another folder,
+The camera site and image folder are kept out of the repo. Put them in
+`site.local.json` next to the scripts (gitignored), or in environment variables:
+
+```
+{"lat": 0.0, "lon": 0.0, "root": "/path/to/day/folders"}     # site.local.json
+GALLERY_LAT=... GALLERY_LON=... GALLERY_ROOT=...               # or environment
+```
+
+`ROOT` then defaults to that folder, so every command below works without it; give a path to use another folder,
 e.g. `./gallery.py rank --day 2022-11-06` or `./gallery.py rank /other/root --day 2022-11-06`.
 
 The camera's on-screen timestamp ignores DST, so only the file names are used
-for time. The sun's position is computed for the site (set --lat/--lon;
-`--lat`/`--lon` to change).
+for time. The sun's position is computed for the configured site
+(`--lat`/`--lon` on the command line override it).
 
 To check that file names really are Mountain time, run `clock`. It reads a
 sample of days: the 1st and 15th of each month, plus the days either side of

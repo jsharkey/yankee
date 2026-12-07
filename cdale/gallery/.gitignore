@@ -10,3 +10,5 @@ out/
 *.npz
 *.csv
 __pycache__/
+# Camera site (lat/lon, image root) stays local.
+site.local.json

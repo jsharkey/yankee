@@ -2,14 +2,34 @@
 
 Used only to tell night from twilight from day, so precision is not critical.
 """
+import json
 import math
+import os
 from datetime import datetime, timezone
+from pathlib import Path
 
 import numpy as np
 
-# Roughly the site. Override with --lat/--lon if the camera moves.
-DEFAULT_LAT = 0.0
-DEFAULT_LON = 0.0
+# The camera site is deliberately not in the repo. Defaults come from, in order:
+#   environment GALLERY_LAT / GALLERY_LON, or
+#   site.local.json next to this file (gitignored): {"lat": .., "lon": .., "root": ".."}
+# and --lat/--lon on the command line override both.
+LOCAL_CONFIG = Path(__file__).resolve().parent / 'site.local.json'
+
+
+def _local(key):
+    env = os.environ.get('GALLERY_' + key.upper())
+    if env:
+        return env
+    try:
+        return json.loads(LOCAL_CONFIG.read_text()).get(key)
+    except (OSError, ValueError):
+        return None
+
+
+_lat, _lon = _local('lat'), _local('lon')
+DEFAULT_LAT = float(_lat) if _lat is not None else None
+DEFAULT_LON = float(_lon) if _lon is not None else None
 
 
 def elevation(when: datetime, lat: float = DEFAULT_LAT, lon: float = DEFAULT_LON) -> float:

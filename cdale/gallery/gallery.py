@@ -5,7 +5,7 @@ Images live outside the repo in ROOT/YYYY-MM-DD/HH-MM-SS.jpg, local time in
 America/Denver. NEVER commit real images; outputs go to --cache / --out dirs
 that are gitignored.
 
-ROOT defaults to /sierra/dump/cdale (DEFAULT_ROOT) and can be left out.
+ROOT defaults to GALLERY_ROOT / site.local.json (DEFAULT_ROOT) and can be left out.
 
   gallery.py extract ROOT                 # slow: decode JPEGs, cache metrics per day
   gallery.py status ROOT                  # which days are extracted and up to date
@@ -48,8 +48,9 @@ TIME_RE = re.compile(r'(\d{2})-(\d{2})-(\d{2})')
 EXTS = {'.jpg', '.jpeg'}
 HERE = Path(__file__).resolve().parent
 DEFAULT_CACHE = HERE / 'cache'
-# Where the camera's day folders live; ROOT on the command line overrides it.
-DEFAULT_ROOT = '/sierra/dump/cdale'
+# Where the camera's day folders live: GALLERY_ROOT or site.local.json "root" (see sun.py);
+# ROOT on the command line overrides it.
+DEFAULT_ROOT = sun._local('root') or '/sierra/dump/cdale'
 DEFAULT_STALE = HERE / 'stale.txt'
 
 
@@ -1180,6 +1181,9 @@ def main():
     sp.set_defaults(fn=cmd_regions)
 
     args = p.parse_args()
+    if getattr(args, 'lat', 0) is None or getattr(args, 'lon', 0) is None:
+        raise SystemExit('Camera site unknown: pass --lat/--lon, set GALLERY_LAT/GALLERY_LON, '
+                         'or create cdale/gallery/site.local.json (see README).')
     if args.cmd == 'check':
         args.since = args.until = None
     args.fn(args)
