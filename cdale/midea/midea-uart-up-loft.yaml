@@ -1,0 +1,5 @@
+substitutions:
+  zone: up-loft
+
+packages:
+  midea: !include midea-uart.yaml
