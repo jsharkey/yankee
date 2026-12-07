@@ -270,19 +270,20 @@ output:
     inverted: true
 
 display:
-  - platform: ili9xxx
-    model: ili9342
+  # mipi_spi keeps no full-screen buffer when only LVGL draws, so LVGL renders
+  # 16-bit color in slices instead of everything going through an 8-bit
+  # (256-color) framebuffer, which there's no PSRAM to make bigger. The
+  # preset is this board's ILI9342 variant: CS GPIO15, DC GPIO2, RGB order.
+  - platform: mipi_spi
+    model: ESP32-2432S028-9342
     spi_id: tft
-    cs_pin: GPIO15
-    dc_pin: GPIO2
-    invert_colors: false
     id: cyd
-    color_palette: 8BIT
-    color_order: RGB
     auto_clear_enabled: false
     update_interval: never
 
 lvgl:
+  # Slice of the screen LVGL draws at a time (~38kB at 16-bit).
+  buffer_size: 25%
   displays:
     - cyd
   pages:
