@@ -17,11 +17,12 @@
 // follow_me_timeout or Home Assistant isn't connected, and the unit then falls
 // back to its own thermistor and holds the setpoint it was actually sent.
 //
-// Also different: optional vertical_vane / horizontal_vane selects, for units
-// whose remote sends standalone Coolix vane commands (B9 F5 xx). These move
-// only the vanes, without resending mode, setpoint or fan. With them set, the
-// climate's swing modes use the same explicit commands instead of upstream's
-// swing toggle, and the selects and swing mode stay in step.
+// Also different: optional vane selects (vertical_vane_supported /
+// horizontal_vane_supported), for units whose remote sends standalone Coolix
+// vane commands (B9 F5 xx). These move only the vanes, without resending
+// mode, setpoint or fan. With them set, the climate's swing modes use the
+// same explicit commands instead of upstream's swing toggle, and the selects
+// and swing mode stay in step.
 
 #include "esphome/components/climate_ir/climate_ir.h"
 #include "esphome/components/select/select.h"

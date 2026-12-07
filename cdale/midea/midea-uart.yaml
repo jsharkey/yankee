@@ -1,0 +1,31 @@
+# Base for Midea units on UART. A zone file (midea-uart-<zone>.yaml) sets
+# `zone`, dashed like the file name, and includes this.
+
+esphome:
+  name: midea-uart-${zone}
+
+esp8266:
+  board: esp01_1m
+  framework:
+    version: recommended
+
+packages:
+  common: !include ../common.yaml
+
+logger:
+  baud_rate: 0
+
+uart:
+  tx_pin: 1
+  rx_pin: 3
+  baud_rate: 9600
+
+climate:
+  - platform: midea
+    id: midea_climate
+    name: Climate
+    period: 1s
+    timeout: 2s
+    num_attempts: 3
+    autoconf: true
+    beeper: true

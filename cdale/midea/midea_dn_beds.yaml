@@ -1,7 +1,0 @@
-
-substitutions:
-  zone: dn_beds
-  zone_friendly: "Downstairs Bedrooms"
-
-packages:
-  auto: !include midea_ir.yaml

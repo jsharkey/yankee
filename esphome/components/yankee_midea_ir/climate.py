@@ -1,7 +1,7 @@
 import esphome.codegen as cg
 from esphome.components import climate_ir, remote_base, select
 import esphome.config_validation as cv
-from esphome.const import CONF_USE_FAHRENHEIT
+from esphome.const import CONF_NAME, CONF_USE_FAHRENHEIT
 from esphome.types import ConfigType
 
 AUTO_LOAD = ["climate_ir", "coolix", "select"]
@@ -9,6 +9,9 @@ AUTO_LOAD = ["climate_ir", "coolix", "select"]
 CONF_FOLLOW_ME_INTERVAL = "follow_me_interval"
 CONF_FOLLOW_ME_MIN_INTERVAL = "follow_me_min_interval"
 CONF_FOLLOW_ME_TIMEOUT = "follow_me_timeout"
+CONF_VERTICAL_VANE_SUPPORTED = "vertical_vane_supported"
+CONF_HORIZONTAL_VANE_SUPPORTED = "horizontal_vane_supported"
+# Filled in by _add_vane_selects from the *_supported flags.
 CONF_VERTICAL_VANE = "vertical_vane"
 CONF_HORIZONTAL_VANE = "horizontal_vane"
 
@@ -32,30 +35,45 @@ VaneSelect = yankee_midea_ir_ns.class_(
 VaneAxis = VaneSelect.enum("Axis")
 
 
-CONFIG_SCHEMA = climate_ir.climate_ir_with_receiver_schema(YankeeMideaIR).extend(
-    {
-        cv.Optional(CONF_USE_FAHRENHEIT, default=False): cv.boolean,
-        # Follow Me frames repeat this often (0s: only on change and after control).
-        cv.Optional(
-            CONF_FOLLOW_ME_INTERVAL, default="30s"
-        ): cv.positive_time_period_milliseconds,
-        # Changes in the room temperature are sent no more often than this.
-        cv.Optional(
-            CONF_FOLLOW_ME_MIN_INTERVAL, default="10s"
-        ): cv.positive_time_period_milliseconds,
-        # Stop sending Follow Me when the sensor hasn't updated for this long.
-        cv.Optional(
-            CONF_FOLLOW_ME_TIMEOUT, default="180min"
-        ): cv.positive_time_period_milliseconds,
-        # Vane selects, for units whose remote sends standalone Coolix vane
-        # commands. Setting either also switches swing to those commands.
-        cv.Optional(CONF_VERTICAL_VANE): select.select_schema(
-            VaneSelect, icon="mdi:arrow-up-down"
-        ),
-        cv.Optional(CONF_HORIZONTAL_VANE): select.select_schema(
-            VaneSelect, icon="mdi:arrow-left-right"
-        ),
-    }
+VANE_SELECTS = (
+    # flag, select key, entity name, icon
+    (CONF_VERTICAL_VANE_SUPPORTED, CONF_VERTICAL_VANE, "Vertical Vane", "mdi:arrow-up-down"),
+    (CONF_HORIZONTAL_VANE_SUPPORTED, CONF_HORIZONTAL_VANE, "Horizontal Vane", "mdi:arrow-left-right"),
+)
+
+
+def _add_vane_selects(config: ConfigType) -> ConfigType:
+    """Turn each *_vane_supported flag into a full select config."""
+    for flag, key, name, icon in VANE_SELECTS:
+        if config[flag]:
+            config[key] = select.select_schema(VaneSelect, icon=icon)({CONF_NAME: name})
+    return config
+
+
+CONFIG_SCHEMA = cv.All(
+    climate_ir.climate_ir_with_receiver_schema(YankeeMideaIR).extend(
+        {
+            cv.Optional(CONF_USE_FAHRENHEIT, default=False): cv.boolean,
+            # Follow Me frames repeat this often (0s: only on change and after control).
+            cv.Optional(
+                CONF_FOLLOW_ME_INTERVAL, default="30s"
+            ): cv.positive_time_period_milliseconds,
+            # Changes in the room temperature are sent no more often than this.
+            cv.Optional(
+                CONF_FOLLOW_ME_MIN_INTERVAL, default="10s"
+            ): cv.positive_time_period_milliseconds,
+            # Stop sending Follow Me when the sensor hasn't updated for this long.
+            cv.Optional(
+                CONF_FOLLOW_ME_TIMEOUT, default="180min"
+            ): cv.positive_time_period_milliseconds,
+            # For units whose remote sends standalone Coolix vane commands: adds
+            # a "Vertical Vane" / "Horizontal Vane" select, and switches swing to
+            # the same commands.
+            cv.Optional(CONF_VERTICAL_VANE_SUPPORTED, default=False): cv.boolean,
+            cv.Optional(CONF_HORIZONTAL_VANE_SUPPORTED, default=False): cv.boolean,
+        }
+    ),
+    _add_vane_selects,
 )
 
 

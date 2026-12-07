@@ -1,7 +1,0 @@
-
-substitutions:
-  zone: basement
-  zone_friendly: "Basement"
-
-packages:
-  auto: !include midea.yaml

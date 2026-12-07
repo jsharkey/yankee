@@ -1,7 +1,0 @@
-
-substitutions:
-  zone: aframe
-  zone_friendly: "A-Frame"
-
-packages:
-  auto: !include midea.yaml

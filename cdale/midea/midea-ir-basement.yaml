@@ -1,0 +1,7 @@
+substitutions:
+  zone: basement
+  vertical_vane_supported: "true"
+  horizontal_vane_supported: "true"
+
+packages:
+  midea: !include midea-ir.yaml

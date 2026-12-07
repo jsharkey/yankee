@@ -1,10 +1,13 @@
+# Base for Midea units driven over IR. A zone file (midea-ir-<zone>.yaml)
+# sets `zone`, dashed like the file name, and the vane flags if the unit has
+# vanes, then includes this.
+
+substitutions:
+  vertical_vane_supported: "false"
+  horizontal_vane_supported: "false"
 
 esphome:
-  # Hostnames can't contain "_" (mDNS breaks), so the node name uses dashes.
-  # friendly_name keeps the old name, so Home Assistant's device and entity
-  # names stay exactly as they were.
-  name: midea-ir-${ zone | replace('_', '-') }
-  friendly_name: midea_ir_$zone
+  name: midea-ir-${zone}
   on_boot:
     priority: -100
     then:
@@ -15,7 +18,7 @@ esphome:
             - logger.log: "Power-on boot detected; setting HEAT 8C"
             - delay: 30s
             - climate.control:
-                id: midea_ir_$zone
+                id: midea_climate
                 mode: HEAT
                 target_temperature: 8°C
 
@@ -37,7 +40,7 @@ remote_transmitter:
 
 external_components:
   # Our fork of ESPHome's midea_ir (see the header of yankee_midea_ir.h).
-  # The path is relative to the zone config that includes this file.
+  # The path is relative to the zone file that includes this one.
   - source:
       type: local
       path: ../../esphome/components
@@ -45,8 +48,8 @@ external_components:
 
 climate:
   - platform: yankee_midea_ir
-    id: midea_ir_$zone
-    name: "Midea $zone_friendly (IR)"
+    id: midea_climate
+    name: Climate
     # Shown as the current temperature and sent to the unit as Follow Me,
     # offset when the setpoint is outside the unit's 17-30C range.
     sensor: temp_from_ha
@@ -54,11 +57,14 @@ climate:
     follow_me_interval: 30s
     follow_me_min_interval: 10s
     follow_me_timeout: 180min
+    vertical_vane_supported: ${vertical_vane_supported}
+    horizontal_vane_supported: ${horizontal_vane_supported}
 
 sensor:
   - platform: homeassistant
     id: temp_from_ha
-    entity_id: sensor.temp_${zone}
+    # Home Assistant entity IDs use underscores.
+    entity_id: sensor.temp_${ zone | replace('-', '_') }
     internal: true
     filters:
       - lambda: return (x - 32.0) * (5.0/9.0);

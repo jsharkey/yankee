@@ -1,8 +1,0 @@
-
-substitutions:
-  zone: up_loft
-  zone_friendly: "Upstairs Loft"
-
-packages:
-  auto: !include midea_ir.yaml
-  vanes: !include midea_ir_vanes.yaml

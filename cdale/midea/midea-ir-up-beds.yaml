@@ -1,0 +1,5 @@
+substitutions:
+  zone: up-beds
+
+packages:
+  midea: !include midea-ir.yaml
