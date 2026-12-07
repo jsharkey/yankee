@@ -1,15 +1,14 @@
-
 substitutions:
   zone: up
   zone_friendly: "Upstairs"
   zone_leave_hidden: false
 
-  zone_left: climate.midea_ir_up_beds_climate
+  zone_left: climate.midea_ir_up_beds
   zone_left_title: "Upstairs\nBedrooms"
   zone_left_span: 1
   zone_left_hidden: false
 
-  zone_right: climate.midea_ir_up_loft_climate
+  zone_right: climate.midea_ir_up_loft
   zone_right_title: "Upstairs\nLoft"
   zone_right_hidden: false
 

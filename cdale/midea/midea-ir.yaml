@@ -8,6 +8,9 @@ substitutions:
 
 esphome:
   name: midea-ir-${zone}
+  # Same as name, so Home Assistant's device and entity IDs follow it
+  # (climate.midea_ir_<zone>); also lets the climate go unnamed.
+  friendly_name: midea-ir-${zone}
   on_boot:
     priority: -100
     then:
@@ -49,7 +52,8 @@ external_components:
 climate:
   - platform: yankee_midea_ir
     id: midea_climate
-    name: Climate
+    # Unnamed: the climate is the device's main entity, named after it.
+    name: None
     # Shown as the current temperature and sent to the unit as Follow Me,
     # offset when the setpoint is outside the unit's 17-30C range.
     sensor: temp_from_ha

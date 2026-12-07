@@ -1,15 +1,14 @@
-
 substitutions:
-  zone: dn
+  zone: down
   zone_friendly: "Downstairs"
   zone_leave_hidden: false
 
-  zone_left: climate.midea_ir_dn_beds_climate
+  zone_left: climate.midea_ir_down_beds
   zone_left_title: "Downstairs\nBedrooms"
   zone_left_span: 1
   zone_left_hidden: false
 
-  zone_right: climate.midea_ir_dn_kitchen_climate
+  zone_right: climate.midea_ir_down_kitchen
   zone_right_title: "Downstairs\nKitchen"
   zone_right_hidden: false
 

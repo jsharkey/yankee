@@ -1,5 +1,5 @@
 substitutions:
-  zone: dn-beds
+  zone: down-beds
 
 packages:
   midea: !include midea-ir.yaml

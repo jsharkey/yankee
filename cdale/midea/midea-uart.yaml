@@ -3,6 +3,9 @@
 
 esphome:
   name: midea-uart-${zone}
+  # Same as name, so Home Assistant's device and entity IDs follow it
+  # (climate.midea_uart_<zone>); also lets the climate go unnamed.
+  friendly_name: midea-uart-${zone}
 
 esp8266:
   board: esp01_1m
@@ -23,7 +26,8 @@ uart:
 climate:
   - platform: midea
     id: midea_climate
-    name: Climate
+    # Unnamed: the climate is the device's main entity, named after it.
+    name: None
     period: 1s
     timeout: 2s
     num_attempts: 3

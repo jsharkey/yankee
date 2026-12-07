@@ -1,5 +1,5 @@
 substitutions:
-  zone: basement
+  zone: down-kitchen
   vertical_vane_supported: "true"
   horizontal_vane_supported: "true"
 

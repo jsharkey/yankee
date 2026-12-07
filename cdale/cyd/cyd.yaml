@@ -1,10 +1,11 @@
 
+# Base for the CYD wall panels. A zone file (cyd-<zone>.yaml) sets `zone`,
+# dashed like the file name, and the panel's layout, then includes this.
+
 esphome:
-  # Hostnames can't contain "_" (mDNS breaks), so the node name uses dashes.
-  # friendly_name keeps the old name, so Home Assistant's device and entity
-  # names stay exactly as they were.
-  name: cyd-${ zone | replace('_', '-') }
-  friendly_name: cyd_$zone
+  name: cyd-${zone}
+  # Same as name, so Home Assistant's device and entity IDs follow it.
+  friendly_name: cyd-${zone}
 
 esp32:
   board: esp32dev

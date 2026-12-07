@@ -1,11 +1,10 @@
-
 substitutions:
-  zone: aframe
-  zone_friendly: "Cabin"
+  zone: bsmt
+  zone_friendly: "Basement"
   zone_leave_hidden: true
 
-  zone_left: climate.midea_ir_aframe_climate
-  zone_left_title: "Cabin"
+  zone_left: climate.midea_ir_bsmt
+  zone_left_title: "Basement\nBunkroom"
   zone_left_span: 2
   zone_left_hidden: false
 

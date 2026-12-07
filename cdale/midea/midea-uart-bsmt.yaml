@@ -1,5 +1,5 @@
 substitutions:
-  zone: basement
+  zone: bsmt
 
 packages:
   midea: !include midea-uart.yaml

@@ -1,5 +1,5 @@
 substitutions:
-  zone: dn-kitchen
+  zone: bsmt
   vertical_vane_supported: "true"
   horizontal_vane_supported: "true"
 
