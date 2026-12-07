@@ -35,22 +35,25 @@ remote_transmitter:
   pin: GPIO4
   carrier_duty_percent: 50%
 
+external_components:
+  # Our fork of ESPHome's midea_ir (see the header of yankee_midea_ir.h).
+  # The path is relative to the zone config that includes this file.
+  - source:
+      type: local
+      path: ../components
+    components: [yankee_midea_ir]
+
 climate:
-  - platform: midea_ir
+  - platform: yankee_midea_ir
     id: midea_ir_$zone
     name: "Midea $zone_friendly (IR)"
+    # Shown as the current temperature and sent to the unit as Follow Me,
+    # offset when the setpoint is outside the unit's 17-30C range.
     sensor: temp_from_ha
     use_fahrenheit: false
-
-globals:
-  - id: last_target_ms
-    type: uint32_t
-    restore_value: no
-    initial_value: '0'
-  - id: have_target
-    type: bool
-    restore_value: no
-    initial_value: 'false'
+    follow_me_interval: 30s
+    follow_me_min_interval: 10s
+    follow_me_timeout: 180min
 
 sensor:
   - platform: homeassistant
@@ -60,32 +63,3 @@ sensor:
     filters:
       - lambda: return (x - 32.0) * (5.0/9.0);
       - filter_out: nan
-  - platform: homeassistant
-    id: target_from_ha
-    entity_id: sensor.temp_${zone}_target
-    internal: true
-    filters:
-      - lambda: return (x - 32.0) * (5.0/9.0);
-      - throttle: 10s
-      - heartbeat: 30s
-      - debounce: 1s
-      - filter_out: nan
-    on_raw_value:
-      - lambda: |-
-          if (!isnan(x)) {
-            id(last_target_ms) = millis();
-            id(have_target) = true;
-          }
-    on_value:
-      - if:
-          condition:
-            and:
-              - api.connected:
-                  state_subscription_only: true
-              - lambda: |-
-                  return id(have_target) &&
-                         (millis() - id(last_target_ms)) < 180UL * 60UL * 1000UL;
-          then:
-            - remote_transmitter.transmit_midea:
-                code: !lambda |-
-                  return {0xA4, 0x82, 0x48, 0x7F, (uint8_t)(lroundf(id(target_from_ha).state) + 1)};

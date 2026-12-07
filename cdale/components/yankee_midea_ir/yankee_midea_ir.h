@@ -1,0 +1,95 @@
+#pragma once
+
+// Fork of ESPHome's midea_ir climate (esphome/components/midea_ir, release
+// 2026.11.2), renamed so it can't be confused with the upstream platform.
+//
+// What's different from upstream: setpoints below (or above) what the unit
+// accepts. The unit only takes 17-30C, so for a setpoint outside that range we
+// transmit the nearest one it accepts and lie about the room temperature in
+// the Follow Me frames by the same amount. Ask for 8C and the unit is told
+// 17C, with the room reported 9C warmer than it really is, so it holds the
+// real room at about 8C.
+//
+// The room temperature comes from the climate's `sensor`, which is also shown
+// as the current temperature. Follow Me frames are sent when it changes (at
+// most every follow_me_min_interval), repeated every follow_me_interval, and
+// right after any control frame. They stop when the sensor is older than
+// follow_me_timeout or Home Assistant isn't connected, and the unit then falls
+// back to its own thermistor and holds the setpoint it was actually sent.
+
+#include "esphome/components/climate_ir/climate_ir.h"
+#include "midea_data.h"
+
+namespace esphome::yankee_midea_ir {
+
+// Temperature range the unit itself accepts.
+const uint8_t MIDEA_TEMPC_MIN = 17;  // Celsius
+const uint8_t MIDEA_TEMPC_MAX = 30;  // Celsius
+const uint8_t MIDEA_TEMPF_MIN = 62;  // Fahrenheit
+const uint8_t MIDEA_TEMPF_MAX = 86;  // Fahrenheit
+
+// Default setpoint range offered to Home Assistant; `visual:` can override it.
+const float YANKEE_TEMPC_MIN = 7.0f;   // ~45F
+const float YANKEE_TEMPC_MAX = 30.0f;  // ~86F
+
+class YankeeMideaIR final : public climate_ir::ClimateIR {
+ public:
+  YankeeMideaIR()
+      : climate_ir::ClimateIR(
+            YANKEE_TEMPC_MIN, YANKEE_TEMPC_MAX, 1.0f, true, true,
+            {climate::CLIMATE_FAN_AUTO, climate::CLIMATE_FAN_LOW, climate::CLIMATE_FAN_MEDIUM,
+             climate::CLIMATE_FAN_HIGH},
+            {climate::CLIMATE_SWING_OFF, climate::CLIMATE_SWING_VERTICAL},
+            {climate::CLIMATE_PRESET_NONE, climate::CLIMATE_PRESET_SLEEP, climate::CLIMATE_PRESET_BOOST}) {}
+
+  void setup() override;
+  void dump_config() override;
+
+  /// Override control to change settings of the climate device.
+  void control(const climate::ClimateCall &call) override;
+
+  /// Set use of Fahrenheit units
+  void set_fahrenheit(bool value) {
+    this->fahrenheit_ = value;
+    this->temperature_step_ = value ? 0.5f : 1.0f;
+  }
+
+  void set_follow_me_interval(uint32_t ms) { this->follow_me_interval_ = ms; }
+  void set_follow_me_min_interval(uint32_t ms) { this->follow_me_min_interval_ = ms; }
+  void set_follow_me_timeout(uint32_t ms) { this->follow_me_timeout_ = ms; }
+
+  /// Setpoint (C) the unit is actually sent for the current target.
+  float transmitted_target() const;
+  /// Amount (C) added to the room temperature in Follow Me frames.
+  float follow_me_offset() const { return this->transmitted_target() - this->target_temperature; }
+
+ protected:
+  /// Transmit via IR the state of this climate controller.
+  void transmit_state() override;
+  void transmit_(MideaData &data);
+  /// Handle received IR Buffer
+  bool on_receive(remote_base::RemoteReceiveData data) override;
+  bool on_midea_(const MideaData &data);
+
+  /// Send a Follow Me frame now if the room temperature is usable.
+  void send_follow_me_();
+  /// Send a Follow Me frame as soon as follow_me_min_interval allows.
+  void request_follow_me_();
+  bool follow_me_ready_() const;
+
+  bool fahrenheit_{false};
+  bool swing_{false};
+  bool boost_{false};
+
+  uint32_t follow_me_interval_{30000};
+  uint32_t follow_me_min_interval_{10000};
+  uint32_t follow_me_timeout_{180 * 60 * 1000};
+  bool have_room_{false};
+  uint32_t last_room_ms_{0};
+  bool sent_follow_me_{false};
+  bool follow_me_active_{false};  // for logging when Follow Me starts/stops
+  uint32_t last_follow_me_ms_{0};
+  int last_follow_me_temp_{-1};
+};
+
+}  // namespace esphome::yankee_midea_ir
