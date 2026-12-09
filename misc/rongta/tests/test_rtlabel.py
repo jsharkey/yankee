@@ -422,3 +422,25 @@ def test_list_print_with_mock(tmp_path):
     res, seen = asyncio.run(run())
     assert seen == [(1, 3, 0), (2, 3, 1)]
     assert res["labels"] == 2 and res["stopped"]
+
+
+def test_scan_tells_classic_from_le(monkeypatch):
+    from rtlabel import transport as T
+    outputs = {
+        ("devices",): "Device 05:03:00:0E:A9:3A TH110\nDevice 85:03:00:0E:A9:3A TH110\n",
+        ("info", "05:03:00:0E:A9:3A"): "\tPaired: yes\n\tAddressType: public\n"
+                                       "\tUUID: Serial Port               (00001101-0000-1000-8000-00805f9b34fb)\n",
+        ("info", "85:03:00:0E:A9:3A"): "\tPaired: no\n\tAddressType: public\n"
+                                       "\tUUID: Unknown                   (0000ff00-0000-1000-8000-00805f9b34fb)\n",
+    }
+
+    async def fake(*args):
+        return outputs[args]
+    monkeypatch.setattr(T, "_bluetoothctl", fake)
+    import builtins
+    real_import = builtins.__import__
+    monkeypatch.setattr(builtins, "__import__",
+                        lambda n, *a, **k: (_ for _ in ()).throw(ImportError()) if n == "bleak" else real_import(n, *a, **k))
+    devs = {d["address"]: d for d in asyncio.run(T.scan(0.1))}
+    assert devs["05:03:00:0E:A9:3A"]["transport"] == "rfcomm" and devs["05:03:00:0E:A9:3A"]["paired"]
+    assert devs["85:03:00:0E:A9:3A"]["transport"] == "ble" and not devs["85:03:00:0E:A9:3A"]["paired"]

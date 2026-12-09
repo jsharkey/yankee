@@ -558,7 +558,7 @@ async function init() {
         if (d.likely_printer) b.classList.add("likely");
         b.innerHTML = `<span></span><small></small>`;
         b.firstChild.textContent = d.name || "Unnamed device";
-        b.lastChild.textContent = `${d.transport === "ble" ? "LE" : "classic"} ${d.address}`;
+        b.lastChild.textContent = `${d.transport === "ble" ? "LE" : "classic"}${d.paired ? ", paired" : ""} ${d.address}`;
         b.onclick = () => {
           $("#transport").value = d.transport; $("#address").value = d.address; syncTransport();
         };

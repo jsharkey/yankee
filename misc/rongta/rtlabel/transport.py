@@ -13,6 +13,7 @@ also has a BLE path (service ff00: write ff02, notify ff01, flow-control ff03).
 from __future__ import annotations
 
 import asyncio
+import errno
 import logging
 import socket
 import threading
@@ -86,7 +87,13 @@ class _SocketTransport(Transport):
             await asyncio.get_running_loop().run_in_executor(None, sock.connect, addr)
         except OSError as e:
             sock.close()
-            raise TransportError(f"connect to {self.description} failed: {e}") from e
+            hint = ""
+            if self.kind == "rfcomm" and e.errno in (errno.EACCES, errno.EPERM):
+                hint = (" (Bluetooth refused the connection. Check that this is the printer's classic address, "
+                        "the one it is paired with: dual-mode printers also show up under a second, "
+                        "Bluetooth LE address, which 'Find printers' marks as LE. If the address is right, "
+                        "remove and re-pair the printer in your Bluetooth settings.)")
+            raise TransportError(f"connect to {self.description} failed: {e}{hint}") from e
         sock.settimeout(None)
         self.sock = sock
         self._stop.clear()
@@ -301,20 +308,59 @@ async def scan(timeout: float = 6.0) -> list[dict]:
     except Exception as e:
         log.warning("BLE scan failed: %s", e)
     try:
-        proc = await asyncio.create_subprocess_exec(
-            "bluetoothctl", "devices", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-        out, _ = await asyncio.wait_for(proc.communicate(), 5)
-        for line in out.decode(errors="replace").splitlines():
-            parts = line.split(" ", 2)
-            if len(parts) >= 2 and parts[0] == "Device":
-                addr, name = parts[1], parts[2] if len(parts) > 2 else ""
-                entry = found.get(addr, {"address": addr, "name": name})
-                entry.update({"transport": "rfcomm", "paired": True,
-                              "likely_printer": _looks_like_printer(name) or entry.get("likely_printer", False)})
-                found[addr] = entry
+        for addr, name in await _bluetoothctl_devices():
+            info = await _bluetoothctl_info(addr)
+            entry = found.get(addr, {"address": addr, "name": name})
+            uuids = info.get("uuids", [])
+            # BlueZ lists every device it has seen, classic and LE. Only a classic device with the
+            # Serial Port profile can be reached over RFCOMM; an LE-only address (dual-mode
+            # printers advertise a second one) is for the BLE transport.
+            le_only = (BLE_SERVICE in uuids or info.get("address_type") == "random") and SPP_UUID not in uuids
+            entry.update({"name": entry.get("name") or name,
+                          "transport": "ble" if le_only else "rfcomm",
+                          "paired": info.get("paired", False),
+                          "likely_printer": _looks_like_printer(name) or entry.get("likely_printer", False)})
+            found[addr] = entry
     except (FileNotFoundError, asyncio.TimeoutError, OSError):
         pass
     return sorted(found.values(), key=lambda d: (not d.get("likely_printer"), d.get("name") or "~"))
+
+
+SPP_UUID = "00001101-0000-1000-8000-00805f9b34fb"
+
+
+async def _bluetoothctl(*args: str) -> str:
+    proc = await asyncio.create_subprocess_exec(
+        "bluetoothctl", *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    out, _ = await asyncio.wait_for(proc.communicate(), 5)
+    return out.decode(errors="replace")
+
+
+async def _bluetoothctl_devices() -> list[tuple[str, str]]:
+    out = []
+    for line in (await _bluetoothctl("devices")).splitlines():
+        parts = line.split(" ", 2)
+        if len(parts) >= 2 and parts[0] == "Device":
+            out.append((parts[1], parts[2] if len(parts) > 2 else ""))
+    return out
+
+
+async def _bluetoothctl_info(addr: str) -> dict:
+    """Parse ``bluetoothctl info``: paired flag, address type and service UUIDs."""
+    info: dict = {"uuids": []}
+    try:
+        text = await _bluetoothctl("info", addr)
+    except (asyncio.TimeoutError, OSError):
+        return info
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("Paired:"):
+            info["paired"] = line.split(":", 1)[1].strip() == "yes"
+        elif line.startswith("AddressType:"):
+            info["address_type"] = line.split(":", 1)[1].strip()
+        elif line.startswith("UUID:") and "(" in line:
+            info["uuids"].append(line.rsplit("(", 1)[1].rstrip(")").strip().lower())
+    return info
 
 
 def _looks_like_printer(name: str) -> bool:
