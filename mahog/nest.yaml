@@ -5,7 +5,7 @@ esphome:
 esp32:
   variant: esp32
   framework:
-    version: recommended
+    type: esp-idf
 
 status_led:
   pin:
@@ -116,7 +116,7 @@ sensor:
       if (id(W1).state) { return 65; }
       return 0;
     update_interval: 10s
-    unit_of_measurement: "ft³/hr"
+    unit_of_measurement: "ft³/h"
     device_class: "volume_flow_rate"
     state_class: "measurement"
 
@@ -124,7 +124,7 @@ binary_sensor:
   - platform: template
     id: temp_source_is_ha
     lambda: |-
-      return global_api_server->is_connected(true)
+      return global_api_server->is_connected()
                    && id(ha_temp_seen)
                    && (millis() - id(ha_temp_last_ms)) < 120UL * 60UL * 1000UL
                    && !isnan(id(temp_from_ha).state);
@@ -134,7 +134,7 @@ binary_sensor:
   - platform: template
     id: humid_source_is_ha
     lambda: |-
-      return global_api_server->is_connected(true)
+      return global_api_server->is_connected()
                    && id(ha_humid_seen)
                    && (millis() - id(ha_humid_last_ms)) < 120UL * 60UL * 1000UL
                    && !isnan(id(humid_from_ha).state);
