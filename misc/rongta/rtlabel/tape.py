@@ -64,6 +64,7 @@ class TapeLayout:
     confirmed: bool = False
     cut_chain: bool = True
     designs: int = 1          # number of different labels (more than 1 for a list)
+    joined: bool = False      # all labels sent as one job (one strip)
 
     @property
     def labels(self) -> int:
@@ -91,11 +92,13 @@ class TapeLayout:
 
 
 def layout(label_mm: Union[float, Sequence[float]], copies: int = 1, margin: str = "medium",
-           cutting: bool = False, cut_chain: bool = True) -> TapeLayout:
+           cutting: bool = False, cut_chain: bool = True, joined: bool = False) -> TapeLayout:
     """Predict the tape for app jobs: ``copies`` of each label, in order.
 
     ``label_mm`` is one length, or a list of lengths for a list of different labels (each
-    printed ``copies`` times before the next, as separate jobs)."""
+    printed ``copies`` times before the next, as separate jobs). With ``joined`` all labels
+    are sent as one job: they come out back to back as one strip, to cut apart with scissors
+    (the manual's advice for different labels), and only one piece of feed tape is used."""
     margin = (margin or "medium").lower()
     if margin not in MARGINS:
         raise ValueError(f"margin must be one of {', '.join(MARGINS)}")
@@ -104,7 +107,8 @@ def layout(label_mm: Union[float, Sequence[float]], copies: int = 1, margin: str
     if not lengths:
         raise ValueError("no labels")
     lengths = [round(float(x), 1) for x in lengths]
-    t = TapeLayout(margin, bool(cutting), copies, lengths[0], cut_chain=cut_chain, designs=len(lengths))
+    t = TapeLayout(margin, bool(cutting), copies, lengths[0], cut_chain=cut_chain, designs=len(lengths),
+                   joined=bool(joined) and margin != "chain")
     jobs = [(item, c + 1, L) for item, L in enumerate(lengths) for c in range(copies)]
     pos = 0.0
 
@@ -133,6 +137,26 @@ def layout(label_mm: Union[float, Sequence[float]], copies: int = 1, margin: str
             t.cuts += [Cut(b, "guide", "cut here if you want separate labels", n=n) for b, n in bounds]
         return t
 
+    if t.joined:
+        # one job: feed (and the cut prompt, or the printed mark) once, then labels back to back
+        if margin == "wide":
+            add(Segment("lead", FEED_MM, note="24 mm margin, part of the strip"))
+        else:
+            add(Segment("waste", FEED_MM, note="feed distance" if cutting else "feed distance; cut it off"))
+            if cutting:
+                t.cuts.append(Cut(pos, "pause", "printer stops: cut, then press Enter"))
+        start = pos
+        bounds = []
+        for n, (item, copy, L) in enumerate(jobs, 1):
+            label(n, item, copy, L, mark=n == 1 and margin != "wide" and not cutting)
+            if n < len(jobs):
+                bounds.append((pos, n))
+        t.cuts.append(Cut(pos, "end", "cut at the cutter after the feed"))
+        if margin != "wide" and not cutting:
+            t.cuts.append(Cut(start, "mark", "trim the feed tape off at the printed dots"))
+        t.cuts += [Cut(b, "trim", "cut here with scissors to separate the labels", n=n) for b, n in bounds]
+        return t
+
     if margin == "wide":
         for n, (item, copy, L) in enumerate(jobs, 1):
             add(Segment("lead", FEED_MM, copy=copy, note="24 mm margin, part of the label", item=item, n=n))
@@ -145,14 +169,14 @@ def layout(label_mm: Union[float, Sequence[float]], copies: int = 1, margin: str
 
     # medium / narrow
     if cutting:
-        add(Segment("waste", FEED_MM, note="feed distance"))
-        t.cuts.append(Cut(pos, "pause", "printer stops: cut, then press Enter"))
+        # Each app job starts with its own 24 mm feed (seen on a TH110 printing a list: 24 mm of
+        # blank tape between labels). The printer's own multi-copy printing avoids that, but it
+        # only exists on the keyboard. Joined strips (above) avoid it for app jobs.
         for n, (item, copy, L) in enumerate(jobs, 1):
+            add(Segment("waste", FEED_MM, note="feed distance", item=item, n=n))
+            t.cuts.append(Cut(pos, "pause", "printer stops: cut off the feed tape, then press Enter", copy=copy, n=n))
             label(n, item, copy, L)
-            last = n == len(jobs)
-            t.cuts.append(Cut(pos, "end" if last else "pause",
-                              "cut at the cutter after the feed" if last else
-                              "printer stops after this label: cut, then press Enter", copy=copy, n=n))
+            t.cuts.append(Cut(pos, "end", "cut at the cutter after the feed", copy=copy, n=n))
     else:
         for n, (item, copy, L) in enumerate(jobs, 1):
             add(Segment("waste", FEED_MM, note="feed distance; cut it off"))

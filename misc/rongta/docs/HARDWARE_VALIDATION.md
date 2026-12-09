@@ -58,6 +58,10 @@ user manual for everything except a single copy with cutting off.
       "waiting: push the cutter lever…" meanwhile.
       Send: the log (the `05 20` replies show the busy values during the cut prompt) and a
       photo of the labels.
+- [x] 0.8.4 with cutting on: no jam, but 24 mm of feed between every label (each label is its
+      own job). Does the printer stop for a cut before each label as well as after?
+- [ ] **List as one strip** (`Print as one strip`, CLI `--join`): expect one 24 mm feed, labels
+      back to back, cut apart with scissors. Also try with the printer's margin set to Chain.
 - [ ] **List with cutting off.** Same command with cutting off. Expect each label to get its
       own 24 mm feed and dotted mark. Send: photo.
 - [ ] **Stop after this label** in the web UI ends the run after the label that is printing.

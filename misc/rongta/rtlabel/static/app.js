@@ -10,11 +10,10 @@ const which = (c, t) => (t.labels > 1 && c.n != null
 const CUT_TEXT = {
   end: (c, t) => (t.margin === "chain" ? 'When the printer shows "Feed OK?", press Enter, then push the cutter lever.'
     : `After the printer feeds the tape, push the cutter lever${which(c, t).replace("after ", "")}.`),
-  pause: (c, t) => (c.n == null
-    ? "After the feed, the printer stops and asks you to cut: push the cutter lever, then press Enter on the printer."
-    : `The printer stops and asks you to cut: push the cutter lever, then press Enter${which(c, t)}.`),
+  pause: (c, t) => `After the feed, the printer stops and asks you to cut: push the cutter lever, then press Enter on the printer${which(c, t).replace("after ", "before ")}.`,
   mark: (c, t) => `Trim the feed tape off at the printed dots with scissors${which(c, t).replace("after ", "")}.`,
-  trim: () => "Trim the feed tape off the start of the strip with scissors (no mark is printed).",
+  trim: (c) => (c.n != null ? `Cut between labels ${c.n} and ${c.n + 1} with scissors.`
+    : "Trim the feed tape off the start of the strip with scissors (no mark is printed)."),
   guide: () => "Optional: cut between labels with scissors to separate them.",
 };
 let fonts = [];
@@ -172,14 +171,14 @@ function isList() { return $("input[name=mode]:checked").value === "list"; }
 function listRequest() {
   if (!isList()) return null;
   return { text: $("#list_text").value, lines: Number($("#list_lines").value), split: $("#list_split").value,
-    same_length: $("#list_same").checked };
+    same_length: $("#list_same").checked, join: $("#list_join").checked };
 }
 
 function saveList() {
   try {
     localStorage.setItem(LIST_STORE, JSON.stringify({ mode: isList() ? "list" : "single", ...listRequest() ?? {
       text: $("#list_text").value, lines: Number($("#list_lines").value), split: $("#list_split").value,
-      same_length: $("#list_same").checked } }));
+      same_length: $("#list_same").checked, join: $("#list_join").checked } }));
   } catch (_) { /* storage may be unavailable */ }
 }
 
@@ -191,6 +190,7 @@ function loadList() {
   if (v.lines) $("#list_lines").value = v.lines;
   if (v.split) $("#list_split").value = v.split;
   $("#list_same").checked = v.same_length !== false;
+  $("#list_join").checked = !!v.join;
   $(`input[name=mode][value=${v.mode === "list" ? "list" : "single"}]`).checked = true;
 }
 
@@ -333,13 +333,14 @@ function renderStrip(t, tapeMm) {
     steps.appendChild(li);
   });
   const labels = t.labels === 1 ? "1 label" : `${t.labels} labels`;
-  const pieces = t.margin === "chain" && !t.cut_chain ? ", joined as one strip" : "";
+  const pieces = (t.margin === "chain" && !t.cut_chain) ? ", joined as one strip"
+    : t.joined ? ", printed as one strip" : "";
   $("#strip-summary").textContent =
     `${labels}${pieces}: ${t.total_mm.toFixed(0)} mm of tape, ${t.waste_mm.toFixed(0)} mm of it thrown away, ` +
     `${t.cut_count} ${t.cut_count === 1 ? "cut" : "cuts"}. ` +
     (t.confirmed ? "Matches a test print on a TH110." : "Predicted from the TH110 manual.");
   $("#strip-warn").textContent = t.warnings.join(" ");
-  $("#strip-tip").hidden = !(t.labels > 1 && !t.cutting && (t.margin === "medium" || t.margin === "narrow"));
+  $("#strip-tip").hidden = !(t.designs > 1 && !t.joined && (t.margin === "medium" || t.margin === "narrow"));
   $("#cut-chain-row").hidden = t.margin !== "chain";
 }
 

@@ -57,7 +57,7 @@
     <li><span class="sw sw-trim"></span>Trim with scissors</li>
     <li><span class="sw sw-guide"></span>Optional cut</li>
   </ul>
-  <p class="tip" id="strip-tip" hidden>Tip: turn on <strong>Cut after each label</strong> (printer panel) so the printer stops for the cutter lever between labels and wastes only one 24 mm piece of feed tape.</p>
+  <p class="tip" id="strip-tip" hidden>Every label is a separate job with its own 24 mm feed. To waste only the first 24 mm, tick <strong>Print as one strip</strong> under the list and cut the labels apart with scissors.</p>
   <p class="warn" id="strip-warn" role="status"></p>
 </section>
 
@@ -91,7 +91,10 @@
         </label>
         <label class="check"><input id="list_same" type="checkbox" checked> Same length for every label</label>
       </div>
-      <p class="hint list-help">With <em>Every few lines</em>, an empty line is a line too and stays empty on the label. Every label uses the design below: the first text box sets the font and style, and its text is replaced by each entry. Symbols like <code>{duplex}</code> work here too.</p>
+      <div class="row">
+        <label class="check"><input id="list_join" type="checkbox"> Print as one strip, cut apart with scissors</label>
+      </div>
+      <p class="hint list-help">Each label is a separate job, so the printer feeds 24 mm before every label; as one strip only the first 24 mm is wasted. With <em>Every few lines</em>, an empty line is a line too and stays empty on the label. Every label uses the design below: the first text box sets the font and style, and its text is replaced by each entry. Symbols like <code>{duplex}</code> work here too.</p>
       <p class="list-count" id="list-count" aria-live="polite"></p>
     </div>
 

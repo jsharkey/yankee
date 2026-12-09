@@ -258,8 +258,8 @@ def test_tape_single_copy_matches_test_print():
 def test_tape_copies_cutting_off_vs_on():
     off = layout(60, 3, "medium", cutting=False)
     on = layout(60, 3, "medium", cutting=True)
-    assert off.waste_mm == 72 and on.waste_mm == 24
-    assert [c.how for c in on.cuts] == ["pause", "pause", "pause", "end"]
+    assert off.waste_mm == 72 and on.waste_mm == 72     # every app job feeds 24 mm (seen on a TH110)
+    assert [c.how for c in on.cuts] == ["pause", "end"] * 3
     assert not any(s.mark for s in on.segments)
     assert [c.copy for c in off.cuts] == [1, 1, 2, 2, 3, 3]
 
@@ -382,8 +382,8 @@ def test_tape_layout_list():
     assert [s.item for s in labels] == [0, 0, 1, 1, 2, 2]
     assert [s.n for s in labels] == [1, 2, 3, 4, 5, 6]
     assert lay.labels == 6 and lay.designs == 3
-    assert [c.how for c in lay.cuts] == ["pause"] * 6 + ["end"]
-    assert lay.total_mm == 24 + 2 * (40 + 50 + 60)
+    assert [c.how for c in lay.cuts] == ["pause", "end"] * 6
+    assert lay.total_mm == 6 * 24 + 2 * (40 + 50 + 60)
     off = layout([40, 50], margin="medium", cutting=False)
     assert off.waste_mm == 48 and not off.confirmed
 
@@ -493,3 +493,15 @@ def test_empty_line_keeps_its_place():
     low_t, low_b = ink_rows("\nBAR")
     assert abs(top1 - top2) <= 1 and bottom1 < (top2 + bottom2) / 2     # FOO on the first line
     assert abs(low_b - bottom2) <= 1 and low_t > (top2 + bottom2) / 2   # BAR on the second line
+
+
+def test_joined_strip_layout_and_raster():
+    from rtlabel.bulk import join_rasters, render_list
+    t = layout([40, 50], copies=2, margin="medium", cutting=True, joined=True)
+    assert t.waste_mm == FEED_MM and t.total_mm == FEED_MM + 180
+    assert [c.how for c in t.cuts] == ["pause", "end", "trim", "trim", "trim"]
+    off = layout([40, 50], margin="medium", cutting=False, joined=True)
+    assert [s.mark for s in off.segments if s.kind == "label"] == [True, False]
+    rs = render_list({"tape_mm": 12, "elements": [{"type": "text", "font": "labelmaker"}]}, ["A", "B"])
+    data, w, h = join_rasters(rs, copies=2)
+    assert w == rs[0].width and h == 2 * (rs[0].height + rs[1].height) and len(data) == w // 8 * h

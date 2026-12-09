@@ -79,3 +79,12 @@ def render_list(spec: dict[str, Any], entries: list[str], head_dots: int = 96,
             fixed = dict(spec, length_mm=longest)
             out = [render_label(apply_entry(fixed, e), head_dots) for e in entries]
     return out
+
+
+def join_rasters(renders: list[Rendered], copies: int = 1) -> tuple[bytes, int, int]:
+    """All labels (``copies`` of each, in order) as one raster job: one strip, one feed."""
+    order = [r for r in renders for _ in range(max(1, copies))]
+    width = order[0].width
+    if any(r.width != width for r in order):
+        raise ValueError("labels have different widths")
+    return b"".join(r.raster_bytes() for r in order), width, sum(r.height for r in order)

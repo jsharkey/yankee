@@ -104,18 +104,27 @@ stays as designed. Every label in a list gets the same text size, and with **Sam
 label** the same length, so a row of labels lines up. Use **Previous** / **Next** under the
 preview, or click a label on the printed tape, to check each one.
 
-Turn on **Cut after each label** before printing. The printer then stops after each label and
-asks you to cut: push the cutter lever, press Enter on the printer, and the next label follows.
-Only one 24 mm piece of feed tape is wasted for the whole list. **Stop after this label** ends the
-run early. **Copies of each** prints every entry that many times before moving to the next. Before
-each label the tool asks the printer whether it is ready, as the official app does, so it waits
-while you cut; the web UI tells you when it is waiting.
+There are two ways to print a list:
+
+* **One label at a time** (default). Each label is its own print job, like the official app's
+  copies. With **Cut after each label** on, the printer feeds 24 mm, stops for you to cut, prints
+  the label and feeds it to the cutter, so every label comes off cleanly with the lever, but each
+  one also wastes 24 mm of tape. The tool waits for the printer between labels (asking whether
+  it is ready, as the app does) and the web UI tells you when to cut. **Stop after this label**
+  ends the run early.
+* **Print as one strip, cut apart with scissors.** All labels go to the printer as one job, back to
+  back, so only the first 24 mm is wasted. The printed-tape preview shows where to cut. This is
+  what the TH110 manual suggests for different labels (with the Chain margin).
+
+The printer's own wasteless multi-copy cutting only works for copies typed on its keyboard.
+**Copies of each** prints every entry that many times before moving to the next.
 
 From the command line:
 
 ```bash
 rtlabel print -a AA:BB:CC:DD:EE:FF --list breakers.txt            # every 2 lines = one label
 rtlabel print -a AA:BB:CC:DD:EE:FF --list breakers.txt --lines 1
+rtlabel print -a AA:BB:CC:DD:EE:FF --list breakers.txt --join     # one strip, one 24 mm feed
 rtlabel print --list breakers.txt --split blank --dry-run          # preview the plan only
 ```
 
@@ -127,7 +136,8 @@ and each cut, numbered in the order you make it, with the tape used and wasted. 
 the TH110 manual (6.5 Setting Margins, 6.8 Cutting) and switches with:
 
 * **Copies** and **Cut after each label** in the printer panel. Cutting on means the printer
-  stops for you to cut: only one 24 mm piece is wasted instead of one per copy.
+  stops for you to cut instead of printing dots. Each copy sent from the app is its own job and
+  gets its own 24 mm feed either way.
 * **Label margin on the printer**: Wide, Medium (default), Narrow or Chain. This can only be
   changed on the printer itself, so tell the preview what yours is set to. Chain prints the
   copies back to back as one strip.

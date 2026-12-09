@@ -63,7 +63,7 @@ async def _run_with_printer(a, body):
             await p.disconnect()
 
 
-async def _print_spec(a, p, spec, copies=1, entries=None):
+async def _print_spec(a, p, spec, copies=1, entries=None, join=False):
     """Render and print one label, or one per entry of a list (``entries``)."""
     from . import protocol as P
     from .bulk import render_list
@@ -80,7 +80,7 @@ async def _print_spec(a, p, spec, copies=1, entries=None):
         print(f"bitmap saved to {a.save}" + (" (first label)" if len(renders) > 1 else ""))
     from .tape import layout
     cutting = bool(p.info.get("cutting")) if p else bool(getattr(a, "cutting_on", False))
-    t = layout([r.length_mm for r in renders], copies, a.margin, cutting)
+    t = layout([r.length_mm for r in renders], copies, a.margin, cutting, joined=join)
     what = (f"{t.designs} labels x {t.copies}" if t.designs > 1 else f"{t.copies} x {t.label_mm:.0f} mm label(s)")
     print(f"tape: {what}, margin {t.margin}, cutting {'on' if cutting else 'off'}: "
           f"{t.total_mm:.0f} mm of tape, {t.waste_mm:.0f} mm waste, {len(t.cuts)} cuts")
@@ -96,7 +96,11 @@ async def _print_spec(a, p, spec, copies=1, entries=None):
         if total > 1:
             print(f"label {n} of {total}" + (f": {entries[i]!r}" if entries else ""), flush=True)
 
-    res = await p.print_rasters([(r.raster_bytes(), r.width, r.height) for r in renders], copies,
+    rasters = [(r.raster_bytes(), r.width, r.height) for r in renders]
+    if join and entries:
+        from .bulk import join_rasters
+        rasters, copies = [join_rasters(renders, copies)], 1
+    res = await p.print_rasters(rasters, copies,
                                 P.DENSITY_PRESETS.get(a.density) if a.density else None,
                                 timeout=600.0, progress=progress,
                                 waiting=lambda on: on and print("waiting: push the cutter lever, then press Enter "
@@ -149,6 +153,8 @@ def main(argv=None) -> None:
     pr.add_argument("--lines", type=int, default=2, help="with --list: lines per label (default 2)")
     pr.add_argument("--split", choices=["lines", "blank"], default="lines",
                     help="with --list: every --lines lines (default), or at blank lines")
+    pr.add_argument("--join", action="store_true",
+                    help="with --list: send all labels as one strip (one 24 mm feed; cut apart with scissors)")
     pr.add_argument("--font", default="labelmaker", help="text font (default: labelmaker)")
 
     m = sub.add_parser("mock", help="run a fake printer on TCP")
@@ -219,9 +225,9 @@ def main(argv=None) -> None:
             sys.exit("nothing to print: give text, --image, --qr or --barcode")
         spec = {"length_mm": a.length, "border": a.border, "elements": els}
         if a.dry_run:
-            asyncio.run(_print_spec(a, None, spec, a.copies, entries))
+            asyncio.run(_print_spec(a, None, spec, a.copies, entries, a.join))
         else:
-            asyncio.run(_run_with_printer(a, lambda p: _print_spec(a, p, spec, a.copies, entries)))
+            asyncio.run(_run_with_printer(a, lambda p: _print_spec(a, p, spec, a.copies, entries, a.join)))
     elif a.cmd == "mock":
         sys.argv = ["rtlabel-mock", "--port", str(a.port), "--out", a.out,
                     "--max-frame", str(a.max_frame), "--model", a.model, "--cut-seconds", str(a.cut_seconds)]

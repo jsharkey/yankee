@@ -19,7 +19,7 @@ from . import __version__, models
 from .symbols import catalog as symbol_catalog
 from . import protocol as P
 from .printer import Printer, PrinterError
-from .bulk import render_list, split_entries
+from .bulk import join_rasters, render_list, split_entries
 from .render import font_choices, png_b64, printable_mm, render_label
 from .tape import layout as tape_layout
 from .transport import TransportError, make_transport, scan
@@ -218,11 +218,15 @@ async def post_preview(request: Request):
     cutting = b.get("cutting")
     if cutting is None:
         cutting = bool(p.info.get("cutting")) if p else False
+    joined = bool(entries is not None and (b.get("list") or {}).get("join"))
     tape = tape_layout([x.length_mm for x in renders], int(b.get("copies", 1) or 1), b.get("margin", "medium"),
-                       bool(cutting), cut_chain=bool(b.get("cut_chain", True)))
+                       bool(cutting), cut_chain=bool(b.get("cut_chain", True)), joined=joined)
     items = [{"text": e, "design": png_b64(x.design), "printed": png_b64(x.printed), "length_mm": x.length_mm,
               "warnings": x.warnings} for e, x in zip(entries or [None], renders)]
     warnings = list(dict.fromkeys(w for x in renders for w in x.warnings))
+    if joined and tape.total_mm - 24 > hub.model.max_length_mm:
+        warnings.append(f"the strip is about {tape.total_mm - 24:.0f} mm long; the app never sends more than "
+                        f"{hub.model.max_length_mm:.0f} mm in one job, so very long strips are untested")
     return ok(design=png_b64(r.design), raster=png_b64(r.raster), length_mm=r.length_mm,
               tape_px=r.tape_px, band=r.band, raster_size=[r.width, r.height],
               printable_mm=printable_mm(spec.get("tape_mm", 12)), warnings=warnings,
@@ -238,8 +242,11 @@ async def post_print(request: Request):
     renders, entries = render_request(b, printer.head_dots)
     copies = max(1, int(b.get("copies", 1) or 1))
     texts = entries or [None]
+    rasters = [(x.raster_bytes(), x.width, x.height) for x in renders]
+    if entries is not None and b["list"].get("join"):
+        rasters, copies, texts = [join_rasters(renders, copies)], 1, [f"{len(renders)} labels as one strip"]
     hub.stop_requested = False
-    hub.job = {"running": True, "waiting": False, "current": 0, "done": 0, "total": len(renders) * copies, "text": None, "error": None,
+    hub.job = {"running": True, "waiting": False, "current": 0, "done": 0, "total": len(rasters) * copies, "text": None, "error": None,
                "started": time.time()}
 
     def progress(n: int, total: int, index: int) -> None:
@@ -252,7 +259,7 @@ async def post_print(request: Request):
         hub.job["waiting"] = on
     try:
         async with hub.lock:
-            result = await printer.print_rasters([(x.raster_bytes(), x.width, x.height) for x in renders],
+            result = await printer.print_rasters(rasters,
                                                  copies=copies, density=parse_density(b.get("density")),
                                                  feed_dots=int(float(b.get("feed_mm", 0)) * 8), timeout=timeout,
                                                  progress=progress, stop=lambda: hub.stop_requested,
