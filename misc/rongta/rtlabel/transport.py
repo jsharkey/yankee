@@ -249,7 +249,11 @@ class BleTransport(Transport):
             except Exception as e:  # not all firmwares expose ff03
                 log.info("flow-control characteristic unavailable: %s", e)
         except Exception as e:
-            raise TransportError(f"BLE connect to {self.address} failed: {e}") from e
+            hint = ""
+            if "not found" in str(e).lower():
+                hint = (" (the printer is not advertising over Bluetooth LE right now: check it is on and not "
+                        "connected to the phone app or another program; 'Find printers' lists what is advertising)")
+            raise TransportError(f"BLE connect to {self.address} failed: {e}{hint}") from e
 
     def _on_flow(self, _h, data) -> None:
         self.flow_events.append(bytes(data))
@@ -308,6 +312,10 @@ async def scan(timeout: float = 6.0) -> list[dict]:
     except Exception as e:
         log.warning("BLE scan failed: %s", e)
     try:
+        # Discover unpaired classic devices too: BlueZ only lists devices it has seen recently
+        # (unpaired ones expire about 30 s after discovery stops), and the LE scan above can't
+        # see classic-only devices.
+        await _bluetoothctl_discover(timeout)
         for addr, name in await _bluetoothctl_devices():
             info = await _bluetoothctl_info(addr)
             entry = found.get(addr, {"address": addr, "name": name})
@@ -337,6 +345,16 @@ async def _bluetoothctl(*args: str) -> str:
         "bluetoothctl", *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
     out, _ = await asyncio.wait_for(proc.communicate(), 5)
     return out.decode(errors="replace")
+
+
+async def _bluetoothctl_discover(seconds: float) -> None:
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "bluetoothctl", "--timeout", str(max(3, int(seconds))), "scan", "on",
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        await asyncio.wait_for(proc.wait(), seconds + 5)
+    except asyncio.TimeoutError:
+        proc.kill()
 
 
 async def _bluetoothctl_devices() -> list[tuple[str, str]]:

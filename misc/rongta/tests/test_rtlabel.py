@@ -439,6 +439,10 @@ def test_scan_tells_classic_from_le(monkeypatch):
     async def fake(*args):
         return outputs[args]
     monkeypatch.setattr(T, "_bluetoothctl", fake)
+
+    async def no_discover(_s):
+        return None
+    monkeypatch.setattr(T, "_bluetoothctl_discover", no_discover)
     import builtins
     real_import = builtins.__import__
     monkeypatch.setattr(builtins, "__import__",

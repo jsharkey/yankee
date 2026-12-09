@@ -47,8 +47,9 @@ See [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ## Connect the printer
 
-These printers use Bluetooth Classic (SPP). Turn the printer on and pair it once in your OS
-Bluetooth settings first.
+These printers use Bluetooth Classic (SPP). Turn the printer on. On Linux there's nothing to pair:
+connect straight to the printer's classic address. On macOS and Windows, pair it once in the
+system Bluetooth settings, which creates the serial port to use.
 
 | OS | Connection | Address |
 |----|-----------|---------|
@@ -57,8 +58,9 @@ Bluetooth settings first.
 | Windows | Serial port / `-t serial` | the *outgoing* COM port the pairing created (Bluetooth settings → More Bluetooth options → COM Ports) |
 | Any (experimental) | Bluetooth LE / `-t ble` | the `TH110-XXXX-BLE` device's address; no pairing needed |
 
-The TH110 shows up twice: `TH110-XXXX` is the classic connection (needs pairing) and
-`TH110-XXXX-BLE` is Bluetooth LE, which needs no pairing but hasn't been tested for printing yet.
+The TH110 shows up twice, with addresses that differ only in the first byte (e.g. `05:…` and
+`85:…`): `TH110-XXXX` is the classic connection to use, and `TH110-XXXX-BLE` is Bluetooth LE, which
+hasn't printed yet. Connecting over classic to the `-BLE` address fails with "Permission denied".
 
 ## First test with a printer
 
