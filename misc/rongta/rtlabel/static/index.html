@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rongta label printer</title>
+<link rel="stylesheet" href="/static/style.css?v={{VERSION}}">
+</head>
+<body>
+<header class="top">
+  <h1>Rongta label printer <span class="version" title="Running from {{INSTALL_PATH}}">v{{VERSION}}</span></h1>
+  <p id="conn-summary" class="conn-summary" aria-live="polite">Not connected</p>
+</header>
+
+<section class="bench" aria-label="Label preview">
+  <div class="tape-wrap">
+    <div class="cassette" aria-hidden="true"></div>
+    <div class="tape" id="tape">
+      <img id="design" alt="Label preview">
+      <div class="band" id="band" aria-hidden="true"></div>
+    </div>
+  </div>
+  <p class="tape-meta" id="tape-meta">12 mm tape</p>
+  <p class="warn" id="warnings" role="status"></p>
+</section>
+
+<section class="output" aria-labelledby="h-output">
+  <div class="output-head">
+    <h2 id="h-output">Printed tape</h2>
+    <div class="output-controls">
+      <label>Label margin on the printer
+        <select id="margin">
+          <option value="medium" selected>Medium (default)</option>
+          <option value="narrow">Narrow</option>
+          <option value="wide">Wide</option>
+          <option value="chain">Chain</option>
+        </select>
+      </label>
+      <label class="check" id="cut-chain-row" hidden><input id="cut_chain" type="checkbox" checked> Show where to separate chained labels</label>
+    </div>
+  </div>
+  <p class="output-help">What comes out of the printer, start of the tape on the left. Copies and cutting come from the printer panel. Label margin can only be changed on the printer itself (Menu, Label Margin).</p>
+  <div class="strip-scroll">
+    <div class="strip" id="strip" role="img" aria-label="Predicted printed tape"></div>
+  </div>
+  <p class="strip-summary" id="strip-summary"></p>
+  <ol class="steps" id="strip-steps"></ol>
+  <ul class="legend" aria-label="Legend">
+    <li><span class="sw sw-waste"></span>Feed tape, thrown away</li>
+    <li><span class="sw sw-mark"></span>Cut mark printed by the printer</li>
+    <li><span class="sw sw-cut"></span>Cut with the lever</li>
+    <li><span class="sw sw-trim"></span>Trim with scissors</li>
+    <li><span class="sw sw-guide"></span>Optional cut</li>
+  </ul>
+  <p class="warn" id="strip-warn" role="status"></p>
+</section>
+
+<main class="grid">
+  <section class="editor" aria-labelledby="h-label">
+    <h2 id="h-label">Label</h2>
+
+    <div class="row">
+      <label>Tape width
+        <select id="tape_mm">
+          <option value="12" selected>12 mm</option>
+          <option value="9">9 mm</option>
+          <option value="6">6 mm</option>
+          <option value="3.5">3.5 mm</option>
+        </select>
+      </label>
+      <label>Length
+        <span class="inline"><input id="length_mm" type="number" min="0" max="300" step="1" placeholder="Auto" aria-describedby="len-hint"> mm</span>
+        <span class="hint" id="len-hint">30–300 mm</span>
+      </label>
+      <label>Align
+        <select id="halign">
+          <option value="left">Left</option>
+          <option value="center" selected>Centre</option>
+          <option value="right">Right</option>
+        </select>
+      </label>
+    </div>
+
+    <ol id="elements" class="elements"></ol>
+
+    <details class="symbols" id="symbols" open>
+      <summary>Symbols</summary>
+      <p class="hint">Inserts at the cursor in the text you last clicked. Symbols appear as <code>{name}</code> in the text and are drawn on the label.</p>
+      <div id="symbol-groups"></div>
+    </details>
+
+    <div class="add" role="group" aria-label="Add to label">
+      <button type="button" data-add="text">Add text</button>
+      <button type="button" data-add="qr">Add QR code</button>
+      <button type="button" data-add="barcode">Add barcode</button>
+      <button type="button" data-add="image">Add image</button>
+      <button type="button" data-add="space">Add space</button>
+    </div>
+
+    <details class="more">
+      <summary>Layout and output</summary>
+      <div class="row">
+        <label class="check"><input id="border" type="checkbox"> Border</label>
+        <label class="check"><input id="invert" type="checkbox"> White on black</label>
+        <label>Gap <span class="inline"><input id="gap_mm" type="number" min="0" max="20" step="0.5" value="2"> mm</span></label>
+        <label>End padding <span class="inline"><input id="padding_mm" type="number" min="0" max="20" step="0.5" value="2"> mm</span></label>
+      </div>
+      <div class="row">
+        <label>Black and white
+          <select id="dither">
+            <option value="threshold" selected>Sharp (text)</option>
+            <option value="floyd">Dithered (photos)</option>
+          </select>
+        </label>
+        <label>Threshold <input id="threshold" type="range" min="40" max="240" value="160"></label>
+        <label>Feed direction
+          <select id="rotate">
+            <option value="90" selected>Standard</option>
+            <option value="270">Reversed</option>
+          </select>
+        </label>
+        <label class="check"><input id="mirror" type="checkbox"> Mirror</label>
+      </div>
+      <figure class="raster-fig">
+        <img id="raster" alt="Bitmap sent to the printer">
+        <figcaption id="raster-cap">Bitmap sent to the printer</figcaption>
+      </figure>
+    </details>
+  </section>
+
+  <aside class="printer" aria-labelledby="h-printer">
+    <h2 id="h-printer">Printer</h2>
+
+    <form id="connect-form" class="stack">
+      <label>Model
+        <select id="model">
+          <option value="auto" selected>Detect automatically</option>
+          <option value="TH110">TH110</option>
+          <option value="TM95">TM95</option>
+          <option value="TD210">TD210</option>
+        </select>
+      </label>
+      <label>Connection
+        <select id="transport">
+          <option value="rfcomm">Bluetooth (Linux, classic)</option>
+          <option value="serial">Serial port</option>
+          <option value="ble">Bluetooth LE (experimental)</option>
+          <option value="tcp">TCP (mock printer)</option>
+        </select>
+      </label>
+      <label>Address
+        <input id="address" autocomplete="off" spellcheck="false" placeholder="AA:BB:CC:DD:EE:FF">
+      </label>
+      <label id="channel-row">RFCOMM channel
+        <input id="channel" type="number" min="1" max="30" value="1">
+      </label>
+      <div class="buttons">
+        <button type="submit" id="btn-connect">Connect</button>
+        <button type="button" id="btn-scan">Find printers</button>
+        <button type="button" id="btn-disconnect" hidden>Disconnect</button>
+      </div>
+      <ul id="devices" class="devices"></ul>
+    </form>
+
+    <dl id="facts" class="facts" hidden></dl>
+    <ul id="flags" class="flags" aria-live="polite"></ul>
+
+    <div class="print-box">
+      <div class="row">
+        <label>Darkness
+          <select id="density">
+            <option value="">Printer default</option>
+            <option value="light">Light</option>
+            <option value="normal">Normal</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+        <label>Copies <input id="copies" type="number" min="1" max="50" value="1"></label>
+      </div>
+      <label class="check cut-row"><input id="cutting" type="checkbox"> Cut after each label <span class="hint" id="cut-hint">(preview only until connected)</span></label>
+      <button type="button" id="btn-print" class="print" disabled>Print label</button>
+      <div class="buttons">
+        <button type="button" id="btn-feed" disabled>Feed 10 mm</button>
+        <button type="button" id="btn-refresh" disabled>Refresh status</button>
+      </div>
+      <p id="print-msg" class="msg" role="status"></p>
+    </div>
+  </aside>
+</main>
+
+<details class="log" id="log-details">
+  <summary>Protocol log</summary>
+  <form id="raw-form" class="raw">
+    <label>Group <input id="raw-group" value="0x01" size="5"></label>
+    <label>Sub <input id="raw-sub" value="0x0E" size="5"></label>
+    <label>Data (hex) <input id="raw-hex" size="24" placeholder="optional"></label>
+    <button type="submit">Send command</button>
+  </form>
+  <table>
+    <thead><tr><th>Time</th><th>Dir</th><th>Command</th><th>Status</th><th>Data</th></tr></thead>
+    <tbody id="log-body"></tbody>
+  </table>
+</details>
+
+<template id="tpl-text">
+  <li class="el" data-type="text">
+    <div class="el-head"><span class="el-name">Text</span><span class="el-tools"></span></div>
+    <textarea data-k="text" rows="2" aria-label="Text">HELLO</textarea>
+    <div class="row">
+      <label>Font <select data-k="font" class="font-select"></select></label>
+      <label>Size <span class="inline"><input data-k="size" type="number" min="0" max="200" placeholder="Fit"> px</span></label>
+      <label>Letter spacing <span class="inline"><input data-k="letter_spacing" type="number" min="-4" max="40" placeholder="Auto"> dots</span></label>
+      <label>Lines
+        <select data-k="align"><option value="left" selected>Left</option><option value="center">Centre</option><option value="right">Right</option></select>
+      </label>
+    </div>
+    <div class="row">
+      <label class="check"><input data-k="bold" type="checkbox" checked> Bold</label>
+      <label class="check"><input data-k="underline" type="checkbox"> Underline</label>
+      <label class="check"><input data-k="uniform" type="checkbox" checked> Same size as two-line labels</label>
+    </div>
+  </li>
+</template>
+<template id="tpl-qr">
+  <li class="el" data-type="qr">
+    <div class="el-head"><span class="el-name">QR code</span><span class="el-tools"></span></div>
+    <input data-k="data" aria-label="QR code content" value="https://example.com">
+  </li>
+</template>
+<template id="tpl-barcode">
+  <li class="el" data-type="barcode">
+    <div class="el-head"><span class="el-name">Barcode (Code 128)</span><span class="el-tools"></span></div>
+    <input data-k="data" aria-label="Barcode content" value="ABC-12345">
+    <div class="row">
+      <label>Bar width <span class="inline"><input data-k="module" type="number" min="1" max="4" value="2"> dots</span></label>
+      <label class="check"><input data-k="show_text" type="checkbox" checked> Show text</label>
+    </div>
+  </li>
+</template>
+<template id="tpl-image">
+  <li class="el" data-type="image">
+    <div class="el-head"><span class="el-name">Image</span><span class="el-tools"></span></div>
+    <input type="file" accept="image/*" class="file" aria-label="Choose image">
+    <div class="row">
+      <label>Scale <input data-k="scale" type="range" min="0.3" max="1" step="0.05" value="1"></label>
+      <label class="check"><input data-k="invert" type="checkbox"> Invert</label>
+    </div>
+  </li>
+</template>
+<template id="tpl-space">
+  <li class="el" data-type="space">
+    <div class="el-head"><span class="el-name">Space</span><span class="el-tools"></span></div>
+    <label>Width <span class="inline"><input data-k="mm" type="number" min="0" max="100" step="0.5" value="3"> mm</span></label>
+  </li>
+</template>
+
+<script src="/static/app.js?v={{VERSION}}"></script>
+</body>
+</html>
