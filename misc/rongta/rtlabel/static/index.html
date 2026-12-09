@@ -9,25 +9,11 @@
 <body>
 <header class="top">
   <h1>Rongta label printer <span class="version" title="Running from {{INSTALL_PATH}}">v{{VERSION}}</span></h1>
-  <p id="conn-summary" class="conn-summary" aria-live="polite">Not connected</p>
+  <div class="top-right">
+    <p id="conn-summary" class="conn-summary" aria-live="polite">Not connected</p>
+    <button type="button" id="btn-reset" class="reset">Reset to defaults</button>
+  </div>
 </header>
-
-<section class="bench" aria-label="Label preview">
-  <div class="tape-wrap">
-    <div class="cassette" aria-hidden="true"></div>
-    <div class="tape" id="tape">
-      <img id="design" alt="Label preview">
-      <div class="band" id="band" aria-hidden="true"></div>
-    </div>
-  </div>
-  <p class="tape-meta" id="tape-meta">12 mm tape</p>
-  <div class="hero-nav" id="hero-nav" hidden>
-    <button type="button" id="hero-prev" aria-label="Previous label">Previous</button>
-    <span id="hero-pos"></span>
-    <button type="button" id="hero-next" aria-label="Next label">Next</button>
-  </div>
-  <p class="warn" id="warnings" role="status"></p>
-</section>
 
 <section class="output" aria-labelledby="h-output">
   <div class="output-head">
@@ -59,6 +45,7 @@
   </ul>
   <p class="tip" id="strip-tip" hidden>Every label is a separate job with its own 24 mm feed. To waste only the first 24 mm, tick <strong>Print as one strip</strong> under the list and cut the labels apart with scissors.</p>
   <p class="warn" id="strip-warn" role="status"></p>
+  <p class="warn" id="warnings" role="status"></p>
 </section>
 
 <main class="grid">
@@ -66,12 +53,12 @@
     <div class="editor-head">
       <h2 id="h-label">Label</h2>
       <div class="mode" role="radiogroup" aria-label="What to print">
-        <label><input type="radio" name="mode" value="single" checked> One label</label>
-        <label><input type="radio" name="mode" value="list"> List of labels</label>
+        <label><input type="radio" name="mode" value="single"> One label</label>
+        <label><input type="radio" name="mode" value="list" checked> List of labels</label>
       </div>
     </div>
 
-    <div class="list-panel" id="list-panel" hidden>
+    <div class="list-panel" id="list-panel">
       <label for="list_text">Labels to print, one entry per line</label>
       <textarea id="list_text" rows="8" spellcheck="false" placeholder="KITCHEN&#10;COUNTER&#10;DINING&#10;LIGHTS"></textarea>
       <div class="row">
@@ -92,7 +79,7 @@
         <label class="check"><input id="list_same" type="checkbox" checked> Same length for every label</label>
       </div>
       <div class="row">
-        <label class="check"><input id="list_join" type="checkbox"> Print as one strip, cut apart with scissors</label>
+        <label class="check"><input id="list_join" type="checkbox" checked> Print as one strip, cut apart with scissors</label>
       </div>
       <p class="hint list-help">Each label is a separate job, so the printer feeds 24 mm before every label; as one strip only the first 24 mm is wasted. With <em>Every few lines</em>, an empty line is a line too and stays empty on the label. Every label uses the design below: the first text box sets the font and style, and its text is replaced by each entry. Symbols like <code>{duplex}</code> work here too.</p>
       <p class="list-count" id="list-count" aria-live="polite"></p>
@@ -216,7 +203,7 @@
         </label>
         <label><span id="copies-label">Copies</span> <input id="copies" type="number" min="1" max="50" value="1"></label>
       </div>
-      <label class="check cut-row"><input id="cutting" type="checkbox"> Cut after each label <span class="hint" id="cut-hint">(preview only until connected)</span></label>
+      <label class="check cut-row"><input id="cutting" type="checkbox" checked> Cut after each label <span class="hint" id="cut-hint">(set on the printer when you connect)</span></label>
       <button type="button" id="btn-print" class="print" disabled>Print label</button>
       <div class="buttons">
         <button type="button" id="btn-feed" disabled>Feed 10 mm</button>

@@ -22,7 +22,9 @@ let previewTimer = null;
 let logSince = 0;
 let lastText = null;        // textarea that symbol buttons insert into
 let items = [];             // rendered labels from the last preview (one, or one per list entry)
-let heroIndex = 0;          // which of them the big tape preview shows
+const DEFAULT_LIST = "LVG/KIT/DCK {light}\nLVG {duplex}\nKIT WEST {duplex}\nKIT NORTH {duplex}";
+const CUT_STORE = "rtlabel.cutting";
+const STORES = [STORE, LIST_STORE, CUT_STORE, "rtlabel.margin"];
 let jobTimer = null;
 
 async function api(path, data) {
@@ -229,13 +231,7 @@ async function preview() {
       cutting, cut_chain: $("#cut_chain").checked,
     });
     items = r.items;
-    if (heroIndex >= items.length) heroIndex = 0;
-    const scale = (spec.tape_mm * MM_PX) / r.tape_px;
-    const band = $("#band");
-    band.style.top = `${r.band[0] * scale}px`;
-    band.style.height = `${(r.band[1] - r.band[0]) * scale}px`;
     renderStrip(r.tape, spec.tape_mm);
-    showHero(spec.tape_mm);
     showRaster(r);
     $("#warnings").textContent = r.warnings.join(" ");
     const n = r.tape.labels;
@@ -251,24 +247,6 @@ async function preview() {
     $("#warnings").textContent = e.message;
     if (isList()) $("#list-count").textContent = "";
   }
-}
-
-function showHero(tapeMm = Number($("#tape_mm").value)) {
-  const it = items[heroIndex];
-  if (!it) return;
-  const tape = $("#tape");
-  tape.style.width = `${it.length_mm * MM_PX}px`;
-  tape.style.height = `${tapeMm * MM_PX}px`;
-  $("#design").src = "data:image/png;base64," + it.design;
-  $("#design").alt = it.text ? `Label preview: ${it.text.replace(/\n/g, " / ")}` : "Label preview";
-  const many = items.length > 1;
-  $("#hero-nav").hidden = !many;
-  $("#hero-pos").textContent = many ? `Label ${heroIndex + 1} of ${items.length}` : "";
-  $("#hero-prev").disabled = heroIndex === 0;
-  $("#hero-next").disabled = heroIndex >= items.length - 1;
-  $("#tape-meta").textContent =
-    `${tapeMm} mm tape, ${it.length_mm.toFixed(1)} mm long, printable band ${printableMm(tapeMm)} mm`;
-  $$("#strip .seg-label").forEach((d) => d.classList.toggle("current", many && Number(d.dataset.item) === heroIndex));
 }
 
 function printableMm(tapeMm) { return { 12: 10, 9: 7.5, 6: 5, 3.5: 2 }[tapeMm] ?? tapeMm; }
@@ -287,7 +265,7 @@ function showRaster(r) {
 function renderStrip(t, tapeMm) {
   const strip = $("#strip");
   const avail = Math.max(320, strip.parentElement.clientWidth - 8);
-  const px = Math.max(2.5, Math.min(6, avail / t.total_mm));
+  const px = Math.max(2.5, Math.min(8, avail / t.total_mm));
   strip.innerHTML = "";
   const h = `${tapeMm * px}px`;
   t.segments.forEach((seg) => {
@@ -307,7 +285,6 @@ function renderStrip(t, tapeMm) {
       if (t.designs > 1) {
         d.dataset.item = seg.item;
         d.title = `Label ${seg.n}: ${(it.text || "").replace(/\n/g, " / ")}`;
-        d.onclick = () => { heroIndex = seg.item; showHero(); };
       }
     } else {
       const cap = document.createElement("span");
@@ -438,6 +415,23 @@ async function busy(button, label, fn) {
 
 /* ---------- printing ---------- */
 
+/* The "Cut after each label" box is a preference (on by default, so the printer stops for the
+   lever instead of printing its dotted cut mark). On connect, set the printer to match. */
+async function applyCuttingPreference(state) {
+  const want = $("#cutting").checked;
+  const have = state?.info?.cutting;
+  if (have == null || !!have === want) { setConnected(state); return; }
+  try {
+    const r = await api("/api/cutting", { enabled: want });
+    setConnected({ ...state, info: { ...state.info, cutting: r.cutting ?? want } });
+    message(want ? "Turned on cutting on the printer, so it stops for the cutter lever instead of printing a cut mark."
+      : "Turned off cutting on the printer.");
+  } catch (e) {
+    setConnected(state);
+    message(`Could not change the printer's cutting setting: ${e.message}`, true);
+  }
+}
+
 async function startPrint() {
   const btn = $("#btn-print");
   const label = btn.textContent;
@@ -515,9 +509,12 @@ async function init() {
     ["border", "invert", "mirror"].forEach((k) => { $("#" + k).checked = !!saved[k]; });
     (saved.elements || []).forEach((e) => addElement(e.type, e));
   }
-  if (!$("#elements").children.length) addElement("text", { text: "LVG/KIT/DCK LTS\nLVG RM RCT" });
+  if (!$("#elements").children.length) {
+    addElement("text", { text: "LVG/KIT/DCK {light}\nLVG {duplex}", font: "labelmaker", size: 32 });
+  }
   loadList();
-  if (!$("#list_text").value) $("#list_text").value = "KITCHEN\nCOUNTER {duplex}\nDINING\nLIGHTS\nGARAGE\nDOOR";
+  if (!$("#list_text").value) $("#list_text").value = DEFAULT_LIST;
+  try { const c = localStorage.getItem(CUT_STORE); if (c !== null) $("#cutting").checked = c === "1"; } catch (_) { /* */ }
   syncMode();
 
   document.addEventListener("input", (e) => { if (e.target.closest(".editor")) schedulePreview(); });
@@ -542,8 +539,8 @@ async function init() {
           transport: $("#transport").value, address: $("#address").value, channel: Number($("#channel").value),
           model: $("#model").value,
         });
-        setConnected(state);
         message("");
+        await applyCuttingPreference(state);
         schedulePreview();
       } catch (e) { message(`Could not connect: ${e.message}`, true); setConnected(null); }
     });
@@ -557,7 +554,9 @@ async function init() {
       if (!devices.length) {
         ul.innerHTML = "<li><small>No devices found. Turn the printer on, pair it in your system Bluetooth settings, then search again.</small></li>";
       }
-      devices.forEach((d) => {
+      const printers = devices.filter((d) => d.likely_printer);
+      const others = devices.filter((d) => !d.likely_printer);
+      const item = (d) => {
         const li = document.createElement("li");
         const b = document.createElement("button");
         b.type = "button";
@@ -568,8 +567,26 @@ async function init() {
         b.onclick = () => {
           $("#transport").value = d.transport; $("#address").value = d.address; syncTransport();
         };
-        li.appendChild(b); ul.appendChild(li);
-      });
+        li.appendChild(b);
+        return li;
+      };
+      if (devices.length && !printers.length) {
+        ul.innerHTML = "<li><small>No label printers found. Turn the printer on, then search again.</small></li>";
+      }
+      printers.forEach((d) => ul.appendChild(item(d)));
+      if (others.length) {
+        const li = document.createElement("li");
+        const det = document.createElement("details");
+        det.className = "more-devices";
+        const sum = document.createElement("summary");
+        sum.textContent = `${others.length} other ${others.length === 1 ? "device" : "devices"}`;
+        const inner = document.createElement("ul");
+        inner.className = "devices";
+        others.forEach((d) => inner.appendChild(item(d)));
+        det.append(sum, inner);
+        li.appendChild(det);
+        ul.appendChild(li);
+      }
     } catch (e) { message(e.message, true); }
   });
 
@@ -579,12 +596,16 @@ async function init() {
     try { await api("/api/print/stop", {}); message("Stopping after the label that is printing now…"); }
     catch (e) { message(e.message, true); }
   };
-  $$("input[name=mode]").forEach((r) => r.addEventListener("change", () => { heroIndex = 0; syncMode(); }));
+  $$("input[name=mode]").forEach((r) => r.addEventListener("change", syncMode));
   $("#list_split").addEventListener("change", syncMode);
-  $("#hero-prev").onclick = () => { if (heroIndex > 0) { heroIndex--; showHero(); } };
-  $("#hero-next").onclick = () => { if (heroIndex < items.length - 1) { heroIndex++; showHero(); } };
+  $("#btn-reset").onclick = () => {
+    if (!confirm("Clear everything this page has saved (label, list, settings) and start over with the defaults?")) return;
+    STORES.forEach((k) => { try { localStorage.removeItem(k); } catch (_) { /* */ } });
+    location.reload();
+  };
   $("#cutting").onchange = async (ev) => {
     const box = ev.target;
+    try { localStorage.setItem(CUT_STORE, box.checked ? "1" : "0"); } catch (_) { /* */ }
     schedulePreview();
     if (!connected) return;            // preview only
     box.disabled = true;

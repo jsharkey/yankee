@@ -87,11 +87,18 @@ Add `--no-print` to only connect.
 ## Web UI
 
 Pick the model (or leave it on *Detect automatically*), the connection type and the address,
-then **Connect**. Labels are 30–300 mm long, the same limits the official app uses.
+then **Connect**. **Find printers** lists recognised label printers; other Bluetooth devices are
+under the expander below them. Labels are 30–300 mm long, the same limits the official app uses.
+
+The page starts in **List of labels** mode with a sample list, the label-maker font at 32 px,
+**Print as one strip** and **Same length for every label** on, and **Cut after each label** on.
+That last one is applied to the printer when you connect, so it stops for the cutter lever
+instead of printing its dotted cut mark. Your changes are remembered in the browser;
+**Reset to defaults** (top right) clears them.
 
 ## Printing a list of labels
 
-Switch the editor from **One label** to **List of labels** and type or paste your entries, one per
+In **List of labels** mode (the default), type or paste your entries, one per
 line. Every 2 lines become one label by default (change **Lines per label**). An empty line counts
 as a line, so `FOO`, an empty line, then `BAR` and `BAZ` gives `FOO` on the top line of the first
 label and `BAR`/`BAZ` on the second. Or choose
