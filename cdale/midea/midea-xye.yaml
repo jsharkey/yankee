@@ -11,17 +11,27 @@
 # Using software serial on D1/D2 keeps the boot ROM's output on the hardware
 # UART off the bus, and leaves USB serial free for logs.
 #
+# Each unit shows up in Home Assistant as its own device, named to match its
+# IR controller (midea-ir-up-beds -> midea-xye-up-beds), so entities land at
+# e.g. sensor.midea_xye_up_beds_room_temperature. "via" marks each unit as
+# its own device reached through this ESP.
+#
 # Give each unit its own address on the bus and set it below.
 
 substitutions:
-  unit_a_name: "Unit A"
-  unit_a_address: "0x00"
-  unit_b_name: "Unit B"
-  unit_b_address: "0x01"
+  up_beds_address: "0x00"
+  down_beds_address: "0x01"
 
 esphome:
   name: midea-xye
   friendly_name: midea-xye
+  devices:
+    - id: up_beds
+      name: midea-xye-up-beds
+      relation: via
+    - id: down_beds
+      name: midea-xye-down-beds
+      relation: via
 
 esp8266:
   board: d1_mini
@@ -47,7 +57,7 @@ yankee_xye:
   uart_id: xye_bus
   update_interval: 60s
   units:
-    - address: ${unit_a_address}
-      name: ${unit_a_name}
-    - address: ${unit_b_address}
-      name: ${unit_b_name}
+    - address: ${up_beds_address}
+      device_id: up_beds
+    - address: ${down_beds_address}
+      device_id: down_beds

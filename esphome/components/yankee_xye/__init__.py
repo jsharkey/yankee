@@ -13,6 +13,7 @@ from esphome.components import binary_sensor, sensor, text_sensor, uart
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ADDRESS,
+    CONF_DEVICE_ID,
     CONF_ID,
     CONF_NAME,
     DEVICE_CLASS_CONNECTIVITY,
@@ -102,22 +103,29 @@ def _schema_kwargs(spec):
 
 
 def _expand_unit(config):
-    """Create every entity for a unit, named '<unit name> <label>'."""
-    prefix = config[CONF_NAME]
+    """Create every entity for a unit.
+
+    With device_id, the entities go on that sub-device and are named by label
+    alone, so Home Assistant names them '<sub-device> <label>'. With name, the
+    name prefixes each label instead.
+    """
+    prefix = f"{config[CONF_NAME]} " if CONF_NAME in config else ""
+    base = {}
+    if CONF_DEVICE_ID in config:
+        base[CONF_DEVICE_ID] = config[CONF_DEVICE_ID]
+
+    def entity(spec):
+        return {**base, CONF_NAME: f"{prefix}{spec['label']}"}
+
     config[CONF_SENSORS] = [
-        sensor.sensor_schema(**_schema_kwargs(s))({CONF_NAME: f"{prefix} {s['label']}"})
-        for s in SENSORS
+        sensor.sensor_schema(**_schema_kwargs(s))(entity(s)) for s in SENSORS
     ]
     config[CONF_TEXT_SENSORS] = [
-        text_sensor.text_sensor_schema(**_schema_kwargs(s))(
-            {CONF_NAME: f"{prefix} {s['label']}"}
-        )
+        text_sensor.text_sensor_schema(**_schema_kwargs(s))(entity(s))
         for s in TEXT_SENSORS
     ]
     config[CONF_BINARY_SENSORS] = [
-        binary_sensor.binary_sensor_schema(**_schema_kwargs(s))(
-            {CONF_NAME: f"{prefix} {s['label']}"}
-        )
+        binary_sensor.binary_sensor_schema(**_schema_kwargs(s))(entity(s))
         for s in BINARY_SENSORS
     ]
     return config
@@ -127,9 +135,11 @@ UNIT_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.Required(CONF_ADDRESS): cv.int_range(min=0x00, max=0x3F),
-            cv.Required(CONF_NAME): cv.string_strict,
+            cv.Optional(CONF_DEVICE_ID): cv.string_strict,
+            cv.Optional(CONF_NAME): cv.string_strict,
         }
     ),
+    cv.has_at_least_one_key(CONF_DEVICE_ID, CONF_NAME),
     _expand_unit,
 )
 
