@@ -1,0 +1,95 @@
+# Two Midea indoor units on one XYE (RS-485, 4800 8N1) bus, driven by one
+# D1 mini through a MAX484 on the hardware UART:
+#   TX (GPIO1) -> DI      RX (GPIO3) <- RO
+#   D1 (GPIO5) -> DE and /RE tied together (high = transmit, low = receive)
+#   A/B -> the units' X/Y; E is ground.
+# Pull D1 down (e.g. 10k to GND) so the MAX484 stays in receive while the
+# ESP boots; the ROM bootloader prints to TX at boot and must not reach the
+# bus.
+#
+# Each unit's XYE address is set on the unit (its centralized-control
+# address) and must be unique on the bus; match it below.
+#
+# The midea_xye component polls each climate on its own timer and reads every
+# byte in the UART after each request, which only works with one unit per
+# UART, and it has no DE/RE control. So its own polling is turned off and the
+# interval below polls the units in turn, one request on the bus at a time,
+# driving DE around each request.
+
+substitutions:
+  unit_a_name: "Unit A"
+  unit_a_address: "0x00"
+  unit_b_name: "Unit B"
+  unit_b_address: "0x01"
+
+esphome:
+  name: midea-xye
+  # Same as name, so Home Assistant's device and entity IDs follow it.
+  friendly_name: midea-xye
+
+esp8266:
+  board: d1_mini
+  framework:
+    version: recommended
+
+packages:
+  common: !include ../common.yaml
+
+# The UART belongs to the RS-485 bus.
+logger:
+  baud_rate: 0
+
+external_components:
+  - source:
+      type: git
+      url: https://github.com/HomeOps/ESPHome-Midea-XYE
+      ref: main
+    components: [midea_xye]
+
+uart:
+  id: xye_bus
+  tx_pin: GPIO1
+  rx_pin: GPIO3
+  baud_rate: 4800
+
+output:
+  - platform: gpio
+    id: xye_de
+    pin: GPIO5
+
+climate:
+  # period 4294967295ms is ESPHome's "never": the interval below polls instead.
+  - platform: midea_xye
+    id: midea_a
+    name: ${unit_a_name}
+    uart_id: xye_bus
+    address: ${unit_a_address}
+    period: 4294967295ms
+  - platform: midea_xye
+    id: midea_b
+    name: ${unit_b_name}
+    uart_id: xye_bus
+    address: ${unit_b_address}
+    period: 4294967295ms
+
+globals:
+  - id: xye_poll_b
+    type: bool
+    initial_value: "false"
+
+interval:
+  # Each unit is polled every 1s, like the component's default. A request
+  # and its reply take ~100ms (the component's response timeout), so the
+  # 500ms slots never overlap. Setpoint and mode changes go out on the
+  # unit's next poll.
+  - interval: 500ms
+    then:
+      - lambda: |-
+          auto *unit = id(xye_poll_b) ? id(midea_b) : id(midea_a);
+          id(xye_poll_b) = !id(xye_poll_b);
+          id(xye_de).turn_on();
+          unit->update();  // writes its request and flushes the UART
+          // flush() returns once the TX FIFO is empty; let the last byte
+          // (~2ms at 4800 baud) finish before releasing the bus.
+          delayMicroseconds(2500);
+          id(xye_de).turn_off();
