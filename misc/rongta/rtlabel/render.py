@@ -208,6 +208,7 @@ def render_text(el: dict, height: int, max_width: Optional[int]) -> Image.Image:
     if el.get("underline"):
         y = min(height - 1, top + b.height + max(1, size // 12))
         ImageDraw.Draw(img).line([(0, y), (b.width, y)], fill=0, width=max(1, size // 14))
+    img.info["font_size"] = size
     return img
 
 
@@ -337,6 +338,8 @@ class Rendered:
     band: tuple[int, int]        # printable band (top, bottom) in design px
     length_mm: float
     warnings: list[str] = field(default_factory=list)
+    spec: dict = field(default_factory=dict, repr=False)
+    text_sizes: list[int] = field(default_factory=list)   # font size used by each text element
 
     def raster_bytes(self) -> bytes:
         """Rows of width/8 bytes, MSB first, 1 = black dot."""
@@ -345,6 +348,12 @@ class Rendered:
     @property
     def width(self) -> int:
         return self.raster.width
+
+    @property
+    def printed(self) -> Image.Image:
+        """The design as it will print (black and white, same threshold as the raster), in
+        label orientation. For previews: scale it smoothly, not pixel by pixel."""
+        return printed_view(self.design, self.spec)
 
     @property
     def height(self) -> int:
@@ -426,7 +435,20 @@ def render_label(spec: dict[str, Any], head_dots: int = 96) -> Rendered:
     design.paste(255, mask=mask)
 
     raster = to_raster(design, head_dots, spec)
-    return Rendered(design, raster, tape_px, (band_top, band_top + band_h), length_px / DOTS_PER_MM, warnings)
+    text_sizes = [p.info["font_size"] for p in parts if "font_size" in p.info]
+    return Rendered(design, raster, tape_px, (band_top, band_top + band_h), length_px / DOTS_PER_MM, warnings,
+                    spec, text_sizes)
+
+
+def _black_and_white(im: Image.Image, spec: dict) -> Image.Image:
+    if spec.get("dither", "threshold") == "floyd":
+        return im.convert("1")
+    thr = int(spec.get("threshold", 160))
+    return im.point(lambda v: 255 if v >= thr else 0).convert("1", dither=Image.NONE)
+
+
+def printed_view(design: Image.Image, spec: Optional[dict] = None) -> Image.Image:
+    return _black_and_white(design, spec or {}).convert("L")
 
 
 def to_raster(design: Image.Image, head_dots: int, spec: Optional[dict] = None) -> Image.Image:
@@ -438,8 +460,4 @@ def to_raster(design: Image.Image, head_dots: int, spec: Optional[dict] = None) 
     head = max(8, head_dots - head_dots % 8)
     canvas = Image.new("L", (head, im.height), 255)
     canvas.paste(im, ((head - im.width) // 2, 0))      # centred across the head, like the app
-    canvas = canvas.point(lambda v: v)                 # copy
-    if spec.get("dither", "threshold") == "floyd":
-        return canvas.convert("1")
-    thr = int(spec.get("threshold", 160))
-    return canvas.point(lambda v: 255 if v >= thr else 0).convert("1", dither=Image.NONE)
+    return _black_and_white(canvas, spec)

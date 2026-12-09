@@ -21,6 +21,11 @@
     </div>
   </div>
   <p class="tape-meta" id="tape-meta">12 mm tape</p>
+  <div class="hero-nav" id="hero-nav" hidden>
+    <button type="button" id="hero-prev" aria-label="Previous label">Previous</button>
+    <span id="hero-pos"></span>
+    <button type="button" id="hero-next" aria-label="Next label">Next</button>
+  </div>
   <p class="warn" id="warnings" role="status"></p>
 </section>
 
@@ -52,12 +57,43 @@
     <li><span class="sw sw-trim"></span>Trim with scissors</li>
     <li><span class="sw sw-guide"></span>Optional cut</li>
   </ul>
+  <p class="tip" id="strip-tip" hidden>Tip: turn on <strong>Cut after each label</strong> (printer panel) so the printer stops for the cutter lever between labels and wastes only one 24 mm piece of feed tape.</p>
   <p class="warn" id="strip-warn" role="status"></p>
 </section>
 
 <main class="grid">
   <section class="editor" aria-labelledby="h-label">
-    <h2 id="h-label">Label</h2>
+    <div class="editor-head">
+      <h2 id="h-label">Label</h2>
+      <div class="mode" role="radiogroup" aria-label="What to print">
+        <label><input type="radio" name="mode" value="single" checked> One label</label>
+        <label><input type="radio" name="mode" value="list"> List of labels</label>
+      </div>
+    </div>
+
+    <div class="list-panel" id="list-panel" hidden>
+      <label for="list_text">Labels to print, one entry per line</label>
+      <textarea id="list_text" rows="8" spellcheck="false" placeholder="KITCHEN&#10;COUNTER&#10;DINING&#10;LIGHTS"></textarea>
+      <div class="row">
+        <label>Split into labels
+          <select id="list_split">
+            <option value="lines" selected>Every few lines</option>
+            <option value="blank">At blank lines</option>
+          </select>
+        </label>
+        <label id="list-lines-row">Lines per label
+          <select id="list_lines">
+            <option value="1">1</option>
+            <option value="2" selected>2</option>
+            <option value="3">3</option>
+            <option value="4">4</option>
+          </select>
+        </label>
+        <label class="check"><input id="list_same" type="checkbox" checked> Same length for every label</label>
+      </div>
+      <p class="hint list-help">Every label uses the design below: the first text box sets the font and style, and its text is replaced by each entry. Symbols like <code>{duplex}</code> work here too.</p>
+      <p class="list-count" id="list-count" aria-live="polite"></p>
+    </div>
 
     <div class="row">
       <label>Tape width
@@ -175,7 +211,7 @@
             <option value="dark">Dark</option>
           </select>
         </label>
-        <label>Copies <input id="copies" type="number" min="1" max="50" value="1"></label>
+        <label><span id="copies-label">Copies</span> <input id="copies" type="number" min="1" max="50" value="1"></label>
       </div>
       <label class="check cut-row"><input id="cutting" type="checkbox"> Cut after each label <span class="hint" id="cut-hint">(preview only until connected)</span></label>
       <button type="button" id="btn-print" class="print" disabled>Print label</button>
@@ -183,6 +219,7 @@
         <button type="button" id="btn-feed" disabled>Feed 10 mm</button>
         <button type="button" id="btn-refresh" disabled>Refresh status</button>
       </div>
+      <button type="button" id="btn-stop" hidden>Stop after this label</button>
       <p id="print-msg" class="msg" role="status"></p>
     </div>
   </aside>

@@ -6,7 +6,7 @@ import asyncio
 import logging
 import time
 from collections import deque
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from . import models
 from . import protocol as P
@@ -15,6 +15,10 @@ from .protocol import Cmd, Frame, FrameParser
 from .transport import Transport
 
 log = logging.getLogger(__name__)
+
+#: status bits that mean the next label can't print (cover open, out of tape, jam, overheating,
+#: no cartridge, cutter error)
+BLOCKING_STATUS = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x100
 
 DEFAULT_MAX_FRAME = 512      # used until the printer reports pBuffLength
 DEFAULT_HEAD_DOTS = 96       # 12 mm at 8 dots/mm; replaced by widthMaxDot
@@ -275,27 +279,53 @@ class Printer:
                            density: Optional[tuple[int, Optional[int]]] = None,
                            feed_dots: int = 0, wait: bool = True, timeout: float = 60.0) -> dict:
         """Send a 1-bit raster (rows of width/8 bytes, MSB first, 1 = black)."""
+        return await self.print_rasters([(raster, width, height)], copies, density, feed_dots, wait, timeout)
+
+    async def print_rasters(self, rasters: list[tuple[bytes, int, int]], copies: int = 1,
+                            density: Optional[tuple[int, Optional[int]]] = None,
+                            feed_dots: int = 0, wait: bool = True, timeout: float = 60.0,
+                            progress: Optional[Callable[[int, int, int], None]] = None,
+                            stop: Optional[Callable[[], bool]] = None) -> dict:
+        """Print several labels in order, ``copies`` of each, one job per label (like the app).
+
+        Between jobs it waits until the printer is no longer printing (up to ``timeout`` s),
+        which with Cutting on includes the pause for you to cut. ``progress(n, total, index)``
+        is called before each job; ``stop()`` returning true ends the run after the current
+        label."""
         if not self.connected:
             raise PrinterError("not connected")
         if self.status_bits & 0x3:
             log.warning("printer reports %s", P.decode_status_bits(self.status_bits))
-        frames = image_frames(raster, width, height, self.max_frame, self.odm)
-        job = b"".join(frames)
+        framed = [image_frames(r, w, h, self.max_frame, self.odm) for r, w, h in rasters]
+        jobs = [b"".join(f) for f in framed]
+        order = [i for i in range(len(jobs)) for _ in range(max(1, copies))]
         if density is not None:
             await self.set_density(*density)
             await asyncio.sleep(0.1)
         t0 = time.time()
-        for i in range(max(1, copies)):
-            await self.send(job)
+        sent = 0
+        total_bytes = 0
+        for k, i in enumerate(order):
+            if stop and stop():
+                break
+            if k and self.status_bits & BLOCKING_STATUS:
+                raise PrinterError("printer stopped: " + ", ".join(P.decode_status_bits(self.status_bits)) +
+                                   f" ({sent} of {len(order)} labels printed)")
+            if progress:
+                progress(k + 1, len(order), i)
+            await self.send(jobs[i])
+            sent += 1
+            total_bytes += len(jobs[i])
             if feed_dots:
                 await asyncio.sleep(0.1)
                 await self.feed(feed_dots)
             if wait:
                 await self._wait_idle(timeout)
-            elif i + 1 < copies:
+            elif k + 1 < len(order):
                 await asyncio.sleep(1.0)
-        return {"frames": len(frames), "bytes": len(job), "copies": copies,
-                "seconds": round(time.time() - t0, 2), "status": P.decode_status_bits(self.status_bits)}
+        return {"frames": sum(len(framed[i]) for i in order[:sent]), "labels": sent, "total": len(order), "bytes": total_bytes, "copies": copies,
+                "stopped": sent < len(order), "seconds": round(time.time() - t0, 2),
+                "status": P.decode_status_bits(self.status_bits)}
 
     async def _wait_idle(self, timeout: float) -> None:
         """Poll PRINT_STATUS until the 'printing' bit (0x80) clears.

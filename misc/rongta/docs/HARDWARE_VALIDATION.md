@@ -47,6 +47,20 @@ user manual for everything except a single copy with cutting off.
 - [ ] **Labels shorter than 30 mm.** `rtlabel print -a <MAC> "X" --length 20`
       The app never goes below 30 mm. Does the printer print, refuse, or misfeed?
 
+### Lists of labels
+
+- [ ] **List with cutting on.** Turn cutting on, then
+      `printf 'KITCHEN\nLIGHTS\nBATH\nFAN\nGARAGE\nDOOR\n' | rtlabel print -a <MAC> --list - --log list-cut.json`
+      Expect three labels; after each one the printer stops and asks you to cut, and the next
+      label starts only after you push the lever and press Enter. Watch whether the tool waits
+      for you (it waits while the printer reports *printing*, up to 10 minutes per label) or
+      sends the next label straight away.
+      Send: the log (it shows how long the *printing* status stays set during the cut prompt)
+      and a photo of the labels.
+- [ ] **List with cutting off.** Same command with cutting off. Expect each label to get its
+      own 24 mm feed and dotted mark. Send: photo.
+- [ ] **Stop after this label** in the web UI ends the run after the label that is printing.
+
 ## Transfer and image
 
 - [ ] **Large frames.** The printer reports a 2050-byte frame size, which the tool now uses.

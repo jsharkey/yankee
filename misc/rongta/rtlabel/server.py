@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -18,6 +19,7 @@ from . import __version__, models
 from .symbols import catalog as symbol_catalog
 from . import protocol as P
 from .printer import Printer, PrinterError
+from .bulk import render_list, split_entries
 from .render import font_choices, png_b64, printable_mm, render_label
 from .tape import layout as tape_layout
 from .transport import TransportError, make_transport, scan
@@ -34,6 +36,8 @@ class Hub:
         self.lock = asyncio.Lock()      # one job / connection change at a time
         self.last_target: dict = {}
         self.model_id: str = "auto"
+        self.job: dict = {"running": False}   # progress of the current / last print run
+        self.stop_requested = False
 
     @property
     def model(self) -> models.Model:
@@ -123,6 +127,7 @@ async def get_state(_request: Request):
     p = hub.printer
     state = p.state() if p else {"connected": False}
     state["last_target"] = hub.last_target
+    state["job"] = hub.job
     return ok(state=state)
 
 
@@ -180,39 +185,92 @@ async def post_refresh(_request: Request):
     return ok(state=await hub.require().refresh())
 
 
+def render_request(b: dict, head_dots: int):
+    """Render the label(s) a preview/print request describes.
+
+    Returns (renders, entries): one render for a single label, or one per entry when the
+    request has ``list: {text, lines, split, same_length}``."""
+    spec = hub.apply_limits(b.get("label", {}))
+    lst = b.get("list")
+    if lst:
+        entries = split_entries(lst.get("text", ""), int(lst.get("lines") or 2), lst.get("split") or "lines")
+        if not entries:
+            raise ValueError("The list is empty: type one entry per line.")
+        return render_list(spec, entries, head_dots, bool(lst.get("same_length", True))), entries
+    return [render_label(spec, head_dots)], None
+
+
+def parse_density(density):
+    if isinstance(density, str) and density in P.DENSITY_PRESETS:
+        return P.DENSITY_PRESETS[density]
+    if isinstance(density, (int, float)):
+        return (8, int(density))
+    return None
+
+
 @api
 async def post_preview(request: Request):
     b = await body(request)
     spec = hub.apply_limits(b.get("label", {}))
-    r = render_label(spec, hub.head_dots)
+    renders, entries = render_request(b, hub.head_dots)
+    r = renders[0]
     p = hub.printer if hub.printer and hub.printer.connected else None
     cutting = b.get("cutting")
     if cutting is None:
         cutting = bool(p.info.get("cutting")) if p else False
-    tape = tape_layout(r.length_mm, int(b.get("copies", 1) or 1), b.get("margin", "medium"), bool(cutting),
-                       cut_chain=bool(b.get("cut_chain", True)))
+    tape = tape_layout([x.length_mm for x in renders], int(b.get("copies", 1) or 1), b.get("margin", "medium"),
+                       bool(cutting), cut_chain=bool(b.get("cut_chain", True)))
+    items = [{"text": e, "design": png_b64(x.design), "printed": png_b64(x.printed), "length_mm": x.length_mm,
+              "warnings": x.warnings} for e, x in zip(entries or [None], renders)]
+    warnings = list(dict.fromkeys(w for x in renders for w in x.warnings))
     return ok(design=png_b64(r.design), raster=png_b64(r.raster), length_mm=r.length_mm,
               tape_px=r.tape_px, band=r.band, raster_size=[r.width, r.height],
-              printable_mm=printable_mm(spec.get("tape_mm", 12)), warnings=r.warnings,
-              model=hub.model.to_dict(), tape=tape.to_dict())
+              printable_mm=printable_mm(spec.get("tape_mm", 12)), warnings=warnings,
+              model=hub.model.to_dict(), tape=tape.to_dict(), items=items, is_list=entries is not None)
 
 
 @api
 async def post_print(request: Request):
     b = await body(request)
     printer = hub.require()
-    r = render_label(hub.apply_limits(b.get("label", {})), printer.head_dots)
-    density = b.get("density")
-    dens = None
-    if isinstance(density, str) and density in P.DENSITY_PRESETS:
-        dens = P.DENSITY_PRESETS[density]
-    elif isinstance(density, (int, float)):
-        dens = (8, int(density))
-    async with hub.lock:
-        result = await printer.print_raster(r.raster_bytes(), r.width, r.height,
-                                            copies=int(b.get("copies", 1)), density=dens,
-                                            feed_dots=int(float(b.get("feed_mm", 0)) * 8))
-    return ok(result=result, warnings=r.warnings)
+    if hub.job.get("running"):
+        raise ValueError("A print is already running.")
+    renders, entries = render_request(b, printer.head_dots)
+    copies = max(1, int(b.get("copies", 1) or 1))
+    texts = entries or [None]
+    hub.stop_requested = False
+    hub.job = {"running": True, "done": 0, "total": len(renders) * copies, "text": None, "error": None,
+               "started": time.time()}
+
+    def progress(n: int, total: int, index: int) -> None:
+        hub.job.update(done=n - 1, current=n, total=total, text=texts[index])
+
+    # Lists wait up to 10 minutes per label: with Cutting on, the printer waits for you to cut.
+    timeout = 600.0 if entries else 60.0
+    try:
+        async with hub.lock:
+            result = await printer.print_rasters([(x.raster_bytes(), x.width, x.height) for x in renders],
+                                                 copies=copies, density=parse_density(b.get("density")),
+                                                 feed_dots=int(float(b.get("feed_mm", 0)) * 8), timeout=timeout,
+                                                 progress=progress, stop=lambda: hub.stop_requested)
+        hub.job.update(running=False, done=result["labels"], current=None, stopped=result["stopped"])
+    except Exception as e:
+        hub.job.update(running=False, error=str(e), current=None)
+        raise
+    warnings = list(dict.fromkeys(w for x in renders for w in x.warnings))
+    return ok(result=result, warnings=warnings)
+
+
+@api
+async def post_stop(_request: Request):
+    """Stop a running print after the current label."""
+    hub.stop_requested = True
+    return ok(job=hub.job)
+
+
+@api
+async def get_job(_request: Request):
+    return ok(job=hub.job)
 
 
 @api
@@ -296,6 +354,8 @@ def create_app() -> Starlette:
         Route("/api/refresh", post_refresh, methods=["POST"]),
         Route("/api/preview", post_preview, methods=["POST"]),
         Route("/api/print", post_print, methods=["POST"]),
+        Route("/api/print/stop", post_stop, methods=["POST"]),
+        Route("/api/job", get_job),
         Route("/api/feed", post_feed, methods=["POST"]),
         Route("/api/density", post_density, methods=["POST"]),
         Route("/api/raw", post_raw, methods=["POST"]),

@@ -350,3 +350,75 @@ def test_version_endpoint_and_page():
     assert "no-store" in page.headers["cache-control"]
     assert "no-store" in c.get(f"/static/app.js?v={__version__}").headers["cache-control"]
     assert len(c.get("/api/symbols").json()["symbols"]) == len(__import__("rtlabel.symbols").symbols.SYMBOLS)
+
+
+# --- lists of labels ------------------------------------------------------------------
+
+def test_split_entries():
+    from rtlabel.bulk import split_entries
+    assert split_entries("A\nB\nC\n\nD\nE", 2) == ["A\nB", "C\nD", "E"]
+    assert split_entries("A\nB\nC", 1) == ["A", "B", "C"]
+    assert split_entries("A\nB\n\n\nC\n", 2, "blank") == ["A\nB", "C"]
+    assert split_entries("  \n", 2) == []
+
+
+def test_render_list_uniform_size_and_length():
+    from rtlabel.bulk import apply_entry, render_list
+    spec = {"tape_mm": 12, "border": True,
+            "elements": [{"type": "text", "text": "x", "font": "labelmaker", "bold": True}, {"type": "space", "mm": 2}]}
+    assert apply_entry(spec, "HI")["elements"][0]["text"] == "HI"
+    assert spec["elements"][0]["text"] == "x"          # template untouched
+    rs = render_list(spec, ["KITCHEN\nLIGHTS", "BATH jg\nFAN", "A"])
+    assert len({r.length_mm for r in rs}) == 1
+    assert len({r.text_sizes[0] for r in rs}) == 1
+    rs = render_list(spec, ["KITCHEN LIGHTS LONG", "A"], same_length=False)
+    assert rs[0].length_mm > rs[1].length_mm
+
+
+def test_tape_layout_list():
+    lay = layout([40, 50, 60], copies=2, margin="medium", cutting=True)
+    labels = [s for s in lay.segments if s.kind == "label"]
+    assert [s.item for s in labels] == [0, 0, 1, 1, 2, 2]
+    assert [s.n for s in labels] == [1, 2, 3, 4, 5, 6]
+    assert lay.labels == 6 and lay.designs == 3
+    assert [c.how for c in lay.cuts] == ["pause"] * 6 + ["end"]
+    assert lay.total_mm == 24 + 2 * (40 + 50 + 60)
+    off = layout([40, 50], margin="medium", cutting=False)
+    assert off.waste_mm == 48 and not off.confirmed
+
+
+def test_printed_view_matches_raster():
+    from rtlabel.render import render_label
+    r = render_label({"tape_mm": 12, "elements": [{"type": "text", "text": "VAV", "font": "labelmaker"}]})
+    pv = r.printed
+    assert pv.size == r.design.size and set(pv.tobytes()) <= {0, 255}
+    # same black dots as the bitmap that is sent (rotated back to label orientation)
+    back = r.raster.rotate(90, expand=True).convert("L")
+    off = (back.height - pv.height) // 2
+    assert back.crop((0, off, pv.width, off + pv.height)).tobytes() == pv.tobytes()
+
+
+def test_list_print_with_mock(tmp_path):
+    from rtlabel.bulk import render_list
+    from rtlabel.mock import MockPrinter
+    from rtlabel.printer import Printer
+    from rtlabel.transport import TcpTransport
+
+    async def run():
+        mock = MockPrinter(out_dir=tmp_path)
+        server = await mock.serve("127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        p = Printer(TcpTransport("127.0.0.1", port))
+        await p.connect(timeout=3)
+        rs = render_list({"tape_mm": 12, "elements": [{"type": "text", "font": "labelmaker"}]}, ["A", "B", "C"])
+        seen = []
+        res = await p.print_rasters([(r.raster_bytes(), r.width, r.height) for r in rs], copies=1,
+                                    progress=lambda n, t, i: seen.append((n, t, i)),
+                                    stop=lambda: len(seen) >= 2)
+        await p.disconnect()
+        server.close()
+        return res, seen
+
+    res, seen = asyncio.run(run())
+    assert seen == [(1, 3, 0), (2, 3, 1)]
+    assert res["labels"] == 2 and res["stopped"]

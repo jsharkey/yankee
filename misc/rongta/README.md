@@ -4,44 +4,46 @@ Print labels on a **Rongta TH110, TM95 or TD210** from your browser, without the
 Everything runs locally: a small Python server talks to the printer over Bluetooth and
 serves the label editor.
 
-* Text (any installed font, auto-fit), QR codes, Code 128 barcodes, images, spacing, borders, inverted labels
-* Live preview drawn to scale on the tape, plus the exact bitmap the printer receives
-* Darkness, copies, feed and status (battery, cover, paper, …)
-* Protocol log and a raw command box for exploring the firmware
-* A mock printer, so you can develop without hardware
+## Quick start
+
+From the top of the [yankee](https://github.com/jsharkey/yankee) repository (Python 3.10 or newer):
+
+**1. Install**
+
+```bash
+pip install -e "misc/rongta[all]"
+```
+
+**2. Run the web UI**
+
+```bash
+rtlabel serve
+```
+
+Then open <http://127.0.0.1:8095/>, enter the printer's address (see
+[Connect the printer](#connect-the-printer)) and press **Connect**.
+
+That's all. `-e` installs in editable mode, so the code in the repository is what runs: after a
+`git pull`, restart `rtlabel serve` to pick up the new version. `[all]` adds the optional extras:
+pyserial (serial ports on macOS and Windows), bleak (Bluetooth LE) and qrcode (QR codes). The web UI
+shows the running version next to its title, and `rtlabel --version` prints it with the install path.
+The commands `rtlabel`, `th110` and `tm95` are the same program.
+
+## What it does
+
+* Text in a label-maker style font (or any installed font), symbols for electrical plans, QR codes,
+  Code 128 barcodes, images, borders and white-on-black labels
+* **Lists of labels**: paste a list, get one label per entry, printed in one go with the printer
+  stopping for the cutter lever between labels
+* A preview drawn to scale, plus a **Printed tape** preview of what physically comes out: feed tape,
+  cut marks, copies and every cut, numbered in order
+* Darkness, copies, feed, the printer's cutting setting and status (battery, cover, tape)
+* A protocol log and a raw command box for exploring the firmware, and a mock printer for
+  working without hardware
 
 Tested on a **TH110** (firmware V1.00 260129). The TM95 and TD210 use the same protocol in
-the official Android app (which this was reverse engineered from), but have not been tested yet. See [docs/PROTOCOL.md](docs/PROTOCOL.md).
-
-## Install
-
-Python 3.10 or newer:
-
-```bash
-pip install "./rtlabel[all]"       # from the unzipped folder; or: pip install -e "./rtlabel[all]"
-```
-
-`all` pulls in pyserial (serial port), bleak (BLE) and qrcode (QR codes).
-
-### Upgrading
-
-`pip install ./rtlabel` copies the code into Python's site-packages, so unzipping a new version over
-the folder does **not** change what runs. After unzipping a new version, either reinstall:
-
-```bash
-pip install --force-reinstall --no-deps ./rtlabel
-```
-
-or install once in editable mode, so the folder itself is what runs and future unzips take effect
-straight away (just restart `rtlabel serve`):
-
-```bash
-pip uninstall -y rtlabel && pip install -e "./rtlabel[all]"
-```
-
-Check what's running with `rtlabel --version`. The web UI shows the version next to its title
-(hover over it to see the install path), and `rtlabel serve` prints both at startup. The commands
-`rtlabel`, `th110` and `tm95` are the same program.
+the official Android app (which this was reverse engineered from), but have not been tested yet.
+See [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ## Connect the printer
 
@@ -69,12 +71,36 @@ Add `--no-print` to only connect.
 
 ## Web UI
 
-```bash
-rtlabel serve          # then open http://127.0.0.1:8095/
-```
-
 Pick the model (or leave it on *Detect automatically*), the connection type and the address,
 then **Connect**. Labels are 30–300 mm long, the same limits the official app uses.
+
+## Printing a list of labels
+
+Switch the editor from **One label** to **List of labels** and type or paste your entries, one per
+line. Every 2 lines become one label by default (change **Lines per label**), or choose
+**At blank lines** to separate labels with an empty line and give each its own number of lines.
+Symbols like `{duplex}` work in the list too.
+
+The list uses the label design as a template: the first text box sets the font, size and style,
+and its text is replaced by each entry. Everything else (tape, length, border, other elements)
+stays as designed. Every label in a list gets the same text size, and with **Same length for every
+label** the same length, so a row of labels lines up. Use **Previous** / **Next** under the
+preview, or click a label on the printed tape, to check each one.
+
+Turn on **Cut after each label** before printing. The printer then stops after each label and
+asks you to cut: push the cutter lever, press Enter on the printer, and the next label follows.
+Only one 24 mm piece of feed tape is wasted for the whole list. **Stop after this label** ends the
+run early. **Copies of each** prints every entry that many times before moving to the next. This
+stop-and-cut behaviour comes from the TH110 manual and hasn't been tried with a list on a real
+printer yet; it's on the [hardware validation](docs/HARDWARE_VALIDATION.md) checklist.
+
+From the command line:
+
+```bash
+rtlabel print -a AA:BB:CC:DD:EE:FF --list breakers.txt            # every 2 lines = one label
+rtlabel print -a AA:BB:CC:DD:EE:FF --list breakers.txt --lines 1
+rtlabel print --list breakers.txt --split blank --dry-run          # preview the plan only
+```
 
 ## Printed-tape preview
 
@@ -174,7 +200,7 @@ asyncio.run(main())
 ## Tests
 
 ```bash
-pip install -e ".[dev]" && pytest
+pip install -e "misc/rongta[dev]" && pytest misc/rongta
 ```
 
 ## Hardware validation

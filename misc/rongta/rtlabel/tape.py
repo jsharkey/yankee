@@ -24,7 +24,7 @@ apply to text typed on the printer. Each copy is sent as a separate job, like th
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from typing import Optional
+from typing import Optional, Sequence, Union
 
 FEED_MM = 24.0
 MARGINS = ("wide", "medium", "narrow", "chain")
@@ -34,9 +34,11 @@ MARGINS = ("wide", "medium", "narrow", "chain")
 class Segment:
     kind: str                 # "waste" | "lead" | "label"
     mm: float
-    copy: Optional[int] = None
+    copy: Optional[int] = None   # copy number of this label's design (1-based)
     mark: bool = False        # printer prints its ":" cut mark at the start of this segment
     note: str = ""
+    item: Optional[int] = None   # which design (0-based index into the list of labels)
+    n: Optional[int] = None      # print order: the n-th label job (1-based)
 
 
 @dataclass
@@ -47,18 +49,26 @@ class Cut:
                               # printed) | "guide" (optional, nothing printed)
     note: str = ""
     copy: Optional[int] = None
+    n: Optional[int] = None   # label job this cut belongs to (1-based)
 
 
 @dataclass
 class TapeLayout:
     margin: str
     cutting: bool
-    copies: int
-    label_mm: float
+    copies: int               # copies of each design
+    label_mm: float           # length of the first design
     segments: list[Segment] = field(default_factory=list)
     cuts: list[Cut] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     confirmed: bool = False
+    cut_chain: bool = True
+    designs: int = 1          # number of different labels (more than 1 for a list)
+
+    @property
+    def labels(self) -> int:
+        """Label jobs sent to the printer (designs x copies)."""
+        return self.designs * self.copies
 
     @property
     def total_mm(self) -> float:
@@ -68,35 +78,43 @@ class TapeLayout:
     def waste_mm(self) -> float:
         return round(sum(s.mm for s in self.segments if s.kind == "waste"), 1)
 
-    cut_chain: bool = True
-
     @property
     def pieces(self) -> int:
         """Labels you end up holding (waste pieces not counted)."""
-        return 1 if self.margin == "chain" and not self.cut_chain else self.copies
+        return 1 if self.margin == "chain" and not self.cut_chain else self.labels
 
     def to_dict(self) -> dict:
         d = asdict(self)          # cuts stay in the order you make them
         d.update(total_mm=self.total_mm, waste_mm=self.waste_mm, cut_count=len(self.cuts),
-                 pieces=self.pieces, feed_mm=FEED_MM)
+                 pieces=self.pieces, labels=self.labels, feed_mm=FEED_MM)
         return d
 
 
-def layout(label_mm: float, copies: int = 1, margin: str = "medium", cutting: bool = False,
-           cut_chain: bool = True) -> TapeLayout:
-    """Predict the tape for ``copies`` app jobs of ``label_mm`` each."""
+def layout(label_mm: Union[float, Sequence[float]], copies: int = 1, margin: str = "medium",
+           cutting: bool = False, cut_chain: bool = True) -> TapeLayout:
+    """Predict the tape for app jobs: ``copies`` of each label, in order.
+
+    ``label_mm`` is one length, or a list of lengths for a list of different labels (each
+    printed ``copies`` times before the next, as separate jobs)."""
     margin = (margin or "medium").lower()
     if margin not in MARGINS:
         raise ValueError(f"margin must be one of {', '.join(MARGINS)}")
     copies = max(1, int(copies))
-    L = round(float(label_mm), 1)
-    t = TapeLayout(margin, bool(cutting), copies, L, cut_chain=cut_chain)
+    lengths = [label_mm] if isinstance(label_mm, (int, float)) else list(label_mm)
+    if not lengths:
+        raise ValueError("no labels")
+    lengths = [round(float(x), 1) for x in lengths]
+    t = TapeLayout(margin, bool(cutting), copies, lengths[0], cut_chain=cut_chain, designs=len(lengths))
+    jobs = [(item, c + 1, L) for item, L in enumerate(lengths) for c in range(copies)]
     pos = 0.0
 
     def add(seg: Segment) -> None:
         nonlocal pos
         t.segments.append(seg)
         pos = round(pos + seg.mm, 1)
+
+    def label(n: int, item: int, copy: int, L: float, mark: bool = False) -> None:
+        add(Segment("label", L, copy=copy, mark=mark, item=item, n=n))
 
     if margin == "chain":
         if cutting:
@@ -105,21 +123,21 @@ def layout(label_mm: float, copies: int = 1, margin: str = "medium", cutting: bo
         add(Segment("waste", FEED_MM, note="feed distance; cut it off"))
         start = pos
         bounds = []
-        for i in range(copies):
-            add(Segment("label", L, copy=i + 1))
-            if i + 1 < copies:
-                bounds.append(pos)
+        for n, (item, copy, L) in enumerate(jobs, 1):
+            label(n, item, copy, L)
+            if n < len(jobs):
+                bounds.append((pos, n))
         t.cuts.append(Cut(pos, "end", 'after "Feed OK?", push the cutter lever'))
         t.cuts.append(Cut(start, "trim", "cut off the feed tape"))
         if cut_chain:
-            t.cuts += [Cut(b, "guide", "cut here if you want separate labels") for b in bounds]
+            t.cuts += [Cut(b, "guide", "cut here if you want separate labels", n=n) for b, n in bounds]
         return t
 
     if margin == "wide":
-        for i in range(copies):
-            add(Segment("lead", FEED_MM, copy=i + 1, note="24 mm margin, part of the label"))
-            add(Segment("label", L, copy=i + 1))
-            t.cuts.append(Cut(pos, "end", "cut at the cutter after the feed", copy=i + 1))
+        for n, (item, copy, L) in enumerate(jobs, 1):
+            add(Segment("lead", FEED_MM, copy=copy, note="24 mm margin, part of the label", item=item, n=n))
+            label(n, item, copy, L)
+            t.cuts.append(Cut(pos, "end", "cut at the cutter after the feed", copy=copy, n=n))
         if cutting:
             t.warnings.append("The manual describes Cutting for Medium and Narrow margins only; "
                               "with Wide margins this preview assumes it changes nothing.")
@@ -129,17 +147,18 @@ def layout(label_mm: float, copies: int = 1, margin: str = "medium", cutting: bo
     if cutting:
         add(Segment("waste", FEED_MM, note="feed distance"))
         t.cuts.append(Cut(pos, "pause", "printer stops: cut, then press Enter"))
-        for i in range(copies):
-            add(Segment("label", L, copy=i + 1))
-            last = i + 1 == copies
+        for n, (item, copy, L) in enumerate(jobs, 1):
+            label(n, item, copy, L)
+            last = n == len(jobs)
             t.cuts.append(Cut(pos, "end" if last else "pause",
                               "cut at the cutter after the feed" if last else
-                              "printer stops after this copy: cut, then press Enter", copy=i + 1))
+                              "printer stops after this label: cut, then press Enter", copy=copy, n=n))
     else:
-        for i in range(copies):
+        for n, (item, copy, L) in enumerate(jobs, 1):
             add(Segment("waste", FEED_MM, note="feed distance; cut it off"))
-            add(Segment("label", L, copy=i + 1, mark=True))
-            t.cuts.append(Cut(pos, "end", "cut at the cutter after the feed", copy=i + 1))
-            t.cuts.append(Cut(round(pos - L, 1), "mark", "trim the feed tape off at the printed dots", copy=i + 1))
-        t.confirmed = copies == 1   # matches the measured single-copy test print
+            label(n, item, copy, L, mark=True)
+            t.cuts.append(Cut(pos, "end", "cut at the cutter after the feed", copy=copy, n=n))
+            t.cuts.append(Cut(round(pos - L, 1), "mark", "trim the feed tape off at the printed dots",
+                              copy=copy, n=n))
+        t.confirmed = len(jobs) == 1   # matches the measured single-copy test print
     return t

@@ -3,21 +3,28 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const STORE = "tm95.label.v1";
-const MM_PX = 8; 
+const MM_PX = 8;            // on-screen scale of the tape preview (CSS px per mm = 1 px per dot)
+const LIST_STORE = "rtlabel.list.v1";
+const which = (c, t) => (t.labels > 1 && c.n != null
+  ? ` (after ${t.designs > 1 ? "label" : "copy"} ${t.designs > 1 ? c.n : c.copy})` : "");
 const CUT_TEXT = {
   end: (c, t) => (t.margin === "chain" ? 'When the printer shows "Feed OK?", press Enter, then push the cutter lever.'
-    : `After the printer feeds the tape, push the cutter lever${t.copies > 1 ? ` (copy ${c.copy})` : ""}.`),
-  pause: () => "The printer stops and asks you to cut: push the cutter lever, then press Enter on the printer.",
-  mark: (c, t) => `Trim the feed tape off at the printed dots with scissors${t.copies > 1 ? ` (copy ${c.copy})` : ""}.`,
+    : `After the printer feeds the tape, push the cutter lever${which(c, t).replace("after ", "")}.`),
+  pause: (c, t) => (c.n == null
+    ? "After the feed, the printer stops and asks you to cut: push the cutter lever, then press Enter on the printer."
+    : `The printer stops and asks you to cut: push the cutter lever, then press Enter${which(c, t)}.`),
+  mark: (c, t) => `Trim the feed tape off at the printed dots with scissors${which(c, t).replace("after ", "")}.`,
   trim: () => "Trim the feed tape off the start of the strip with scissors (no mark is printed).",
   guide: () => "Optional: cut between labels with scissors to separate them.",
 };
-           // on-screen scale of the tape preview (CSS px per mm)
 let fonts = [];
 let connected = false;
 let previewTimer = null;
 let logSince = 0;
 let lastText = null;        // textarea that symbol buttons insert into
+let items = [];             // rendered labels from the last preview (one, or one per list entry)
+let heroIndex = 0;          // which of them the big tape preview shows
+let jobTimer = null;
 
 async function api(path, data) {
   const opt = data === undefined ? {} : {
@@ -112,7 +119,8 @@ function addElement(type, values = {}) {
 /* ---------- symbols ---------- */
 
 function insertAtCursor(text) {
-  let ta = lastText && document.body.contains(lastText) ? lastText : $("#elements textarea");
+  let ta = lastText && document.body.contains(lastText) && !lastText.disabled ? lastText
+    : (isList() ? $("#list_text") : $("#elements textarea"));
   if (!ta) { addElement("text", { text: "" }); ta = $("#elements textarea"); }
   const start = ta.selectionStart ?? ta.value.length;
   const end = ta.selectionEnd ?? ta.value.length;
@@ -159,36 +167,124 @@ function schedulePreview() {
   previewTimer = setTimeout(preview, 180);
 }
 
-async function preview() {
-  const spec = labelSpec();
-  try { localStorage.setItem(STORE, JSON.stringify(spec)); } catch (_) { /* storage may be unavailable */ }
+function isList() { return $("input[name=mode]:checked").value === "list"; }
+
+function listRequest() {
+  if (!isList()) return null;
+  return { text: $("#list_text").value, lines: Number($("#list_lines").value), split: $("#list_split").value,
+    same_length: $("#list_same").checked };
+}
+
+function saveList() {
   try {
-    const cutting = $("#cutting").checked;
-    const r = await api("/api/preview", {
-      label: spec, copies: Number($("#copies").value) || 1, margin: $("#margin").value,
-      cutting, cut_chain: $("#cut_chain").checked,
-    });
-    const tape = $("#tape");
-    tape.style.width = `${r.length_mm * MM_PX}px`;
-    tape.style.height = `${spec.tape_mm * MM_PX}px`;
-    $("#design").src = "data:image/png;base64," + r.design;
-    const band = $("#band");
-    const scale = (spec.tape_mm * MM_PX) / r.tape_px;
-    band.style.top = `${r.band[0] * scale}px`;
-    band.style.height = `${(r.band[1] - r.band[0]) * scale}px`;
-    $("#raster").src = "data:image/png;base64," + r.raster;
-    $("#raster-cap").textContent = `Bitmap sent to the printer: ${r.raster_size[0]} × ${r.raster_size[1]} dots`;
-    $("#tape-meta").textContent =
-      `${spec.tape_mm} mm tape, ${r.length_mm.toFixed(1)} mm long, printable band ${r.printable_mm} mm`;
-    $("#warnings").textContent = r.warnings.join(" ");
-    renderStrip(r.tape, "data:image/png;base64," + r.design, spec.tape_mm);
-    if (r.model) $("#len-hint").textContent = `${r.model.min_length_mm}–${r.model.max_length_mm} mm`;
-  } catch (e) {
-    $("#warnings").textContent = e.message;
+    localStorage.setItem(LIST_STORE, JSON.stringify({ mode: isList() ? "list" : "single", ...listRequest() ?? {
+      text: $("#list_text").value, lines: Number($("#list_lines").value), split: $("#list_split").value,
+      same_length: $("#list_same").checked } }));
+  } catch (_) { /* storage may be unavailable */ }
+}
+
+function loadList() {
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem(LIST_STORE) || "null"); } catch (_) { v = null; }
+  if (!v) return;
+  if (v.text !== undefined) $("#list_text").value = v.text;
+  if (v.lines) $("#list_lines").value = v.lines;
+  if (v.split) $("#list_split").value = v.split;
+  $("#list_same").checked = v.same_length !== false;
+  $(`input[name=mode][value=${v.mode === "list" ? "list" : "single"}]`).checked = true;
+}
+
+/* In list mode the first text box is the template: its text is replaced by each entry. */
+function syncMode() {
+  const list = isList();
+  $("#list-panel").hidden = !list;
+  $("#list-lines-row").hidden = $("#list_split").value !== "lines";
+  $("#copies-label").textContent = list ? "Copies of each" : "Copies";
+  $$("#elements > li").forEach((li) => {
+    li.classList.remove("templated");
+    $(".tpl-note", li)?.remove();
+    const ta = $("textarea", li);
+    if (ta) ta.disabled = false;
+  });
+  const first = $("#elements > li[data-type=text]");
+  if (list && first) {
+    first.classList.add("templated");
+    $("textarea", first).disabled = true;
+    const note = document.createElement("p");
+    note.className = "tpl-note hint";
+    note.textContent = "Style for every label in the list. The text comes from the list above.";
+    $(".el-head", first).after(note);
   }
 }
 
-function renderStrip(t, designSrc, tapeMm) {
+async function preview() {
+  syncMode();
+  const spec = labelSpec();
+  try { localStorage.setItem(STORE, JSON.stringify(spec)); } catch (_) { /* storage may be unavailable */ }
+  saveList();
+  try {
+    const cutting = $("#cutting").checked;
+    const r = await api("/api/preview", {
+      label: spec, list: listRequest(), copies: Number($("#copies").value) || 1, margin: $("#margin").value,
+      cutting, cut_chain: $("#cut_chain").checked,
+    });
+    items = r.items;
+    if (heroIndex >= items.length) heroIndex = 0;
+    const scale = (spec.tape_mm * MM_PX) / r.tape_px;
+    const band = $("#band");
+    band.style.top = `${r.band[0] * scale}px`;
+    band.style.height = `${(r.band[1] - r.band[0]) * scale}px`;
+    renderStrip(r.tape, spec.tape_mm);
+    showHero(spec.tape_mm);
+    showRaster(r);
+    $("#warnings").textContent = r.warnings.join(" ");
+    const n = r.tape.labels;
+    if (!jobTimer) $("#btn-print").textContent = n === 1 ? "Print label" : `Print ${n} labels`;
+    if (r.is_list) {
+      const d = r.tape.designs;
+      $("#list-count").textContent = `${d} ${d === 1 ? "label" : "labels"}` +
+        (r.tape.copies > 1 ? `, ${r.tape.copies} copies of each (${n} in all)` : "") +
+        `, ${items[0].length_mm.toFixed(0)} mm long${$("#list_same").checked || d === 1 ? "" : " (first)"}.`;
+    }
+    if (r.model) $("#len-hint").textContent = `${r.model.min_length_mm}–${r.model.max_length_mm} mm`;
+  } catch (e) {
+    $("#warnings").textContent = e.message;
+    if (isList()) $("#list-count").textContent = "";
+  }
+}
+
+function showHero(tapeMm = Number($("#tape_mm").value)) {
+  const it = items[heroIndex];
+  if (!it) return;
+  const tape = $("#tape");
+  tape.style.width = `${it.length_mm * MM_PX}px`;
+  tape.style.height = `${tapeMm * MM_PX}px`;
+  $("#design").src = "data:image/png;base64," + it.design;
+  $("#design").alt = it.text ? `Label preview: ${it.text.replace(/\n/g, " / ")}` : "Label preview";
+  const many = items.length > 1;
+  $("#hero-nav").hidden = !many;
+  $("#hero-pos").textContent = many ? `Label ${heroIndex + 1} of ${items.length}` : "";
+  $("#hero-prev").disabled = heroIndex === 0;
+  $("#hero-next").disabled = heroIndex >= items.length - 1;
+  $("#tape-meta").textContent =
+    `${tapeMm} mm tape, ${it.length_mm.toFixed(1)} mm long, printable band ${printableMm(tapeMm)} mm`;
+  $$("#strip .seg-label").forEach((d) => d.classList.toggle("current", many && Number(d.dataset.item) === heroIndex));
+}
+
+function printableMm(tapeMm) { return { 12: 10, 9: 7.5, 6: 5, 3.5: 2 }[tapeMm] ?? tapeMm; }
+
+/* The bitmap at a whole-number zoom, so every printer dot is the same size on screen. */
+function showRaster(r) {
+  const img = $("#raster");
+  img.src = "data:image/png;base64," + r.raster;
+  const [w, h] = r.raster_size;
+  const zoom = Math.max(1, Math.floor(256 / h));
+  img.style.width = h * zoom > 256 ? "" : `${w * zoom}px`;
+  img.style.height = h * zoom > 256 ? "" : `${h * zoom}px`;
+  $("#raster-cap").textContent = `Bitmap sent to the printer${items.length > 1 ? " (label 1)" : ""}: ${w} × ${h} dots`;
+}
+
+function renderStrip(t, tapeMm) {
   const strip = $("#strip");
   const avail = Math.max(320, strip.parentElement.clientWidth - 8);
   const px = Math.max(2.5, Math.min(6, avail / t.total_mm));
@@ -200,12 +296,19 @@ function renderStrip(t, designSrc, tapeMm) {
     d.style.width = `${seg.mm * px}px`;
     d.style.height = h;
     if (seg.kind === "label") {
+      const it = items[seg.item ?? 0] || items[0];
       const img = document.createElement("img");
-      img.src = designSrc; img.alt = "";
+      img.src = "data:image/png;base64," + it.printed; img.alt = "";
       d.appendChild(img);
       const n = document.createElement("span");
-      n.className = "seg-copy"; n.textContent = t.copies > 1 ? `Copy ${seg.copy}` : `${seg.mm.toFixed(0)} mm`;
+      n.className = "seg-copy";
+      n.textContent = t.designs > 1 ? `${seg.n}` : t.copies > 1 ? `Copy ${seg.copy}` : `${seg.mm.toFixed(0)} mm`;
       d.appendChild(n);
+      if (t.designs > 1) {
+        d.dataset.item = seg.item;
+        d.title = `Label ${seg.n}: ${(it.text || "").replace(/\n/g, " / ")}`;
+        d.onclick = () => { heroIndex = seg.item; showHero(); };
+      }
     } else {
       const cap = document.createElement("span");
       cap.className = "seg-cap";
@@ -229,13 +332,14 @@ function renderStrip(t, designSrc, tapeMm) {
     li.textContent = CUT_TEXT[c.how](c, t);
     steps.appendChild(li);
   });
-  const labels = t.copies === 1 ? "1 label" : `${t.copies} labels`;
+  const labels = t.labels === 1 ? "1 label" : `${t.labels} labels`;
   const pieces = t.margin === "chain" && !t.cut_chain ? ", joined as one strip" : "";
   $("#strip-summary").textContent =
     `${labels}${pieces}: ${t.total_mm.toFixed(0)} mm of tape, ${t.waste_mm.toFixed(0)} mm of it thrown away, ` +
     `${t.cut_count} ${t.cut_count === 1 ? "cut" : "cuts"}. ` +
     (t.confirmed ? "Matches a test print on a TH110." : "Predicted from the TH110 manual.");
   $("#strip-warn").textContent = t.warnings.join(" ");
+  $("#strip-tip").hidden = !(t.labels > 1 && !t.cutting && (t.margin === "medium" || t.margin === "narrow"));
   $("#cut-chain-row").hidden = t.margin !== "chain";
 }
 
@@ -243,7 +347,7 @@ function renderStrip(t, designSrc, tapeMm) {
 
 function setConnected(state) {
   connected = !!(state && state.connected);
-  $("#btn-print").disabled = !connected;
+  $("#btn-print").disabled = !connected || !!jobTimer;
   $("#btn-feed").disabled = !connected;
   $("#btn-refresh").disabled = !connected;
   const cut = $("#cutting");
@@ -331,6 +435,46 @@ async function busy(button, label, fn) {
   }
 }
 
+/* ---------- printing ---------- */
+
+async function startPrint() {
+  const btn = $("#btn-print");
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Printing…";
+  $("#btn-stop").hidden = false;
+  $("#btn-stop").disabled = false;
+  message("");
+  jobTimer = setInterval(pollJob, 700);
+  try {
+    const { result, warnings } = await api("/api/print", {
+      label: labelSpec(), list: listRequest(), copies: Number($("#copies").value) || 1,
+      density: $("#density").value || null,
+    });
+    const word = (n) => `${n} ${n === 1 ? "label" : "labels"}`;
+    message((result.stopped ? `Stopped after ${result.labels} of ${word(result.total)}.`
+      : `Printed ${word(result.labels)} (${result.bytes} bytes sent).`) +
+      (warnings.length ? " " + warnings.join(" ") : ""));
+    refreshState();
+  } catch (e) { message(`Print failed: ${e.message}`, true); }
+  finally {
+    clearInterval(jobTimer); jobTimer = null;
+    $("#btn-stop").hidden = true;
+    btn.textContent = label;
+    btn.disabled = !connected;
+  }
+}
+
+async function pollJob() {
+  try {
+    const { job } = await api("/api/job");
+    if (!job.running || !job.current) return;
+    const text = job.text ? `: ${job.text.replace(/\n/g, " / ")}` : "";
+    const cut = $("#cutting").checked && job.current > 1 ? " Cut when the printer asks, then press Enter on it." : "";
+    if (!$("#btn-stop").disabled) message(`Printing label ${job.current} of ${job.total}${text}.${cut}`);
+  } catch (_) { /* ignore */ }
+}
+
 /* ---------- log ---------- */
 
 async function pollLog() {
@@ -366,9 +510,12 @@ async function init() {
     (saved.elements || []).forEach((e) => addElement(e.type, e));
   }
   if (!$("#elements").children.length) addElement("text", { text: "LVG/KIT/DCK LTS\nLVG RM RCT" });
+  loadList();
+  if (!$("#list_text").value) $("#list_text").value = "KITCHEN\nCOUNTER {duplex}\nDINING\nLIGHTS\nGARAGE\nDOOR";
+  syncMode();
 
   document.addEventListener("input", (e) => { if (e.target.closest(".editor")) schedulePreview(); });
-  document.addEventListener("focusin", (e) => { if (e.target.matches("#elements textarea")) lastText = e.target; });
+  document.addEventListener("focusin", (e) => { if (e.target.matches("#elements textarea, #list_text")) lastText = e.target; });
   loadSymbols();
   document.addEventListener("change", (e) => { if (e.target.closest(".editor")) schedulePreview(); });
   $$("[data-add]").forEach((b) => b.onclick = () => {
@@ -420,18 +567,16 @@ async function init() {
     } catch (e) { message(e.message, true); }
   });
 
-  $("#btn-print").onclick = () => busy($("#btn-print"), "Printing…", async () => {
-    message("");
-    try {
-      const copies = Number($("#copies").value) || 1;
-      const { result, warnings } = await api("/api/print", {
-        label: labelSpec(), copies, density: $("#density").value || null,
-      });
-      message(`Printed ${copies} ${copies === 1 ? "label" : "labels"} (${result.bytes} bytes sent).` +
-        (warnings.length ? " " + warnings.join(" ") : ""));
-      refreshState();
-    } catch (e) { message(`Print failed: ${e.message}`, true); }
-  });
+  $("#btn-print").onclick = startPrint;
+  $("#btn-stop").onclick = async () => {
+    $("#btn-stop").disabled = true;
+    try { await api("/api/print/stop", {}); message("Stopping after the label that is printing now…"); }
+    catch (e) { message(e.message, true); }
+  };
+  $$("input[name=mode]").forEach((r) => r.addEventListener("change", () => { heroIndex = 0; syncMode(); }));
+  $("#list_split").addEventListener("change", syncMode);
+  $("#hero-prev").onclick = () => { if (heroIndex > 0) { heroIndex--; showHero(); } };
+  $("#hero-next").onclick = () => { if (heroIndex < items.length - 1) { heroIndex++; showHero(); } };
   $("#cutting").onchange = async (ev) => {
     const box = ev.target;
     schedulePreview();
