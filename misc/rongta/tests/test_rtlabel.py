@@ -427,7 +427,9 @@ def test_list_print_with_mock(tmp_path):
 def test_scan_tells_classic_from_le(monkeypatch):
     from rtlabel import transport as T
     outputs = {
-        ("devices",): "Device 05:03:00:0E:A9:3A TH110\nDevice 85:03:00:0E:A9:3A TH110\n",
+        ("devices",): "Device 05:03:00:0E:A9:3A TH110-A93A\nDevice 85:03:00:0E:A9:3A TH110-A93A\n"
+                      "Device 85:03:00:0E:A9:3B TH110-A93B-BLE\n",
+        ("info", "85:03:00:0E:A9:3B"): "\tPaired: no\n\tAddressType: public\n",
         ("info", "05:03:00:0E:A9:3A"): "\tPaired: yes\n\tAddressType: public\n"
                                        "\tUUID: Serial Port               (00001101-0000-1000-8000-00805f9b34fb)\n",
         ("info", "85:03:00:0E:A9:3A"): "\tPaired: no\n\tAddressType: public\n"
@@ -444,3 +446,4 @@ def test_scan_tells_classic_from_le(monkeypatch):
     devs = {d["address"]: d for d in asyncio.run(T.scan(0.1))}
     assert devs["05:03:00:0E:A9:3A"]["transport"] == "rfcomm" and devs["05:03:00:0E:A9:3A"]["paired"]
     assert devs["85:03:00:0E:A9:3A"]["transport"] == "ble" and not devs["85:03:00:0E:A9:3A"]["paired"]
+    assert devs["85:03:00:0E:A9:3B"]["transport"] == "ble"          # by its "-BLE" name alone

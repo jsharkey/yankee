@@ -315,7 +315,10 @@ async def scan(timeout: float = 6.0) -> list[dict]:
             # BlueZ lists every device it has seen, classic and LE. Only a classic device with the
             # Serial Port profile can be reached over RFCOMM; an LE-only address (dual-mode
             # printers advertise a second one) is for the BLE transport.
-            le_only = (BLE_SERVICE in uuids or info.get("address_type") == "random") and SPP_UUID not in uuids
+            le_only = SPP_UUID not in uuids and (
+                BLE_SERVICE in uuids or info.get("address_type") == "random"
+                or entry.get("transport") == "ble"                       # seen advertising over LE
+                or (name or entry.get("name") or "").upper().endswith(("-BLE", "_BLE", " BLE")))
             entry.update({"name": entry.get("name") or name,
                           "transport": "ble" if le_only else "rfcomm",
                           "paired": info.get("paired", False),

@@ -55,6 +55,10 @@ Bluetooth settings first.
 | Linux | Bluetooth (Linux, classic) / `-t rfcomm` | the MAC address, channel 1 |
 | macOS | Serial port / `-t serial` | `/dev/cu.TH110-XXXX` (appears after pairing) |
 | Windows | Serial port / `-t serial` | the *outgoing* COM port the pairing created (Bluetooth settings → More Bluetooth options → COM Ports) |
+| Any (experimental) | Bluetooth LE / `-t ble` | the `TH110-XXXX-BLE` device's address; no pairing needed |
+
+The TH110 shows up twice: `TH110-XXXX` is the classic connection (needs pairing) and
+`TH110-XXXX-BLE` is Bluetooth LE, which needs no pairing but hasn't been tested for printing yet.
 
 ## First test with a printer
 
