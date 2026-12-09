@@ -36,6 +36,9 @@ class MockPrinter:
         self.density: Optional[bytes] = None
         self.cutting = 0               # TH110 default: OFF
         self.chain_margin = False      # simulate the device's Label margin = Chain
+        self.cut_seconds = 0.0         # with cutting on: how long "you" take to cut and press Enter
+        self.cut_until = 0.0           # busy (05 20 = 2) until then
+        self.jams = 0                  # labels sent while the printer waited for a cut
         self._img: Optional[dict] = None
 
     @staticmethod
@@ -85,10 +88,16 @@ class MockPrinter:
                 return self.reply(c, data=b"\x00")
             self.cutting = f.data[0] if f.data else self.cutting
             return self.reply(c, data=b"\x01")
+        if c == Cmd.ENABLE_PRINT_STATE:
+            busy = self._img is not None or time.time() < self.cut_until
+            return self.reply(c, data=bytes([2 if busy else 1]))
         if c == Cmd.SET_HEAT_DENSITY:
             self.density = f.data
             return self.reply(c, ok=True)
         if c == Cmd.IMAGE_START:
+            if time.time() < self.cut_until:
+                self.jams += 1
+                log.warning("label sent while waiting for the cut: a real printer jams here")
             self._img = {"tree": None, "rows": bytearray(), "row_bytes": None, "t": time.time()}
             return b""
         if c == Cmd.IMAGE_TREE and self._img is not None:
@@ -107,6 +116,8 @@ class MockPrinter:
 
     def _finish(self) -> None:
         img, self._img = self._img, None
+        if self.cutting:
+            self.cut_until = time.time() + self.cut_seconds
         rb = img["row_bytes"] or (self.head_dots // 8)
         raster = bytes(img["rows"])
         entry = {"width": rb * 8, "height": len(raster) // rb, "raster": raster}
@@ -145,12 +156,15 @@ def main() -> None:
     ap.add_argument("--head-dots", type=int, default=96)
     ap.add_argument("--max-frame", type=int, default=2050)
     ap.add_argument("--model", default="TH110")
+    ap.add_argument("--cut-seconds", type=float, default=5.0,
+                    help="with cutting on, stay busy this long after each label (you cutting)")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
     async def run():
         m = MockPrinter(sn=f"{a.model}MOCK0001", head_dots=a.head_dots, max_frame=a.max_frame,
                         out_dir=a.out, model=a.model)
+        m.cut_seconds = a.cut_seconds
         srv = await m.serve(a.host, a.port)
         log.info("mock printer listening on %s:%d, prints go to %s", a.host, a.port, a.out)
         async with srv:

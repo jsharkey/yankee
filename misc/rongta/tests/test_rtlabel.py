@@ -356,7 +356,8 @@ def test_version_endpoint_and_page():
 
 def test_split_entries():
     from rtlabel.bulk import split_entries
-    assert split_entries("A\nB\nC\n\nD\nE", 2) == ["A\nB", "C\nD", "E"]
+    assert split_entries("foo\n\nbar\nbaz\n", 2) == ["foo\n", "bar\nbaz"]
+    assert split_entries("A\nB\nC\n\nD\nE\n\n", 2) == ["A\nB", "C\n", "D\nE"]
     assert split_entries("A\nB\nC", 1) == ["A", "B", "C"]
     assert split_entries("A\nB\n\n\nC\n", 2, "blank") == ["A\nB", "C"]
     assert split_entries("  \n", 2) == []
@@ -451,3 +452,44 @@ def test_scan_tells_classic_from_le(monkeypatch):
     assert devs["05:03:00:0E:A9:3A"]["transport"] == "rfcomm" and devs["05:03:00:0E:A9:3A"]["paired"]
     assert devs["85:03:00:0E:A9:3A"]["transport"] == "ble" and not devs["85:03:00:0E:A9:3A"]["paired"]
     assert devs["85:03:00:0E:A9:3B"]["transport"] == "ble"          # by its "-BLE" name alone
+
+
+def test_list_waits_for_cut(tmp_path):
+    """With cutting on the printer stays busy (05 20 = 2) until you cut; the next label must wait."""
+    from rtlabel.bulk import render_list
+
+    async def run():
+        mock = MockPrinter(out_dir=tmp_path)
+        mock.cutting, mock.cut_seconds = 1, 1.2
+        server = await mock.serve("127.0.0.1", 0)
+        p = Printer(TcpTransport("127.0.0.1", server.sockets[0].getsockname()[1]))
+        p.ready_poll = 0.1
+        await p.connect(timeout=3)
+        rs = render_list({"tape_mm": 12, "elements": [{"type": "text", "font": "labelmaker"}]}, ["A", "B", "C"])
+        waits = []
+        res = await p.print_rasters([(r.raster_bytes(), r.width, r.height) for r in rs], waiting=waits.append)
+        await p.disconnect()
+        server.close()
+        return mock, res, waits
+
+    mock, res, waits = asyncio.run(run())
+    assert res["labels"] == 3 and len(mock.prints) == 3
+    assert mock.jams == 0
+    assert waits.count(True) == 2 and waits.count(False) == 2
+
+
+def test_empty_line_keeps_its_place():
+    """'FOO\n' puts FOO on the top line of a two-line label, not centred."""
+    from rtlabel.render import render_label
+    spec = {"tape_mm": 12, "elements": [{"type": "text", "font": "labelmaker", "bold": True}]}
+
+    def ink_rows(text):
+        d = render_label({**spec, "elements": [{**spec["elements"][0], "text": text}]}).printed
+        rows = [y for y in range(d.height) if min(d.crop((0, y, d.width, y + 1)).tobytes()) == 0]
+        return rows[0], rows[-1]
+
+    top2, bottom2 = ink_rows("FOO\nBAR")
+    top1, bottom1 = ink_rows("FOO\n")
+    low_t, low_b = ink_rows("\nBAR")
+    assert abs(top1 - top2) <= 1 and bottom1 < (top2 + bottom2) / 2     # FOO on the first line
+    assert abs(low_b - bottom2) <= 1 and low_t > (top2 + bottom2) / 2   # BAR on the second line

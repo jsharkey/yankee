@@ -52,11 +52,12 @@ user manual for everything except a single copy with cutting off.
 - [ ] **List with cutting on.** Turn cutting on, then
       `printf 'KITCHEN\nLIGHTS\nBATH\nFAN\nGARAGE\nDOOR\n' | rtlabel print -a <MAC> --list - --log list-cut.json`
       Expect three labels; after each one the printer stops and asks you to cut, and the next
-      label starts only after you push the lever and press Enter. Watch whether the tool waits
-      for you (it waits while the printer reports *printing*, up to 10 minutes per label) or
-      sends the next label straight away.
-      Send: the log (it shows how long the *printing* status stays set during the cut prompt)
-      and a photo of the labels.
+      label starts only after you push the lever and press Enter. 0.8.0 jammed on the second
+      label (it sent the next label during the cut prompt). Since 0.8.4 the tool waits like the
+      app does, polling `05 20` until the printer stops answering 2 (busy); the terminal says
+      "waiting: push the cutter lever…" meanwhile.
+      Send: the log (the `05 20` replies show the busy values during the cut prompt) and a
+      photo of the labels.
 - [ ] **List with cutting off.** Same command with cutting off. Expect each label to get its
       own 24 mm feed and dotted mark. Send: photo.
 - [ ] **Stop after this label** in the web UI ends the run after the label that is printing.

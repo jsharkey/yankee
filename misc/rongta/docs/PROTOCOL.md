@@ -127,6 +127,18 @@ Other print-engine settings the app can read: `05 1C` feed-back length (`05 1B` 
 `05 26` canvas shift (`05 27` set), `05 28` print mode (`05 29` set; the TH110 print screen
 always sends 0, which selects the image-processing style), `05 23` silent print mode.
 
+### Waiting between labels: `05 20`
+
+Before **every** label (copies included) the app's print loop (`PrintEntryActivity.print` →
+`recheckPrinterStatus`) sends `05 20` (`RT_TP_GET_ENABLE_PRINT_STATE`, "ask whether the printer
+is busy before printing") every 2 s, up to 180 times, until the reply is no longer busy. The
+native decoder turns the reply's first data byte into `printerBusyState`, and the app treats
+`"2"` as busy. With Cutting on, the printer presumably reports busy while it waits for you to
+cut and press Enter. A list printed without this wait jammed on the second label (the next job
+arrived while the printer was waiting for the cut), so `Printer.print_rasters` polls `05 20`
+before each label. The `printing` bit of `printStatus` is not enough: it clears when the head
+stops, before the cut.
+
 `printStatus` bits: 0 cover open, 1 out of paper, 2 jam, 3 overheating, 4 no cartridge,
 5 high voltage, 6 low voltage, 7 printing, 8 cutter, 9 font memory, 10 PSRAM,
 11 paper not learned, 12 about to shut down, 13 shutting down, 14 black-mark error,

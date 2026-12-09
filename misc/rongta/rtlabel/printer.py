@@ -285,13 +285,16 @@ class Printer:
                             density: Optional[tuple[int, Optional[int]]] = None,
                             feed_dots: int = 0, wait: bool = True, timeout: float = 60.0,
                             progress: Optional[Callable[[int, int, int], None]] = None,
-                            stop: Optional[Callable[[], bool]] = None) -> dict:
+                            stop: Optional[Callable[[], bool]] = None,
+                            waiting: Optional[Callable[[bool], None]] = None) -> dict:
         """Print several labels in order, ``copies`` of each, one job per label (like the app).
 
         Between jobs it waits until the printer is no longer printing (up to ``timeout`` s),
-        which with Cutting on includes the pause for you to cut. ``progress(n, total, index)``
-        is called before each job; ``stop()`` returning true ends the run after the current
-        label."""
+        and before each job it asks the printer whether it is ready (``05 20``, as the app does),
+        which with Cutting on stays "busy" until you have cut and pressed Enter. Sending the
+        next label while the printer waits for the cut jams the tape. ``progress(n, total,
+        index)`` is called before each job; ``waiting(True/False)`` around waits for the
+        printer; ``stop()`` returning true ends the run after the current label."""
         if not self.connected:
             raise PrinterError("not connected")
         if self.status_bits & 0x3:
@@ -311,6 +314,10 @@ class Printer:
             if k and self.status_bits & BLOCKING_STATUS:
                 raise PrinterError("printer stopped: " + ", ".join(P.decode_status_bits(self.status_bits)) +
                                    f" ({sent} of {len(order)} labels printed)")
+            if wait:
+                await self.wait_ready(timeout, waiting=waiting, stop=stop)
+                if stop and stop():
+                    break
             if progress:
                 progress(k + 1, len(order), i)
             await self.send(jobs[i])
@@ -326,6 +333,39 @@ class Printer:
         return {"frames": sum(len(framed[i]) for i in order[:sent]), "labels": sent, "total": len(order), "bytes": total_bytes, "copies": copies,
                 "stopped": sent < len(order), "seconds": round(time.time() - t0, 2),
                 "status": P.decode_status_bits(self.status_bits)}
+
+    async def busy_state(self) -> Optional[int]:
+        """``05 20``: 2 means busy (printing, or waiting for you to cut). None if unsupported."""
+        try:
+            return self._flag(await self.request(Cmd.ENABLE_PRINT_STATE, timeout=4.0), "printerBusyState")
+        except PrinterError:
+            return None
+
+    ready_poll = 2.0   # seconds between 05 20 polls (the app's interval)
+
+    async def wait_ready(self, timeout: float = 600.0, poll: Optional[float] = None,
+                         waiting: Optional[Callable[[bool], None]] = None,
+                         stop: Optional[Callable[[], bool]] = None) -> bool:
+        """Wait until the printer says it can take the next label (the app polls every 2 s,
+        up to 180 times). Returns False if it stayed busy or doesn't answer."""
+        deadline = time.time() + timeout
+        flagged = False
+        try:
+            while True:
+                state = await self.busy_state()
+                if state is None:
+                    return False          # firmware without 05 20: rely on PRINT_STATUS
+                if state != 2:
+                    return True
+                if not flagged and waiting:
+                    waiting(True)
+                    flagged = True
+                if time.time() >= deadline or (stop and stop()) or not self.connected:
+                    return False
+                await asyncio.sleep(self.ready_poll if poll is None else poll)
+        finally:
+            if flagged and waiting:
+                waiting(False)
 
     async def _wait_idle(self, timeout: float) -> None:
         """Poll PRINT_STATUS until the 'printing' bit (0x80) clears.

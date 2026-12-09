@@ -162,6 +162,8 @@ RAW_REPLIES = {
     0x0510: lambda d: {"paperType": d[0], "raw": d.hex(" ")} if d else None,    # 00 = continuous
     0x051C: lambda d: {"feedbackLength": int.from_bytes(d[:2], "little")} if len(d) >= 2 else None,
     0x0517: lambda d: {"totalMileage": int.from_bytes(d[:4], "little")} if len(d) >= 4 else None,
+    # RT_TP_GET_ENABLE_PRINT_STATE: the app asks before every label and waits while it is 2 (busy)
+    0x0520: lambda d: {"printerBusyState": d[0]} if d else None,
 }
 
 #: Replies that carry a bare ASCII string

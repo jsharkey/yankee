@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rtlabel"
-version = "0.8.3"
+version = "0.8.4"
 description = "Open-source web UI and Python driver for Rongta TH110 / TM95 / TD210 Bluetooth label makers"
 readme = "README.md"
 license = { text = "MIT" }

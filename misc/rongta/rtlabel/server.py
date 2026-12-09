@@ -239,23 +239,28 @@ async def post_print(request: Request):
     copies = max(1, int(b.get("copies", 1) or 1))
     texts = entries or [None]
     hub.stop_requested = False
-    hub.job = {"running": True, "done": 0, "total": len(renders) * copies, "text": None, "error": None,
+    hub.job = {"running": True, "waiting": False, "current": 0, "done": 0, "total": len(renders) * copies, "text": None, "error": None,
                "started": time.time()}
 
     def progress(n: int, total: int, index: int) -> None:
         hub.job.update(done=n - 1, current=n, total=total, text=texts[index])
 
-    # Lists wait up to 10 minutes per label: with Cutting on, the printer waits for you to cut.
-    timeout = 600.0 if entries else 60.0
+    # Wait up to 10 minutes per label: with Cutting on, the printer waits for you to cut.
+    timeout = 600.0
+
+    def waiting(on: bool) -> None:
+        hub.job["waiting"] = on
     try:
         async with hub.lock:
             result = await printer.print_rasters([(x.raster_bytes(), x.width, x.height) for x in renders],
                                                  copies=copies, density=parse_density(b.get("density")),
                                                  feed_dots=int(float(b.get("feed_mm", 0)) * 8), timeout=timeout,
-                                                 progress=progress, stop=lambda: hub.stop_requested)
-        hub.job.update(running=False, done=result["labels"], current=None, stopped=result["stopped"])
+                                                 progress=progress, stop=lambda: hub.stop_requested,
+                                                 waiting=waiting)
+        hub.job.update(running=False, waiting=False, done=result["labels"], current=None,
+                       stopped=result["stopped"])
     except Exception as e:
-        hub.job.update(running=False, error=str(e), current=None)
+        hub.job.update(running=False, waiting=False, error=str(e), current=None)
         raise
     warnings = list(dict.fromkeys(w for x in renders for w in x.warnings))
     return ok(result=result, warnings=warnings)

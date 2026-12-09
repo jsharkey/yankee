@@ -98,7 +98,9 @@ async def _print_spec(a, p, spec, copies=1, entries=None):
 
     res = await p.print_rasters([(r.raster_bytes(), r.width, r.height) for r in renders], copies,
                                 P.DENSITY_PRESETS.get(a.density) if a.density else None,
-                                timeout=600.0 if entries else 60.0, progress=progress)
+                                timeout=600.0, progress=progress,
+                                waiting=lambda on: on and print("waiting: push the cutter lever, then press Enter "
+                                                                "on the printer", flush=True))
     print(json.dumps(res))
     return res
 
@@ -154,6 +156,8 @@ def main(argv=None) -> None:
     m.add_argument("--out", default="mock-prints")
     m.add_argument("--max-frame", type=int, default=2050, help="pBuffLength to report (TH110: 2050)")
     m.add_argument("--model", default="TH110")
+    m.add_argument("--cut-seconds", type=float, default=5.0,
+                   help="with cutting on, stay busy this long after each label (you cutting)")
 
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO, format="%(levelname)s %(message)s")
@@ -220,7 +224,7 @@ def main(argv=None) -> None:
             asyncio.run(_run_with_printer(a, lambda p: _print_spec(a, p, spec, a.copies, entries)))
     elif a.cmd == "mock":
         sys.argv = ["rtlabel-mock", "--port", str(a.port), "--out", a.out,
-                    "--max-frame", str(a.max_frame), "--model", a.model]
+                    "--max-frame", str(a.max_frame), "--model", a.model, "--cut-seconds", str(a.cut_seconds)]
         from .mock import main as mock_main
         mock_main()
 

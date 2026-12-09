@@ -468,10 +468,15 @@ async function startPrint() {
 async function pollJob() {
   try {
     const { job } = await api("/api/job");
-    if (!job.running || !job.current) return;
-    const text = job.text ? `: ${job.text.replace(/\n/g, " / ")}` : "";
-    const cut = $("#cutting").checked && job.current > 1 ? " Cut when the printer asks, then press Enter on it." : "";
-    if (!$("#btn-stop").disabled) message(`Printing label ${job.current} of ${job.total}${text}.${cut}`);
+    if (!job.running || $("#btn-stop").disabled) return;
+    if (job.waiting) {
+      message(job.current
+        ? `Label ${job.current} of ${job.total} is done. Push the cutter lever, then press Enter on the printer.`
+        : "The printer is busy. If it is asking you to cut, push the cutter lever, then press Enter on it.");
+    } else if (job.current) {
+      const text = job.text ? `: ${job.text.replace(/\n/g, " / ")}` : "";
+      message(`Printing label ${job.current} of ${job.total}${text}.`);
+    }
   } catch (_) { /* ignore */ }
 }
 

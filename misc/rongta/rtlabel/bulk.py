@@ -20,8 +20,8 @@ SPLITS = ("lines", "blank")
 def split_entries(text: str, lines_per_label: int = 2, split: str = "lines") -> list[str]:
     """Split ``text`` into label texts.
 
-    ``split="lines"``: every ``lines_per_label`` non-empty lines make one label (blank lines
-    are ignored). ``split="blank"``: labels are separated by blank lines, and each keeps its
+    ``split="lines"``: every ``lines_per_label`` lines make one label. An empty line is a
+    line too (it stays empty on the label); only trailing newlines at the end are dropped. ``split="blank"``: labels are separated by blank lines, and each keeps its
     own line breaks."""
     text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
     if split not in SPLITS:
@@ -37,7 +37,10 @@ def split_entries(text: str, lines_per_label: int = 2, split: str = "lines") -> 
             blocks.append("\n".join(cur))
         return blocks
     n = max(1, int(lines_per_label or 1))
-    lines = [ln.rstrip() for ln in text.split("\n") if ln.strip()]
+    text = text.rstrip("\n")
+    if not text.strip():
+        return []
+    lines = [ln.rstrip() for ln in text.split("\n")]       # empty lines are kept as empty lines
     return ["\n".join(lines[i:i + n]) for i in range(0, len(lines), n)]
 
 

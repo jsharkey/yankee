@@ -159,8 +159,13 @@ def _draw_block(text: str, font, tracking: int, gap: float, align: str, stroke: 
             else:
                 d.text((x, base), it, font=font, fill=0, anchor="ls", stroke_width=stroke, stroke_fill=0)
             x += adv(it) + tracking
+    # Crop to the ink sideways, but keep every line's place vertically (from the first line's cap
+    # top to the last baseline), so an empty first or last line still takes up its line.
+    top, bottom = pad, pad + cap + pitch * (len(lines) - 1)
     box = ImageOps.invert(img).getbbox()
-    return img.crop(box) if box else Image.new("L", (1, 1), 255)
+    if not box:
+        return Image.new("L", (1, bottom - top), 255)
+    return img.crop((box[0], min(box[1], top), box[2], max(box[3], bottom)))
 
 
 def render_text(el: dict, height: int, max_width: Optional[int]) -> Image.Image:

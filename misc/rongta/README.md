@@ -47,9 +47,18 @@ See [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ## Connect the printer
 
-These printers use Bluetooth Classic (SPP). Turn the printer on. On Linux there's nothing to pair:
-connect straight to the printer's classic address. On macOS and Windows, pair it once in the
-system Bluetooth settings, which creates the serial port to use.
+These printers use Bluetooth Classic (SPP). Turn the printer on. On Linux you can connect straight
+to the printer's classic address; on macOS and Windows, pair it once in the system Bluetooth
+settings, which creates the serial port to use.
+
+**Pairing prompt on every Connect (Linux):** connecting without pairing makes Linux pair on the fly,
+and the desktop asks you to confirm a code each time because the key isn't kept. Pair once and
+trust it, and the prompts stop:
+
+```bash
+bluetoothctl pair 05:03:00:0E:A9:3A     # confirm the code once (use your printer's classic address)
+bluetoothctl trust 05:03:00:0E:A9:3A
+```
 
 | OS | Connection | Address |
 |----|-----------|---------|
@@ -83,7 +92,9 @@ then **Connect**. Labels are 30–300 mm long, the same limits the official app 
 ## Printing a list of labels
 
 Switch the editor from **One label** to **List of labels** and type or paste your entries, one per
-line. Every 2 lines become one label by default (change **Lines per label**), or choose
+line. Every 2 lines become one label by default (change **Lines per label**). An empty line counts
+as a line, so `FOO`, an empty line, then `BAR` and `BAZ` gives `FOO` on the top line of the first
+label and `BAR`/`BAZ` on the second. Or choose
 **At blank lines** to separate labels with an empty line and give each its own number of lines.
 Symbols like `{duplex}` work in the list too.
 
@@ -96,9 +107,9 @@ preview, or click a label on the printed tape, to check each one.
 Turn on **Cut after each label** before printing. The printer then stops after each label and
 asks you to cut: push the cutter lever, press Enter on the printer, and the next label follows.
 Only one 24 mm piece of feed tape is wasted for the whole list. **Stop after this label** ends the
-run early. **Copies of each** prints every entry that many times before moving to the next. This
-stop-and-cut behaviour comes from the TH110 manual and hasn't been tried with a list on a real
-printer yet; it's on the [hardware validation](docs/HARDWARE_VALIDATION.md) checklist.
+run early. **Copies of each** prints every entry that many times before moving to the next. Before
+each label the tool asks the printer whether it is ready, as the official app does, so it waits
+while you cut; the web UI tells you when it is waiting.
 
 From the command line:
 
