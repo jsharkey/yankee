@@ -346,6 +346,7 @@ jobs:
   # - source: foo/a
   #   target: baz/foo/a
   #   host: backup@remotehost
+  #   port: 2222                       # optional: ssh on a non-standard port
   #   send_flags: [-w]                 # raw send of an encrypted dataset
 ```
 
@@ -544,7 +545,11 @@ Choices made while writing the code, on top of the design above:
 - **ssh:** `BatchMode=yes`, `ConnectTimeout=20`, `ServerAliveInterval=30` and `ServerAliveCountMax=4`, so
   a dead connection is noticed within about two minutes instead of hanging. `Compression` follows
   `ssh_compression`.
-- **Extra config keys:** `ssh` (path), `retry_waits`, `ssh_options`, `remote_zfs`, `warn_size`. See
+- **Extra config keys:** `ssh` (path), `retry_waits`, `ssh_options`, `remote_zfs`, `warn_size`, and
+  `port` (added 2026-12-10). `port` is the remote host's ssh port, passed as `-p`. It can go in
+  `defaults:` or on a job; unset means ssh's own default (22, or whatever `~/.ssh/config` says). Setting
+  both `port` and `-p` in `ssh_options` is a config error. The hold tag doesn't include the port, so
+  changing a job's port later leaves its holds working. See
   `snapsync.example.yaml`.
 - **Config safety:** dataset and host names must start with a letter or digit (so they can't pass as an
   option), send flags are limited to `-c -L -e -w`, a local target can't overlap its source, and no two

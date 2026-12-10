@@ -246,6 +246,42 @@ class TestConfig(unittest.TestCase):
                 target: bar/a
             """, "more than one job")
 
+    def test_port(self):
+        cfg = self.load("""
+            defaults:
+              port: 2200
+            jobs:
+              - source: foo/a
+                target: baz/a
+                host: backup@remotehost
+              - source: foo/b
+                target: baz/b
+                host: backup@remotehost
+                port: 2222
+            """)
+        self.assertEqual([j.port for j in cfg.jobs], [2200, 2222])
+        self.assertEqual(cfg.jobs[1].hold_tag, "snapsync_backup_remotehost_baz_b")
+
+    def test_bad_port(self):
+        for port in ('"2222"', "0", "70000", "true"):
+            self.assertBad("""
+                jobs:
+                  - source: foo/a
+                    target: baz/a
+                    host: backup@remotehost
+                    port: %s
+                """ % port, "port number")
+
+    def test_port_twice(self):
+        self.assertBad("""
+            jobs:
+              - source: foo/a
+                target: baz/a
+                host: backup@remotehost
+                port: 2222
+                ssh_options: ["-p", "2223"]
+            """, "not both")
+
     def test_no_jobs(self):
         self.assertBad("zfs: /sbin/zfs\n", "jobs")
 
@@ -667,6 +703,22 @@ class TestRemote(RemoteTest):
             by_job[ds].add(opt)
         self.assertEqual(by_job, {"foo/test": {"Compression=yes"},
                                   "foo/b": {"Compression=no"}})
+
+    def test_custom_port(self):
+        self.write_config(jobs=[{"source": "foo/test", "target": "baz/foo/test",
+                                 "host": "backup@remotehost", "port": 2222}])
+        self.assertEqual(self.run_snapsync(), 0, self.out)
+        self.assertIn("20261210", self.snaps("baz/foo/test"))
+        for argv in self.state()["ssh_calls"]:
+            dash = argv.index("--")
+            self.assertEqual(argv[argv.index("-p") + 1], "2222")
+            self.assertLess(argv.index("-p"), dash)  # an ssh option, not part of the command
+            self.assertEqual(argv[dash + 1], "backup@remotehost")
+
+    def test_no_port_by_default(self):
+        self.assertEqual(self.run_snapsync(), 0, self.out)
+        for argv in self.state()["ssh_calls"]:
+            self.assertNotIn("-p", argv[:argv.index("--")])
 
     def test_ssh_compression_default_can_be_changed(self):
         self.write_config(defaults={"ssh_compression": True},

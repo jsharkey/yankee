@@ -64,6 +64,7 @@ JOB_SETTINGS = {
     "retry_waits": [30, 120],
     "ssh_compression": False,  # per job; only matters for jobs with a host
     "ssh_options": [],
+    "port": None,  # ssh port on the remote host; None means ssh's default (22, or ~/.ssh/config)
     "remote_zfs": None,  # zfs path on the remote host; defaults to the top-level `zfs`
     "warn_size": None,  # warn when a send's estimate is bigger than this, e.g. "50G"
 }
@@ -231,6 +232,9 @@ def _check_setting(where, key, value):
     elif key == "ssh_options":
         need(isinstance(value, list) and all(isinstance(o, str) for o in value),
              "a list of strings")
+    elif key == "port":
+        need(value is None or (isinstance(value, int) and not isinstance(value, bool)
+                               and 1 <= value <= 65535), "a port number from 1 to 65535")
     elif key == "remote_zfs":
         need(value is None or (isinstance(value, str) and value), "a path")
     elif key == "warn_size":
@@ -304,6 +308,9 @@ def load_config(path):
         for k in JOB_SETTINGS:
             if k in raw_job:
                 settings[k] = _check_setting(where, k, raw_job[k])
+        if settings["port"] is not None and "-p" in settings["ssh_options"]:
+            raise ConfigError("%s: set the port with either port: or -p in ssh_options, not both"
+                              % where)
         cfg.jobs.append(Job(source, target, host, settings))
     return cfg
 
@@ -356,6 +363,8 @@ class Side:
             self.ssh_argv = [cfg.ssh, "-o", "BatchMode=yes", "-o", "ConnectTimeout=20",
                              "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=4",
                              "-o", "Compression=%s" % ("yes" if job.ssh_compression else "no")]
+            if job.port is not None:
+                self.ssh_argv += ["-p", str(job.port)]
             self.ssh_argv += list(job.ssh_options) + ["--", self.host]
 
     @property

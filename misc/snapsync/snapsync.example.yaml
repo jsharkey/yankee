@@ -18,6 +18,7 @@ defaults:
   retries: 3                  # tries per transfer, counting the first
   retry_waits: [30, 120]      # seconds to wait before each retry
   ssh_compression: false      # ssh's own compression; set per job, only used with a host
+  # port: 22                 # ssh port on remote hosts; unset means ssh's own default
   ssh_options: []             # extra ssh arguments, e.g. ["-i", "/root/.ssh/backup_key"]
   # warn_size: 50G            # warn when one send's estimate is bigger than this
   # remote_zfs: /usr/sbin/zfs # zfs path on remote hosts, if different from `zfs`
@@ -35,3 +36,4 @@ jobs:
   # - source: foo/b                    # already-compressed data on the LAN: leave it off
   #   target: baz/foo/b
   #   host: backup@remotehost
+  #   port: 2222                       # ssh listening on a non-standard port
