@@ -17,14 +17,14 @@
 #   COP and BTU sensors are unavailable while it is off, so the BTU totals
 #   and daily meter only accumulate during heating.
 
-# Defrost handling (binary_sensor.<unit>_defrost):
-#   The fitted equations come from steady-state ratings with no defrost. During
-#   defrost the unit draws a burst of power (reversed cycle) while delivering
-#   ~0 heat indoors, so the equations would read it as high output at low COP.
-#   Defrost comes straight from the indoor unit: on while
-#   sensor.parents_bedroom_mitsu_n_bed_sub_mode reports "DEFROST" (see mitsu.yaml),
-#   held on for 3 more minutes to cover recovery. While on: COP is unknown and
-#   BTUs are 0. The kWh still counts, so the daily COP below includes the penalty.
+# Sub-mode gating (binary_sensor.<unit>_sub_mode_normal):
+#   The fitted equations come from steady-state ratings. In other sub-modes
+#   (DEFROST, PREHEAT, STANDBY, ...) the unit's power draw doesn't map to indoor
+#   heat output, e.g. defrost draws a burst of power while delivering ~0 heat.
+#   So COP/BTUs are only calculated while
+#   sensor.parents_bedroom_mitsu_n_bed_sub_mode reports "NORMAL" (see mitsu.yaml),
+#   starting as soon as it does. Otherwise COP is unknown and BTUs are 0. The kWh
+#   still counts, so the daily COP below includes those losses.
 #
 # Rolling effective COP (sensor.<unit>_cop_2h): same ratio over the last 2 hours,
 #   from the change in the BTU and kWh totals. Responds within a couple of hours;
@@ -63,7 +63,7 @@ template:
             {% set t = t * 9 / 5 + 32 %}
           {% endif %}
           {% set t = [5, [t, 47] | min] | max %}
-          {% if p < 0.3 or is_state('binary_sensor.mitsubishi_defrost', 'on') %}
+          {% if p < 0.3 or not is_state('binary_sensor.mitsubishi_sub_mode_normal', 'on') %}
             {{ none }}
           {% else %}
             {{ (2.766 + 0.05073 * t - 0.2680 * p - 0.005380 * t * p) | round(2) }}
@@ -87,22 +87,20 @@ template:
             {% set t = t * 9 / 5 + 32 %}
           {% endif %}
           {% set t = [5, [t, 47] | min] | max %}
-          {% if p < 0.3 or is_state('binary_sensor.mitsubishi_defrost', 'on') %}
+          {% if p < 0.3 or not is_state('binary_sensor.mitsubishi_sub_mode_normal', 'on') %}
             0
           {% else %}
             {{ (p * (9941.4 + 147.07 * t - 1075.3 * p - 10.424 * t * p)) | round(0) | int }}
           {% endif %}
 
   - binary_sensor:
-      - name: "mitsubishi_defrost"
-        unique_id: mitsubishi_defrost
-        icon: mdi:snowflake-melt
-        delay_off:
-          minutes: 3
+      - name: "mitsubishi_sub_mode_normal"
+        unique_id: mitsubishi_sub_mode_normal
+        icon: mdi:heat-pump
         availability: >
           {{ has_value('sensor.parents_bedroom_mitsu_n_bed_sub_mode') }}
         state: >
-          {{ is_state('sensor.parents_bedroom_mitsu_n_bed_sub_mode', 'DEFROST') }}
+          {{ is_state('sensor.parents_bedroom_mitsu_n_bed_sub_mode', 'NORMAL') }}
 
   - sensor:
       - name: "mitsubishi_heating_power"
