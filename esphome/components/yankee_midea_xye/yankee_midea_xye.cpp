@@ -1,4 +1,4 @@
-#include "yankee_xye.h"
+#include "yankee_midea_xye.h"
 
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -6,9 +6,9 @@
 #include <cmath>
 #include <cstdio>
 
-namespace esphome::yankee_xye {
+namespace esphome::yankee_midea_xye {
 
-static const char *const TAG = "yankee_xye";
+static const char *const TAG = "yankee_midea_xye";
 
 // The master (us) uses node id 0; units answer with their own address in [4].
 static constexpr uint8_t MASTER_ID = 0x00;
@@ -108,13 +108,13 @@ static void pub(binary_sensor::BinarySensor *s, bool v) {
     s->publish_state(v);
 }
 
-void YankeeXye::setup() {
+void YankeeMideaXye::setup() {
   // Nothing to report until the first poll answers.
   for (auto &u : this->units_)
     pub(u.binaries[B_ONLINE], false);
 }
 
-void YankeeXye::dump_config() {
+void YankeeMideaXye::dump_config() {
   ESP_LOGCONFIG(TAG, "Midea XYE poller (read-only):");
   ESP_LOGCONFIG(TAG, "  Response timeout: %ums", (unsigned) this->response_timeout_);
   LOG_UPDATE_INTERVAL(this);
@@ -122,7 +122,7 @@ void YankeeXye::dump_config() {
     ESP_LOGCONFIG(TAG, "  Unit address: 0x%02X", u.address);
 }
 
-void YankeeXye::update() {
+void YankeeMideaXye::update() {
   if (this->busy_ || this->units_.empty()) {
     ESP_LOGW(TAG, "Previous poll still running; skipping");
     return;
@@ -131,13 +131,13 @@ void YankeeXye::update() {
   this->send_query_(0, CMD_QUERY);
 }
 
-void YankeeXye::drain_() {
+void YankeeMideaXye::drain_() {
   uint8_t b;
   while (this->available() > 0)
     this->read_byte(&b);
 }
 
-void YankeeXye::send_query_(size_t unit, uint8_t cmd) {
+void YankeeMideaXye::send_query_(size_t unit, uint8_t cmd) {
   uint8_t f[TX_LEN] = {0};
   f[0] = PREAMBLE;
   f[1] = cmd;
@@ -157,7 +157,7 @@ void YankeeXye::send_query_(size_t unit, uint8_t cmd) {
   this->set_timeout("xye_reply", this->response_timeout_, [this, unit, cmd]() { this->read_reply_(unit, cmd); });
 }
 
-const uint8_t *YankeeXye::find_frame_(const uint8_t *buf, size_t len, uint8_t cmd, uint8_t address) const {
+const uint8_t *YankeeMideaXye::find_frame_(const uint8_t *buf, size_t len, uint8_t cmd, uint8_t address) const {
   // Scan rather than assume the reply starts at byte 0: an auto-direction
   // RS-485 board can echo our own request back first.
   for (size_t i = 0; i + RX_LEN <= len; i++) {
@@ -175,7 +175,7 @@ const uint8_t *YankeeXye::find_frame_(const uint8_t *buf, size_t len, uint8_t cm
   return nullptr;
 }
 
-void YankeeXye::read_reply_(size_t unit, uint8_t cmd) {
+void YankeeMideaXye::read_reply_(size_t unit, uint8_t cmd) {
   XyeUnit &u = this->units_[unit];
   uint8_t buf[RX_LEN * 3];
   size_t len = 0;
@@ -206,7 +206,7 @@ void YankeeXye::read_reply_(size_t unit, uint8_t cmd) {
   this->next_(unit, cmd);
 }
 
-void YankeeXye::next_(size_t unit, uint8_t cmd) {
+void YankeeMideaXye::next_(size_t unit, uint8_t cmd) {
   // C0 then C4 for each unit; skip C4 if the unit didn't answer C0.
   if (cmd == CMD_QUERY && this->units_[unit].c0_ok) {
     this->set_timeout("xye_next", INTER_FRAME_GAP_MS, [this, unit]() { this->send_query_(unit, CMD_QUERY_EXTENDED); });
@@ -217,7 +217,7 @@ void YankeeXye::next_(size_t unit, uint8_t cmd) {
   }
 }
 
-void YankeeXye::parse_c0_(XyeUnit &u, const uint8_t *f) {
+void YankeeMideaXye::parse_c0_(XyeUnit &u, const uint8_t *f) {
   char text[24];
   mode_name(text, sizeof(text), f[8]);
   pub(u.texts[T_MODE], text);
@@ -239,7 +239,7 @@ void YankeeXye::parse_c0_(XyeUnit &u, const uint8_t *f) {
   pub(u.binaries[B_DEFROST], (prot & 0x0002) != 0);
 }
 
-void YankeeXye::parse_c4_(XyeUnit &u, const uint8_t *f) {
+void YankeeMideaXye::parse_c4_(XyeUnit &u, const uint8_t *f) {
   const uint8_t *d = f + 6;  // payload offsets below follow the reference docs
   pub(u.sensors[S_INDOOR_FAN_PWM], d[0]);
   pub(u.sensors[S_INDOOR_FAN_TACH], d[1]);
@@ -250,4 +250,4 @@ void YankeeXye::parse_c4_(XyeUnit &u, const uint8_t *f) {
   pub(u.sensors[S_STATIC_PRESSURE], d[18] & 0x0F);
 }
 
-}  // namespace esphome::yankee_xye
+}  // namespace esphome::yankee_midea_xye

@@ -35,8 +35,8 @@ CONF_SENSORS = "sensors"
 CONF_TEXT_SENSORS = "text_sensors"
 CONF_BINARY_SENSORS = "binary_sensors"
 
-yankee_xye_ns = cg.esphome_ns.namespace("yankee_xye")
-YankeeXye = yankee_xye_ns.class_("YankeeXye", cg.PollingComponent, uart.UARTDevice)
+yankee_midea_xye_ns = cg.esphome_ns.namespace("yankee_midea_xye")
+YankeeMideaXye = yankee_midea_xye_ns.class_("YankeeMideaXye", cg.PollingComponent, uart.UARTDevice)
 
 DIAG = ENTITY_CATEGORY_DIAGNOSTIC
 
@@ -62,7 +62,7 @@ def _raw(label, icon, measurement=True):
     )
 
 
-# Order must match SensorField in yankee_xye.h.
+# Order must match SensorField in yankee_midea_xye.h.
 SENSORS = [
     _temp("Setpoint"),
     _temp("Room Temperature"),  # C0 T1
@@ -82,7 +82,7 @@ SENSORS = [
     _raw("Comm Error Flags", "mdi:lan-disconnect", measurement=False),  # C0 CCM
 ]
 
-# Order must match TextField in yankee_xye.h.
+# Order must match TextField in yankee_midea_xye.h.
 TEXT_SENSORS = [
     dict(label="Mode", icon="mdi:thermostat"),
     dict(label="Fan", icon="mdi:fan"),
@@ -90,7 +90,7 @@ TEXT_SENSORS = [
     dict(label="Raw C4", icon="mdi:code-brackets", entity_category=DIAG),
 ]
 
-# Order must match BinaryField in yankee_xye.h.
+# Order must match BinaryField in yankee_midea_xye.h.
 BINARY_SENSORS = [
     dict(label="Online", device_class=DEVICE_CLASS_CONNECTIVITY, entity_category=DIAG),
     dict(label="Compressor", device_class=DEVICE_CLASS_RUNNING),
@@ -154,7 +154,7 @@ def _unique_addresses(units):
 CONFIG_SCHEMA = (
     cv.Schema(
         {
-            cv.GenerateID(): cv.declare_id(YankeeXye),
+            cv.GenerateID(): cv.declare_id(YankeeMideaXye),
             cv.Required(CONF_UNITS): cv.All(
                 cv.ensure_list(UNIT_SCHEMA), cv.Length(min=1), _unique_addresses
             ),
@@ -168,7 +168,7 @@ CONFIG_SCHEMA = (
 )
 
 FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
-    "yankee_xye", baud_rate=4800, data_bits=8, parity="NONE", stop_bits=1
+    "yankee_midea_xye", baud_rate=4800, data_bits=8, parity="NONE", stop_bits=1
 )
 
 

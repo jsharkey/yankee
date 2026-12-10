@@ -2,7 +2,7 @@
 #
 # Polls each unit with the C0/C4 query commands only (no control commands)
 # and publishes temperatures, mode, fan, compressor/defrost state, fault flags
-# and the raw reply frames. See esphome/components/yankee_xye.
+# and the raw reply frames. See esphome/components/yankee_midea_xye.
 #
 # Wiring: D1 mini -> auto-direction RS-485 board (no DE/RE pin needed)
 #   D1 (GPIO5) -> board TXD/DI
@@ -45,7 +45,7 @@ external_components:
   - source:
       type: local
       path: ../../esphome/components
-    components: [yankee_xye]
+    components: [yankee_midea_xye]
 
 uart:
   id: xye_bus
@@ -53,7 +53,7 @@ uart:
   rx_pin: GPIO4
   baud_rate: 4800
 
-yankee_xye:
+yankee_midea_xye:
   uart_id: xye_bus
   update_interval: 60s
   units:

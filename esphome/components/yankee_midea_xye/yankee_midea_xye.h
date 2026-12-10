@@ -10,7 +10,7 @@
 
 #include <vector>
 
-namespace esphome::yankee_xye {
+namespace esphome::yankee_midea_xye {
 
 // Orders must match SENSORS / TEXT_SENSORS / BINARY_SENSORS in __init__.py.
 enum SensorField : uint8_t {
@@ -48,7 +48,7 @@ struct XyeUnit {
   bool c0_ok{false};
 };
 
-class YankeeXye : public PollingComponent, public uart::UARTDevice {
+class YankeeMideaXye : public PollingComponent, public uart::UARTDevice {
  public:
   void setup() override;
   void update() override;
@@ -79,4 +79,4 @@ class YankeeXye : public PollingComponent, public uart::UARTDevice {
   bool busy_{false};
 };
 
-}  // namespace esphome::yankee_xye
+}  // namespace esphome::yankee_midea_xye
