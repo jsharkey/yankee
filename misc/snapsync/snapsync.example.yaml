@@ -1,0 +1,37 @@
+# snapsync config. Copy to /etc/snapsync/snapsync.yaml and adjust.
+# Everything except `jobs` is optional; the values shown are the defaults.
+# See DESIGN.md for what each setting does and why.
+
+zfs: /sbin/zfs                # one zfs path, used for every command
+ssh: /usr/bin/ssh
+lock: /run/snapsync.lock
+
+pushover:
+  # PUSHOVER_TOKEN=... and PUSHOVER_USER=... live in this file (mode 0600), never in git.
+  credentials: /etc/snapsync/pushover.env
+  notify_on: [failure, warning]
+
+defaults:
+  send_flags: [-c, -L, -e]    # allowed: -c -L -e -w (never -R or -p)
+  allow_full: false           # full send into a missing target only with this or --initial
+  intermediates: false        # true sends every snapshot in between (-I) instead of -i
+  retries: 3                  # tries per transfer, counting the first
+  retry_waits: [30, 120]      # seconds to wait before each retry
+  ssh_compression: false      # ssh's own compression; set per job, only used with a host
+  ssh_options: []             # extra ssh arguments, e.g. ["-i", "/root/.ssh/backup_key"]
+  # warn_size: 50G            # warn when one send's estimate is bigger than this
+  # remote_zfs: /usr/sbin/zfs # zfs path on remote hosts, if different from `zfs`
+
+jobs:
+  - source: foo/test
+    target: bar/foo/test        # local pool
+
+  # Remote targets. ssh compression is off unless a job turns it on: it helps
+  # compressible data on a slow (WAN) link, and slows a fast (LAN) link down.
+  # - source: foo/a                    # compressible data, over the WAN
+  #   target: baz/foo/a
+  #   host: backup@wanhost
+  #   ssh_compression: true
+  # - source: foo/b                    # already-compressed data on the LAN: leave it off
+  #   target: baz/foo/b
+  #   host: backup@remotehost
