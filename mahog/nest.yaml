@@ -62,6 +62,13 @@ sensor:
   - platform: homeassistant
     id: humid_from_ha
     entity_id: sensor.humid_main
+    filters:
+      # HA only pushes on change, so resample the latest value every 30s,
+      # then average the last 10 samples (~5min) to ride out brief spikes.
+      - heartbeat: 30s
+      - sliding_window_moving_average:
+          window_size: 10
+          send_every: 1
     on_raw_value:
       - lambda: |-
           if (!isnan(x)) {
