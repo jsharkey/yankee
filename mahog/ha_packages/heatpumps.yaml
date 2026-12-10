@@ -21,12 +21,10 @@
 #   The fitted equations come from steady-state ratings with no defrost. During
 #   defrost the unit draws a burst of power (reversed cycle) while delivering
 #   ~0 heat indoors, so the equations would read it as high output at low COP.
-#   Defrost is detected when, with outdoor temp below DEFROST_MAX_F:
-#     power >= DEFROST_MIN_KW  and  power > DEFROST_RATIO x median power (20 min)
+#   Defrost comes straight from the indoor unit: on while
+#   sensor.parents_bedroom_mitsu_n_bed_sub_mode reports "DEFROST" (see mitsu.yaml),
 #   held on for 3 more minutes to cover recovery. While on: COP is unknown and
 #   BTUs are 0. The kWh still counts, so the daily COP below includes the penalty.
-#   Tunables (in the defrost template): DEFROST_MIN_KW 1.5, DEFROST_RATIO 1.8,
-#   DEFROST_MAX_F 40.
 #
 # Rolling effective COP (sensor.<unit>_cop_2h): same ratio over the last 2 hours,
 #   from the change in the BTU and kWh totals. Responds within a couple of hours;
@@ -102,20 +100,9 @@ template:
         delay_off:
           minutes: 3
         availability: >
-          {{ has_value('sensor.emporia_monitor_mitsubishi_power') and has_value('sensor.mitsubishi_power_median')
-             and has_value('sensor.temp_outdoor') }}
+          {{ has_value('sensor.parents_bedroom_mitsu_n_bed_sub_mode') }}
         state: >
-          {% set min_kw = 1.5 %}
-          {% set ratio = 1.8 %}
-          {% set max_f = 40 %}
-          {% set k = 1000 if state_attr('sensor.emporia_monitor_mitsubishi_power', 'unit_of_measurement') == 'W' else 1 %}
-          {% set p = states('sensor.emporia_monitor_mitsubishi_power') | float(0) / k %}
-          {% set med = states('sensor.mitsubishi_power_median') | float(0) / k %}
-          {% set t = states('sensor.temp_outdoor') | float(99) %}
-          {% if state_attr('sensor.temp_outdoor', 'unit_of_measurement') in ['°C', 'C'] %}
-            {% set t = t * 9 / 5 + 32 %}
-          {% endif %}
-          {{ t < max_f and p >= min_kw and p > ratio * med }}
+          {{ is_state('sensor.parents_bedroom_mitsu_n_bed_sub_mode', 'DEFROST') }}
 
   - sensor:
       - name: "mitsubishi_heating_power"
@@ -163,14 +150,6 @@ sensor:
     round: 0
     max_sub_interval:
       minutes: 5
-  - platform: statistics
-    entity_id: sensor.emporia_monitor_mitsubishi_power
-    name: mitsubishi_power_median
-    unique_id: mitsubishi_power_median
-    state_characteristic: median
-    max_age:
-      minutes: 20
-    sampling_size: 2000
   - platform: integration
     source: sensor.mitsubishi_heating_power
     name: mitsubishi_kwh_total
