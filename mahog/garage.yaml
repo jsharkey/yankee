@@ -1,7 +1,22 @@
 
+# Each door is its own sub-device, reached through this controller, with a
+# garage cover as its main entity (unnamed, so it takes the door's name:
+# "Large Garage Door"). The opener has one button that toggles, so open and
+# close press it only when the door isn't already there. There is no stop: a
+# press while the door is still would start it. With one sensor per door
+# (open or not), the cover shows only open or closed, never opening/closing.
+
 esphome:
   name: garage
-  friendly_name: Garage Doors
+  friendly_name: Garage Door Opener
+  area: Garage
+  devices:
+    - id: large_door
+      name: Large Garage Door
+      relation: via
+    - id: small_door
+      name: Small Garage Door
+      relation: via
 
 esp8266:
   board: esp12e
@@ -19,35 +34,26 @@ switch:
     pin: GPIO14 # RY2
     id: relay_door_small
 
+# single: presses while a pulse is running are dropped, not queued, so a few
+# quick taps can't toggle a door several times.
 script:
   - id: script_door_large
-    mode: queued
+    mode: single
     then:
       - switch.turn_on: relay_door_large
       - delay: 0.5s
       - switch.turn_off: relay_door_large
   - id: script_door_small
-    mode: queued
+    mode: single
     then:
       - switch.turn_on: relay_door_small
       - delay: 0.5s
       - switch.turn_off: relay_door_small
 
-button:
-  - platform: template
-    name: Large Door Toggle
-    icon: mdi:garage
-    on_press:
-      - script.execute: script_door_large
-  - platform: template
-    name: Small Door Toggle
-    icon: mdi:garage
-    on_press:
-      - script.execute: script_door_small
-
+# On = open. Internal: the covers report each door's state.
 binary_sensor:
   - platform: gpio
-    device_class: garage_door
+    id: large_door_open
     pin:
       number: GPIO5
       mode:
@@ -55,10 +61,8 @@ binary_sensor:
         pullup: true
     filters:
       - delayed_on_off: 0.5s
-    name: Large Door Open
-    icon: mdi:garage-open
   - platform: gpio
-    device_class: garage_door
+    id: small_door_open
     pin:
       number: GPIO4
       mode:
@@ -66,5 +70,56 @@ binary_sensor:
         pullup: true
     filters:
       - delayed_on_off: 0.5s
-    name: Small Door Open
-    icon: mdi:garage-open
+
+cover:
+  - platform: template
+    device_id: large_door
+    name: None
+    device_class: garage
+    lambda: "return id(large_door_open).state ? COVER_OPEN : COVER_CLOSED;"
+    open_action:
+      - if:
+          condition:
+            binary_sensor.is_off: large_door_open
+          then:
+            - script.execute: script_door_large
+    close_action:
+      - if:
+          condition:
+            binary_sensor.is_on: large_door_open
+          then:
+            - script.execute: script_door_large
+  - platform: template
+    device_id: small_door
+    name: None
+    device_class: garage
+    lambda: "return id(small_door_open).state ? COVER_OPEN : COVER_CLOSED;"
+    open_action:
+      - if:
+          condition:
+            binary_sensor.is_off: small_door_open
+          then:
+            - script.execute: script_door_small
+    close_action:
+      - if:
+          condition:
+            binary_sensor.is_on: small_door_open
+          then:
+            - script.execute: script_door_small
+
+# A plain press whatever the door's state, as a fallback.
+button:
+  - platform: template
+    device_id: large_door
+    name: Toggle
+    icon: mdi:garage
+    entity_category: config
+    on_press:
+      - script.execute: script_door_large
+  - platform: template
+    device_id: small_door
+    name: Toggle
+    icon: mdi:garage
+    entity_category: config
+    on_press:
+      - script.execute: script_door_small
