@@ -8,10 +8,11 @@ substitutions:
 
 esphome:
   name: midea-ir-${zone}
-  # The climate is unnamed and takes this name, which is what the climate
-  # used to be called, so Home Assistant keeps the same climate entity
-  # (climate.midea_upstairs_bedrooms_ir).
-  friendly_name: Midea ${zone_friendly} (IR)
+  # The climate is unnamed and shows as the device; its entity ID is the one
+  # that name gives (climate.upstairs_bedrooms_heat_pump_ir). `area` is a
+  # suggestion Home Assistant applies when it first adds the device.
+  friendly_name: ${zone_friendly} Heat Pump (IR)
+  area: ${zone_friendly}
   on_boot:
     priority: -100
     then:

@@ -3,9 +3,11 @@
 
 esphome:
   name: midea-uart-${zone}
-  # The climate is unnamed and takes this name, which is what the climate
-  # used to be called, so Home Assistant keeps the same climate entity.
-  friendly_name: Midea ${zone_friendly} (UART)
+  # The climate is unnamed and shows as the device; its entity ID is the one
+  # that name gives (climate.upstairs_bedrooms_heat_pump_uart). `area` is a
+  # suggestion Home Assistant applies when it first adds the device.
+  friendly_name: ${zone_friendly} Heat Pump (UART)
+  area: ${zone_friendly}
 
 esp8266:
   board: esp01_1m

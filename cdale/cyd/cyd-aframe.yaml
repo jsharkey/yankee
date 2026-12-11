@@ -3,7 +3,7 @@ substitutions:
   zone_friendly: "A-Frame"
   zone_leave_hidden: true
 
-  zone_left: climate.midea_a_frame_ir
+  zone_left: climate.a_frame_heat_pump_ir
   zone_left_title: "A-Frame"
   zone_left_span: 2
   zone_left_hidden: false

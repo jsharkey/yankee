@@ -12,8 +12,9 @@
 # UART off the bus, and leaves USB serial free for logs.
 #
 # Each unit shows up in Home Assistant as its own device, named like its IR
-# controller ("Midea Upstairs Bedrooms (IR)" -> "Midea Upstairs Bedrooms
-# (XYE)"). "via" marks each unit as its own device reached through this ESP.
+# controller ("Upstairs Bedrooms Heat Pump (IR)" -> "... (XYE)") and placed in
+# the same area. "via" marks each unit as its own device reached through
+# this ESP.
 #
 # Give each unit its own address on the bus and set it below.
 
@@ -24,12 +25,19 @@ substitutions:
 esphome:
   name: midea-xye
   friendly_name: Midea XYE Bridge
+  areas:
+    - id: area_up_beds
+      name: Upstairs Bedrooms
+    - id: area_down_beds
+      name: Downstairs Bedrooms
   devices:
     - id: up_beds
-      name: Midea Upstairs Bedrooms (XYE)
+      name: Upstairs Bedrooms Heat Pump (XYE)
+      area_id: area_up_beds
       relation: via
     - id: down_beds
-      name: Midea Downstairs Bedrooms (XYE)
+      name: Downstairs Bedrooms Heat Pump (XYE)
+      area_id: area_down_beds
       relation: via
 
 esp8266:
