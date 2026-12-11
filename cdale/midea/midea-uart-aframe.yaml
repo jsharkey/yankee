@@ -1,5 +1,6 @@
 substitutions:
   zone: aframe
+  zone_friendly: "A-Frame"
 
 packages:
   midea: !include midea-uart.yaml

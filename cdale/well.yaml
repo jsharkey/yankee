@@ -1,6 +1,7 @@
 
 esphome:
   name: well
+  friendly_name: Well Pump
 
 esp8266:
   board: esp01_1m
@@ -27,7 +28,7 @@ binary_sensor:
 
 switch:
   - platform: gpio
-    name: "Well Power"
+    name: "Power"
     pin: GPIO15
     id: relay1
     restore_mode: RESTORE_DEFAULT_OFF

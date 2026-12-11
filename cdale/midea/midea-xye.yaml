@@ -11,10 +11,9 @@
 # Using software serial on D1/D2 keeps the boot ROM's output on the hardware
 # UART off the bus, and leaves USB serial free for logs.
 #
-# Each unit shows up in Home Assistant as its own device, named to match its
-# IR controller (midea-ir-up-beds -> midea-xye-up-beds), so entities land at
-# e.g. sensor.midea_xye_up_beds_room_temperature. "via" marks each unit as
-# its own device reached through this ESP.
+# Each unit shows up in Home Assistant as its own device, named like its IR
+# controller ("Midea Upstairs Bedrooms (IR)" -> "Midea Upstairs Bedrooms
+# (XYE)"). "via" marks each unit as its own device reached through this ESP.
 #
 # Give each unit its own address on the bus and set it below.
 
@@ -24,13 +23,13 @@ substitutions:
 
 esphome:
   name: midea-xye
-  friendly_name: midea-xye
+  friendly_name: Midea XYE Bridge
   devices:
     - id: up_beds
-      name: midea-xye-up-beds
+      name: Midea Upstairs Bedrooms (XYE)
       relation: via
     - id: down_beds
-      name: midea-xye-down-beds
+      name: Midea Downstairs Bedrooms (XYE)
       relation: via
 
 esp8266:

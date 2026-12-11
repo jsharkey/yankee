@@ -25,6 +25,7 @@
 
 esphome:
   name: sprinkler
+  friendly_name: Sprinkler Controller
 
 esp32:
   variant: esp32

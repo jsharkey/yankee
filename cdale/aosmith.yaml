@@ -13,6 +13,7 @@
 
 esphome:
   name: aosmith
+  friendly_name: Water Heater
   on_boot:
     then:
       - logger.log: "Applying from boot"
@@ -42,7 +43,7 @@ switch:
     id: relay_normal
   - platform: template
     id: switch_power
-    name: Water Heater Power
+    name: None
     icon: mdi:water-boiler
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF

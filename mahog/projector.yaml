@@ -1,7 +1,6 @@
 esphome:
   name: projector
   friendly_name: Projector
-  comment: Projector
 
 esp8266:
   board: esp01_1m
@@ -36,13 +35,13 @@ switch:
   - platform: epson_projector
     projector_id: projector
     power:
-      name: "Projector Power"
+      name: None
 
 binary_sensor:
   - platform: epson_projector
     projector_id: projector
     power_state:
-      name: "Projector Power State"
+      name: "Power State"
 
 sensor:
   - platform: epson_projector

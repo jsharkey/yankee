@@ -1,5 +1,6 @@
 substitutions:
   zone: up-loft
+  zone_friendly: "Upstairs Loft"
   vertical_vane_supported: "true"
   horizontal_vane_supported: "true"
 

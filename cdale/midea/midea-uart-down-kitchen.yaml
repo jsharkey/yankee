@@ -1,5 +1,6 @@
 substitutions:
   zone: down-kitchen
+  zone_friendly: "Downstairs Kitchen"
 
 packages:
   midea: !include midea-uart.yaml

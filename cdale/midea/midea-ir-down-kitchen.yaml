@@ -1,5 +1,6 @@
 substitutions:
   zone: down-kitchen
+  zone_friendly: "Downstairs Kitchen"
   vertical_vane_supported: "true"
   horizontal_vane_supported: "true"
 

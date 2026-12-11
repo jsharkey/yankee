@@ -1,6 +1,6 @@
 # Base for Midea units driven over IR. A zone file (midea-ir-<zone>.yaml)
-# sets `zone`, dashed like the file name, and the vane flags if the unit has
-# vanes, then includes this.
+# sets `zone`, dashed like the file name, `zone_friendly`, and the vane flags
+# if the unit has vanes, then includes this.
 
 substitutions:
   vertical_vane_supported: "false"
@@ -8,9 +8,10 @@ substitutions:
 
 esphome:
   name: midea-ir-${zone}
-  # Same as name, so Home Assistant's device and entity IDs follow it
-  # (climate.midea_ir_<zone>); also lets the climate go unnamed.
-  friendly_name: midea-ir-${zone}
+  # The climate is unnamed and takes this name, which is what the climate
+  # used to be called, so Home Assistant keeps the same climate entity
+  # (climate.midea_upstairs_bedrooms_ir).
+  friendly_name: Midea ${zone_friendly} (IR)
   on_boot:
     priority: -100
     then:

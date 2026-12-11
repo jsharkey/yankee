@@ -1,5 +1,6 @@
 substitutions:
   zone: down-beds
+  zone_friendly: "Downstairs Bedrooms"
 
 packages:
   midea: !include midea-ir.yaml

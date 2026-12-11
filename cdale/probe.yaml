@@ -1,6 +1,7 @@
 
 esphome:
   name: probe
+  friendly_name: Outdoor Probe
 
 esp8266:
   board: d1_mini
@@ -19,6 +20,6 @@ one_wire:
 
 sensor:
   - platform: dallas_temp
-    name: "Outdoor Probe Temperature"
+    name: "Temperature"
     id: outdoor_probe_temp
     update_interval: 60s

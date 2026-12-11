@@ -4,8 +4,7 @@
 
 esphome:
   name: cyd-${zone}
-  # Same as name, so Home Assistant's device and entity IDs follow it.
-  friendly_name: cyd-${zone}
+  friendly_name: ${zone_friendly} Thermostat Panel
 
 esp32:
   board: esp32dev

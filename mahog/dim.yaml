@@ -1,12 +1,11 @@
 
 # A zone file (dim-<zone>.yaml) sets `zone` (dashes, e.g. se-bed),
-# `zone_friendly` and `board`. friendly_name stays human-readable, since these
-# are lights people name out loud; entity IDs (light.dining_room_...) follow it.
+# `zone_friendly` and `board`. The light is the device's main entity, so it is
+# unnamed and shows as the device ("Dining Room Dimmer").
 
 esphome:
   name: dim-${zone}
-  friendly_name: $zone_friendly
-  comment: $zone_friendly
+  friendly_name: ${zone_friendly} Dimmer
 
 bk72xx:
   board: ${board}
@@ -25,7 +24,7 @@ tuya:
 light:
 - platform: tuya
   id: dimmer_switch
-  name: "Dimmer Switch"
+  name: None
   switch_datapoint: 1
   dimmer_datapoint: 2
   min_value_datapoint: 3

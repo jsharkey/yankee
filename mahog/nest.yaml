@@ -1,6 +1,9 @@
 
 esphome:
   name: nest
+  # The climate is the main entity and goes unnamed; this matches its old
+  # name, so Home Assistant keeps the same climate entity.
+  friendly_name: Main Thermostat
 
 esp32:
   variant: esp32
@@ -239,7 +242,7 @@ script:
 
 climate:
   - platform: thermostat
-    name: "Main Thermostat"
+    name: None
     id: nest
     sensor: temp_with_fallback
     humidity_sensor: humid_with_fallback

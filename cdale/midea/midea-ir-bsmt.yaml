@@ -1,5 +1,6 @@
 substitutions:
   zone: bsmt
+  zone_friendly: "Basement"
   vertical_vane_supported: "true"
   horizontal_vane_supported: "true"
 

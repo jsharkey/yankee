@@ -26,7 +26,7 @@
 # integrations and close the phone app.
 
 substitutions:
-  friendly_name: Xmas
+  friendly_name: Xmas Lights
   xmas_mac: "08:65:F0:41:5C:C3"
   string_leds: "100"        # LEDs the "static" (custom colour / off) command covers
   packet_size: "240"        # BLE packet size; the 504-byte custom/off command goes
@@ -344,7 +344,7 @@ output:
 # the light itself. gamma_correct 1.0 so HA's values map straight through.
 light:
   - platform: rgb
-    name: Lights
+    name: None
     id: xmas_light
     icon: mdi:string-lights
     red: xmas_red
@@ -395,7 +395,7 @@ time:
 
 binary_sensor:
   - platform: template
-    name: Xmas Connected
+    name: Connected
     device_class: connectivity
     entity_category: diagnostic
     lambda: return id(xmas_ble).connected();
@@ -404,6 +404,6 @@ sensor:
   - platform: ble_client
     type: rssi
     ble_client_id: xmas_ble
-    name: Xmas RSSI
+    name: RSSI
     entity_category: diagnostic
     update_interval: 60s

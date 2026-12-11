@@ -1,9 +1,7 @@
 
-substitutions:
-  friendly_name: Garage
-
 esphome:
   name: garage
+  friendly_name: Garage Doors
 
 esp8266:
   board: esp12e
@@ -37,12 +35,12 @@ script:
 
 button:
   - platform: template
-    name: Large Garage Toggle
+    name: Large Door Toggle
     icon: mdi:garage
     on_press:
       - script.execute: script_door_large
   - platform: template
-    name: Small Garage Toggle
+    name: Small Door Toggle
     icon: mdi:garage
     on_press:
       - script.execute: script_door_small
@@ -57,7 +55,7 @@ binary_sensor:
         pullup: true
     filters:
       - delayed_on_off: 0.5s
-    name: Large Garage Open
+    name: Large Door Open
     icon: mdi:garage-open
   - platform: gpio
     device_class: garage_door
@@ -68,5 +66,5 @@ binary_sensor:
         pullup: true
     filters:
       - delayed_on_off: 0.5s
-    name: Small Garage Open
+    name: Small Door Open
     icon: mdi:garage-open
