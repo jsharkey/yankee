@@ -4,12 +4,14 @@
 # YEL = TX
 # ORG = RX
 
+# A zone file (mitsu-<zone>.yaml) sets `zone` (dashes, e.g. n-bed) and
+# `remote_temp_sensor`. The climate is the device's main entity, so it takes
+# the device name (e.g. climate.mitsu_n_bed). Give it a friendly display name by
+# renaming the device in Home Assistant (keep the entity IDs when asked).
+
 esphome:
-  # Hostnames can't contain "_" (mDNS breaks), so the node name uses dashes:
-  # mitsu-n-bed. friendly_name keeps the old name, so Home Assistant's device
-  # and entity names (climate.mitsu_n_bed_...) stay exactly as they were.
-  name: mitsu-${ zone | replace('_', '-') }
-  friendly_name: mitsu_$zone
+  name: mitsu-${zone}
+  friendly_name: mitsu-${zone}
 
 esp8266:
   board: esp01_1m
@@ -33,8 +35,8 @@ external_components:
 
 climate:
   - platform: cn105
-    id: mitsu_$zone
-    name: "Mitsubishi $zone_friendly"
+    id: mitsu_climate
+    name: None
     update_interval: 2s
     remote_temperature_source:
       sensor_id: remote_temp
@@ -98,7 +100,7 @@ climate:
           if (!x.fan_mode.has_value() || *x.fan_mode != desired) {
             ESP_LOGD("mitsu", "changing fan mode to %s",
                       LOG_STR_ARG(climate_fan_mode_to_string(desired)));
-            auto call = id(mitsu_$zone).make_call();
+            auto call = id(mitsu_climate).make_call();
             call.set_fan_mode(desired);
             call.perform();
           }
@@ -108,29 +110,29 @@ script:
     mode: single
     then:
       - climate.control:
-          id: mitsu_$zone
+          id: mitsu_climate
           mode: "OFF"
       - delay: 5s
       - climate.control:
-          id: mitsu_$zone
+          id: mitsu_climate
           mode: "HEAT"
       - delay: 5s
       - climate.control:
-          id: mitsu_$zone
+          id: mitsu_climate
           fan_mode: "AUTO"
   - id: script_fan_only_auto
     mode: single
     then:
       - climate.control:
-          id: mitsu_$zone
+          id: mitsu_climate
           mode: "OFF"
       - delay: 5s
       - climate.control:
-          id: mitsu_$zone
+          id: mitsu_climate
           mode: "FAN_ONLY"
       - delay: 5s
       - climate.control:
-          id: mitsu_$zone
+          id: mitsu_climate
           fan_mode: "AUTO"
 
 sensor:
@@ -158,7 +160,7 @@ switch:
     on_state:
       - then:
           - lambda: |-
-              id(mitsu_$zone).publish_state();
+              id(mitsu_climate).publish_state();
   - platform: template
     id: fan_medium_when_cooling
     name: "Fan Medium when Cooling"
@@ -167,7 +169,7 @@ switch:
     on_state:
       - then:
           - lambda: |-
-              id(mitsu_$zone).publish_state();
+              id(mitsu_climate).publish_state();
   - platform: template
     id: fan_custom_stages
     name: "Fan Custom Stages"
@@ -176,7 +178,7 @@ switch:
     on_state:
       - then:
           - lambda: |-
-              id(mitsu_$zone).publish_state();
+              id(mitsu_climate).publish_state();
   - platform: template
     id: fan_ignored
     name: "Fan Ignored"
@@ -185,4 +187,4 @@ switch:
     on_state:
       - then:
           - lambda: |-
-              id(mitsu_$zone).publish_state();
+              id(mitsu_climate).publish_state();

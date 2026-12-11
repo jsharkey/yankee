@@ -1,7 +1,10 @@
 
+# A zone file (dim-<zone>.yaml) sets `zone` (dashes, e.g. se-bed),
+# `zone_friendly` and `board`. friendly_name stays human-readable, since these
+# are lights people name out loud; entity IDs (light.dining_room_...) follow it.
+
 esphome:
-  # Hostnames can't contain "_" (mDNS breaks), so the node name uses dashes.
-  name: dim-${ zone | replace('_', '-') }
+  name: dim-${zone}
   friendly_name: $zone_friendly
   comment: $zone_friendly
 
