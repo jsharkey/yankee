@@ -7,8 +7,9 @@
 # A zone file (mitsu-<zone>.yaml) sets `zone` (dashes, e.g. n-bed),
 # `zone_friendly` and `remote_temp_sensor`. The climate is the device's main
 # entity, so it is unnamed and takes the device name. That name matches what
-# the climate used to be called, so Home Assistant keeps the same entity
-# (climate.mitsu_n_bed_mitsubishi_north_bedroom).
+# the climate used to be called, so Home Assistant keeps the same entity. Its
+# entity ID is the one the device name gives (climate.mitsubishi_north_bedroom),
+# which ha_packages/heatpumps.yaml uses.
 
 esphome:
   name: mitsu-${zone}
@@ -154,7 +155,7 @@ sensor:
 switch:
   - platform: template
     id: fan_only_when_satisfied
-    name: "Fan Only when Satisfied"
+    name: "Fan Only When Satisfied"
     entity_category: config
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
@@ -164,7 +165,7 @@ switch:
               id(mitsu_climate).publish_state();
   - platform: template
     id: fan_medium_when_cooling
-    name: "Fan Medium when Cooling"
+    name: "Fan Medium When Cooling"
     entity_category: config
     restore_mode: RESTORE_DEFAULT_OFF
     optimistic: true

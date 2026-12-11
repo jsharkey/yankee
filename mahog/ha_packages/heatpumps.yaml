@@ -13,7 +13,7 @@
 # Power in W or kW, and temperature in °F or °C, are converted automatically.
 
 # Heating mode (binary_sensor.mitsubishi_heating_mode):
-#   on when climate.mitsu_n_bed_mitsubishi_north_bedroom is in "heat" mode.
+#   on when climate.mitsubishi_north_bedroom is in "heat" mode.
 #   COP and BTU sensors are unavailable while it is off, so the BTU totals
 #   and daily meter only accumulate during heating.
 
@@ -22,7 +22,7 @@
 #   (DEFROST, PREHEAT, STANDBY, ...) the unit's power draw doesn't map to indoor
 #   heat output, e.g. defrost draws a burst of power while delivering ~0 heat.
 #   So COP/BTUs are only calculated while
-#   sensor.parents_bedroom_mitsu_n_bed_sub_mode reports "NORMAL" (see mitsu.yaml),
+#   sensor.mitsubishi_north_bedroom_sub_mode reports "NORMAL" (see mitsu.yaml),
 #   starting as soon as it does. Otherwise COP is unknown and BTUs are 0. The kWh
 #   still counts, so the daily COP below includes those losses.
 #
@@ -41,9 +41,9 @@ template:
         unique_id: mitsubishi_heating_mode
         icon: mdi:sun-snowflake-variant
         availability: >
-          {{ has_value('climate.mitsu_n_bed_mitsubishi_north_bedroom') }}
+          {{ has_value('climate.mitsubishi_north_bedroom') }}
         state: >
-          {{ is_state('climate.mitsu_n_bed_mitsubishi_north_bedroom', 'heat') }}
+          {{ is_state('climate.mitsubishi_north_bedroom', 'heat') }}
 
   - sensor:
       - name: "mitsubishi_cop"
@@ -98,9 +98,9 @@ template:
         unique_id: mitsubishi_sub_mode_normal
         icon: mdi:heat-pump
         availability: >
-          {{ has_value('sensor.parents_bedroom_mitsu_n_bed_sub_mode') }}
+          {{ has_value('sensor.mitsubishi_north_bedroom_sub_mode') }}
         state: >
-          {{ is_state('sensor.parents_bedroom_mitsu_n_bed_sub_mode', 'NORMAL') }}
+          {{ is_state('sensor.mitsubishi_north_bedroom_sub_mode', 'NORMAL') }}
 
   - sensor:
       - name: "mitsubishi_heating_power"
