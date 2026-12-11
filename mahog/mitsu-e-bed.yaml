@@ -1,6 +1,7 @@
 
 substitutions:
   zone: e-bed
+  zone_friendly: "East Bedroom"
   remote_temp_sensor: sensor.tze200_a8sdabtg_ts0601_2_temperature
 
 packages:

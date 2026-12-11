@@ -13,7 +13,7 @@
 # Power in W or kW, and temperature in °F or °C, are converted automatically.
 
 # Heating mode (binary_sensor.mitsubishi_heating_mode):
-#   on when climate.parents_bedroom_mitsu_n_bed is in "heat" mode.
+#   on when climate.parents_bedroom_north_bedroom is in "heat" mode.
 #   COP and BTU sensors are unavailable while it is off, so the BTU totals
 #   and daily meter only accumulate during heating.
 
@@ -41,9 +41,9 @@ template:
         unique_id: mitsubishi_heating_mode
         icon: mdi:sun-snowflake-variant
         availability: >
-          {{ has_value('climate.parents_bedroom_mitsu_n_bed') }}
+          {{ has_value('climate.parents_bedroom_north_bedroom') }}
         state: >
-          {{ is_state('climate.parents_bedroom_mitsu_n_bed', 'heat') }}
+          {{ is_state('climate.parents_bedroom_north_bedroom', 'heat') }}
 
   - sensor:
       - name: "mitsubishi_cop"

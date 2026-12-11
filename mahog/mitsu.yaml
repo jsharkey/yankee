@@ -4,14 +4,14 @@
 # YEL = TX
 # ORG = RX
 
-# A zone file (mitsu-<zone>.yaml) sets `zone` (dashes, e.g. n-bed) and
-# `remote_temp_sensor`. The climate is the device's main entity, so it takes
-# the device name (e.g. climate.mitsu_n_bed). Give it a friendly display name by
-# renaming the device in Home Assistant (keep the entity IDs when asked).
+# A zone file (mitsu-<zone>.yaml) sets `zone` (dashes, e.g. n-bed),
+# `zone_friendly` and `remote_temp_sensor`. The climate is the device's main
+# entity, so it takes the device name ("North Bedroom").
 
 esphome:
   name: mitsu-${zone}
-  friendly_name: mitsu-${zone}
+  friendly_name: $zone_friendly
+  comment: $zone_friendly
 
 esp8266:
   board: esp01_1m
