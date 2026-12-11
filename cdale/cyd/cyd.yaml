@@ -82,7 +82,8 @@ light:
       then:
         - script.execute: backlight_idle
   - platform: rgb
-    name: RGB
+    name: Status LED
+    entity_category: config
     id: led
     red: led_red
     green: led_green

@@ -51,7 +51,7 @@ template:
           {# Sheddable loads in shed order: first entry is shed first #}
           {% set loads = [
             {'power': ['sensor.emporia_monitor_water_heater_power'], 'worst': 5700},
-            {'power': ['sensor.emporia_monitor_cabin_power', 'sensor.emporia_monitor_heat_pump_basement_power'], 'worst': 4000},
+            {'power': ['sensor.emporia_monitor_a_frame_power', 'sensor.emporia_monitor_heat_pump_basement_power'], 'worst': 4000},
           ] %}
           {% set eps = states('sensor.18kpv_eps_power') | float(0) %}
           {% set ns = namespace(cur=[], stage=0) %}

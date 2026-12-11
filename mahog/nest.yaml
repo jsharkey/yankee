@@ -152,27 +152,35 @@ binary_sensor:
       - component.update: humid_with_fallback
   - platform: switch
     name: "Heat Pump Output (OB)"
+    entity_category: diagnostic
     source_id: OB
   - platform: switch
     name: "Heat Low Output (W1)"
+    entity_category: diagnostic
     source_id: W1
   - platform: switch
     name: "Heat High Output (W2)"
+    entity_category: diagnostic
     source_id: W2
   - platform: switch
     name: "Cool Low Output (Y1)"
+    entity_category: diagnostic
     source_id: Y1
   - platform: switch
     name: "Cool High Output (Y2)"
+    entity_category: diagnostic
     source_id: Y2
   - platform: switch
     name: "Fan Output (G)"
+    entity_category: diagnostic
     source_id: G
   - platform: switch
     name: "Humidifier Output (HUM)"
+    entity_category: diagnostic
     source_id: HUM
   - platform: switch
     name: "Humidifier Requested (HUM)"
+    entity_category: diagnostic
     source_id: HUM_request
 
 switch:
@@ -206,7 +214,8 @@ switch:
       - script.execute: HUM_update
   - platform: template
     id: HUM_enable
-    name: "Humidifer Enabled (G)"
+    name: "Humidifier Enabled (HUM)"
+    entity_category: config
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
     on_state:

@@ -1,10 +1,10 @@
 substitutions:
   zone: aframe
-  zone_friendly: "Cabin"
+  zone_friendly: "A-Frame"
   zone_leave_hidden: true
 
   zone_left: climate.midea_aframe_ir
-  zone_left_title: "Cabin"
+  zone_left_title: "A-Frame"
   zone_left_span: 2
   zone_left_hidden: false
 

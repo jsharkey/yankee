@@ -48,6 +48,7 @@ sensor:
     projector_id: projector
     lamp_hours:
       name: "Lamp Hours"
+      entity_category: diagnostic
 
 # Force inclusion of base components required by the Epson integration
 number:

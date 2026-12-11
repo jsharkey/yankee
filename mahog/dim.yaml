@@ -40,12 +40,14 @@ number:
   - platform: tuya
     number_datapoint: 3
     name: Brightness Min
+    entity_category: config
     min_value: 10
     max_value: 1000
     step: 1
   - platform: tuya
     number_datapoint: 5
     name: Brightness Max
+    entity_category: config
     min_value: 700
     max_value: 1490
     step: 1
@@ -54,6 +56,7 @@ select:
   - platform: tuya
     enum_datapoint: 4
     name: Led Type
+    entity_category: config
     optimistic: true
     options:
       0: Led
@@ -62,6 +65,7 @@ select:
   - platform: tuya
     enum_datapoint: 101
     name: Switch LED Brightness
+    entity_category: config
     optimistic: true
     options:
       0: "Off"
@@ -70,6 +74,7 @@ select:
   - platform: tuya
     enum_datapoint: 102
     name:  On Control
+    entity_category: config
     optimistic: true
     options:
       0: Gradual

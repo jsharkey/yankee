@@ -49,7 +49,7 @@ sensor:
     pin: GPIO34
     update_interval: 15s
     device_class: "pressure"
-    unit_of_measurement: "PSI"
+    unit_of_measurement: "psi"
     accuracy_decimals: 2
     attenuation: auto
     filters:
