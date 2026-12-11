@@ -5,6 +5,8 @@
 esphome:
   name: cyd-${zone}
   friendly_name: ${zone_friendly} Thermostat Panel
+  # A suggestion Home Assistant applies when it first adds the device.
+  area: ${zone_friendly}
 
 esp32:
   board: esp32dev

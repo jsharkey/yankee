@@ -47,6 +47,9 @@ climate:
     remote_temperature_keepalive_interval: 20s
     compressor_frequency_sensor:
       name: Compressor Frequency
+      # All heads share one outdoor unit, so report its frequency even while
+      # this head is idle (cn105's recommendation for multi-head systems).
+      report_when_idle: true
       entity_category: diagnostic
     vertical_vane_select:
       name: Vertical Vane

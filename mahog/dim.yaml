@@ -6,6 +6,8 @@
 esphome:
   name: dim-${zone}
   friendly_name: ${zone_friendly} Dimmer
+  # A suggestion Home Assistant applies when it first adds the device.
+  area: ${zone_friendly}
 
 bk72xx:
   board: ${board}
