@@ -23,6 +23,22 @@ snapsync --dry-run
 
 Run the tests from this folder with `python3 -m unittest discover -s tests`.
 
+**Requirements:** Python 3.9 or newer (the tests pass on 3.9 through 3.13), OpenZFS, and optionally
+PyYAML. It runs on Linux and FreeBSD.
+
+**On TrueNAS** (CORE is FreeBSD, SCALE is Debian):
+- **Where to put it:** keep the script and config on a pool dataset, for example
+  `/mnt/tank/scripts/`. TrueNAS replaces its system files on every update, so anything copied into
+  `/usr/local` or `/etc` disappears.
+- **Scheduling:** schedule it in the web UI's Cron Jobs page, not with `crontab -e`, which also doesn't
+  survive updates. Run it as root, with the interpreter's full path so cron's `PATH` doesn't matter:
+  `/usr/local/bin/python3 /mnt/tank/scripts/snapsync.py -c /mnt/tank/scripts/snapsync.yaml` on CORE,
+  `/usr/bin/python3` on SCALE.
+- **PyYAML:** check whether it's there with `python3 -c "import yaml"`. If it isn't, don't try to
+  install packages on the appliance; write the config as JSON instead.
+- **Paths:** `zfs: /sbin/zfs` and `ssh: /usr/bin/ssh` (the defaults) are right on both. The default
+  lock, `/var/run/snapsync.lock`, exists on both too.
+
 ## Goal
 
 Back up a handful of chosen ZFS datasets to a second ZFS target, which is either another local pool or a
@@ -317,14 +333,15 @@ block to send it, and the receiving side compresses it again to store it.
 
 ## Configuration (YAML)
 
-The config is loaded with `yaml.safe_load`. This needs PyYAML (`apt install python3-yaml`), our only
-dependency. If you'd rather have no dependencies, Python 3.11+ ships `tomllib`, so TOML would work just
-as well.
+The config is loaded with `yaml.safe_load`. PyYAML (`apt install python3-yaml`) is the only dependency,
+and an optional one: without it, snapsync reads the config as JSON instead. JSON is a subset of YAML, so
+a JSON config works with or without PyYAML. That's handy on appliances where installing packages isn't
+an option.
 
 ```yaml
 # /etc/snapsync/snapsync.yaml
 zfs: /sbin/zfs            # one path, used everywhere
-lock: /run/snapsync.lock
+lock: /var/run/snapsync.lock
 
 pushover:
   # The token and user key live in a separate 0600 file, never in this YAML or in git.

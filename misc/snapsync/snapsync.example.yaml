@@ -4,7 +4,7 @@
 
 zfs: /sbin/zfs                # one zfs path, used for every command
 ssh: /usr/bin/ssh
-lock: /run/snapsync.lock
+lock: /var/run/snapsync.lock
 
 pushover:
   # PUSHOVER_TOKEN=... and PUSHOVER_USER=... live in this file (mode 0600), never in git.

@@ -195,7 +195,7 @@ class Config:
     def __init__(self):
         self.zfs = "/sbin/zfs"
         self.ssh = "/usr/bin/ssh"
-        self.lock = "/run/snapsync.lock"
+        self.lock = "/var/run/snapsync.lock"  # /run doesn't exist on FreeBSD
         self.pushover_credentials = None
         self.notify_on = ["failure", "warning"]
         self.jobs = []
@@ -242,16 +242,33 @@ def _check_setting(where, key, value):
     return value
 
 
-def load_config(path):
-    if yaml is None:
-        raise ConfigError("PyYAML is not installed (apt install python3-yaml)")
+def read_config_file(path):
+    """Parse the config as YAML, or as JSON when PyYAML isn't installed.
+
+    JSON is a subset of YAML, so a JSON config works either way. That keeps snapsync usable on
+    appliances where installing packages isn't an option.
+    """
     try:
         with open(path) as f:
-            raw = yaml.safe_load(f)
+            text = f.read()
     except OSError as e:
         raise ConfigError("cannot read %s: %s" % (path, e))
-    except yaml.YAMLError as e:
-        raise ConfigError("cannot parse %s: %s" % (path, e))
+    if yaml is not None:
+        try:
+            return yaml.safe_load(text)
+        except yaml.YAMLError as e:
+            raise ConfigError("cannot parse %s: %s" % (path, e))
+    try:
+        return json.loads(text)
+    except ValueError as e:
+        raise ConfigError(
+            "PyYAML is not installed, so the config must be JSON, and %s isn't valid JSON (%s). "
+            "Install PyYAML (apt install python3-yaml) or write the config as JSON."
+            % (path, e))
+
+
+def load_config(path):
+    raw = read_config_file(path)
     if raw is None:
         raw = {}
     _check_keys("config", raw, TOP_KEYS)

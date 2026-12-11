@@ -282,6 +282,26 @@ class TestConfig(unittest.TestCase):
                 ssh_options: ["-p", "2223"]
             """, "not both")
 
+    def test_json_config_without_pyyaml(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            f.write('{"jobs": [{"source": "foo/a", "target": "bar/a", "port": 2222}]}')
+        self.addCleanup(os.unlink, f.name)
+        with mock.patch.object(snapsync, "yaml", None):
+            cfg = snapsync.load_config(f.name)
+        self.assertEqual(cfg.jobs[0].target, "bar/a")
+
+    def test_yaml_config_without_pyyaml_says_why(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
+            f.write("jobs:\n  - source: foo/a\n    target: bar/a\n")
+        self.addCleanup(os.unlink, f.name)
+        with mock.patch.object(snapsync, "yaml", None):
+            with self.assertRaises(snapsync.ConfigError) as cm:
+                snapsync.load_config(f.name)
+        self.assertIn("PyYAML is not installed", str(cm.exception))
+
+    def test_default_lock_path(self):
+        self.assertEqual(snapsync.Config().lock, "/var/run/snapsync.lock")
+
     def test_no_jobs(self):
         self.assertBad("zfs: /sbin/zfs\n", "jobs")
 
