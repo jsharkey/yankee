@@ -26,6 +26,13 @@
 esphome:
   name: sprinkler
   friendly_name: Sprinkler Controller
+  on_boot:
+    priority: -100
+    then:
+      # Let the limit switches settle (2s filters), then report where the
+      # main valve actually is.
+      - delay: 5s
+      - script.execute: main_valve_publish
 
 esp32:
   variant: esp32
@@ -68,8 +75,12 @@ binary_sensor:
         pullup: true
     id: valve_open
     name: "Main Valve Open"
+    entity_category: diagnostic
     filters:
       - delayed_on_off: 2s
+    on_press:
+      - script.stop: main_valve_travel_timeout
+      - script.execute: main_valve_publish
   - platform: gpio
     pin:
       number: GPIO18
@@ -78,8 +89,12 @@ binary_sensor:
         pullup: true
     id: valve_closed
     name: "Main Valve Closed"
+    entity_category: diagnostic
     filters:
       - delayed_on_off: 2s
+    on_press:
+      - script.stop: main_valve_travel_timeout
+      - script.execute: main_valve_publish
 
 switch:
   - platform: gpio
@@ -128,21 +143,59 @@ switch:
     restore_mode: ALWAYS_OFF
     on_turn_on:
     - script.execute: relay_black_timeout
+
+# Motorized ball valve on the main line: RY7 (red) drives it open and RY8
+# (black) drives it closed, each for a 10s pulse. Its state comes from the
+# limit switches, not from what we last asked for.
+valve:
   - platform: template
-    id: switch_pump
+    id: main_valve
     name: "Main Valve"
-    restore_mode: ALWAYS_OFF
-    optimistic: true
-    turn_on_action:
+    device_class: water
+    open_action:
       - switch.turn_off: relay_compressor
       - switch.turn_off: relay_black
       - switch.turn_on: relay_red
-    turn_off_action:
+      - valve.template.publish:
+          id: main_valve
+          current_operation: OPENING
+      - script.execute: main_valve_travel_timeout
+    close_action:
       - switch.turn_off: relay_compressor
       - switch.turn_off: relay_red
       - switch.turn_on: relay_black
+      - valve.template.publish:
+          id: main_valve
+          current_operation: CLOSING
+      - script.execute: main_valve_travel_timeout
+    stop_action:
+      - switch.turn_off: relay_red
+      - switch.turn_off: relay_black
+      - script.stop: main_valve_travel_timeout
+      - script.execute: main_valve_publish
 
 script:
+  # Report the valve from its limit switches. With neither switch made it is
+  # somewhere in between, so it reports open: water may still flow.
+  - id: main_valve_publish
+    then:
+      - valve.template.publish:
+          id: main_valve
+          position: !lambda |-
+            if (id(valve_closed).state) return 0.0f;
+            if (id(valve_open).state) return 1.0f;
+            return 0.5f;
+          current_operation: IDLE
+  # The drive pulse is 10s; if no limit switch has been reached a little
+  # after that, stop showing it as moving and report where it ended up.
+  - id: main_valve_travel_timeout
+    mode: restart
+    then:
+      - delay: 15s
+      - logger.log:
+          level: WARN
+          format: "Main valve reached no limit switch; reporting it from the switches"
+      - script.execute: main_valve_publish
   - id: relay_filter_timeout
     mode: restart
     then:
