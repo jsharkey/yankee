@@ -5,6 +5,7 @@
 # close press it only when the door isn't already there. There is no stop: a
 # press while the door is still would start it. With one sensor per door
 # (open or not), the cover shows only open or closed, never opening/closing.
+# Each door also has an "Occupied" binary sensor from that same sensor.
 
 esphome:
   name: garage
@@ -50,10 +51,14 @@ script:
       - delay: 0.5s
       - switch.turn_off: relay_door_small
 
-# On = open. Internal: the covers report each door's state.
+# On = open. Each door's sensor also shows on its door as "Occupied"
+# (occupancy, on while the door is open), alongside the cover.
 binary_sensor:
   - platform: gpio
     id: large_door_open
+    device_id: large_door
+    name: Occupied
+    device_class: occupancy
     pin:
       number: GPIO5
       mode:
@@ -63,6 +68,9 @@ binary_sensor:
       - delayed_on_off: 0.5s
   - platform: gpio
     id: small_door_open
+    device_id: small_door
+    name: Occupied
+    device_class: occupancy
     pin:
       number: GPIO4
       mode:
