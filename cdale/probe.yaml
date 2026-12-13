@@ -12,14 +12,57 @@ packages:
   common: !include common.yaml
 
 logger:
-  baud_rate: 0
 
 one_wire:
   - platform: gpio
-    pin: D1
+    pin: D7
 
 sensor:
   - platform: dallas_temp
-    name: "Temperature"
-    id: outdoor_probe_temp
+    id: probe_6e000000cca12e28
+    name: probe_6e000000cca12e28
     update_interval: 60s
+    address: 0x6e000000cca12e28
+    internal: false
+
+  - platform: dallas_temp
+    id: probe_b8000000260b7128
+    name: probe_b8000000260b7128
+    update_interval: 60s
+    address: 0xb8000000260b7128
+    internal: false
+
+  - platform: dallas_temp
+    id: probe_6d000000cb309528
+    name: probe_6d000000cb309528
+    update_interval: 60s
+    address: 0x6d000000cb309528
+    internal: false
+
+  - platform: dallas_temp
+    id: probe_01000000cc133528
+    name: probe_01000000cc133528
+    update_interval: 60s
+    address: 0x01000000cc133528
+    internal: false
+
+  - platform: dallas_temp
+    id: probe_07000000c9111328
+    name: probe_07000000c9111328
+    update_interval: 60s
+    address: 0x07000000c9111328
+    internal: false
+
+  - platform: dallas_temp
+    id: probe_99000000c89c9728
+    name: probe_99000000c89c9728
+    update_interval: 60s
+    address: 0x99000000c89c9728
+    internal: false
+
+  - platform: dallas_temp
+    id: probe_09000000c9905f28
+    name: probe_09000000c9905f28
+    update_interval: 60s
+    address: 0x09000000c9905f28
+    internal: false
