@@ -3,22 +3,21 @@
 # On when either:
 #   1. any ZHA sensor / binary_sensor / light / switch is unavailable or unknown
 #      (ZHA's own offline detection: 2 h for mains-powered devices by default), or
-#   2. any ZHA device with a voltage sensor hasn't reported voltage for max_age.
-#      Plugs keep reporting mains voltage well within max_age, even unchanged
-#      (updating last_reported), whether or not the load is on, so silence
-#      means the device has likely dropped off, long before ZHA notices.
-#      (Power isn't used: some plugs stop reporting it while switched off and
-#      sitting at 0 W, which is fine and not a fault.) A device with several
-#      voltage sensors is judged by its most recently reported one. Voltage
-#      sensors that are already unavailable are left to check 1.
+#   2. any ZHA device with a power (W) sensor hasn't reported power or voltage
+#      for max_age. Either reading counts as a sign of life: some plugs stop
+#      reporting power while off at 0 W, and voltage reports can go quiet while
+#      the voltage holds steady, but a live plug rarely goes quiet on both.
+#      Silence on both means it has likely dropped off, long before ZHA
+#      notices. The device is judged by its most recently reported power or
+#      voltage sensor; sensors already unavailable are left to check 1.
 #
 # Evaluated once a minute (and at startup) rather than on every power update.
 #
 # Attributes:
 #   offline_devices      everything wrong, one line each (use this in alerts)
 #   unavailable_entities ZHA entities that are unavailable / unknown
-#   stale_devices        devices whose voltage data has gone quiet, with age
-#   voltage_devices      how many voltage-reporting devices are being watched
+#   stale_devices        power devices whose power and voltage have gone quiet
+#   power_devices        how many power-reporting devices are being watched
 
 template:
   - triggers:
@@ -34,26 +33,26 @@ template:
            | selectattr('domain', 'in', ['sensor', 'binary_sensor', 'light', 'switch'])
            | selectattr('state', 'in', ['unavailable', 'unknown'])
            | map(attribute='name') | list }}
-      voltage: >
+      power: >
         {% set ns = namespace(seen=[], stale=[]) %}
         {% for s in expand(zha)
                     | selectattr('domain', 'eq', 'sensor')
                     | selectattr('attributes.device_class', 'defined')
-                    | selectattr('attributes.device_class', 'eq', 'voltage') %}
+                    | selectattr('attributes.device_class', 'eq', 'power') %}
           {% set dev = device_id(s.entity_id) %}
           {% if dev and dev not in ns.seen %}
             {% set ns.seen = ns.seen + [dev] %}
-            {% set v = expand(device_entities(dev))
+            {% set readings = expand(device_entities(dev))
                         | selectattr('domain', 'eq', 'sensor')
                         | selectattr('attributes.device_class', 'defined')
-                        | selectattr('attributes.device_class', 'eq', 'voltage')
+                        | selectattr('attributes.device_class', 'in', ['power', 'voltage'])
                         | rejectattr('state', 'in', ['unavailable', 'unknown'])
                         | sort(attribute='last_reported', reverse=true) | list %}
-            {% if v %}
-              {% set age = (now() - v[0].last_reported).total_seconds() %}
+            {% if readings %}
+              {% set age = (now() - readings[0].last_reported).total_seconds() %}
               {% if age > max_age | float %}
                 {% set name = device_attr(dev, 'name_by_user') or device_attr(dev, 'name') %}
-                {% set ns.stale = ns.stale + [name ~ ' (no voltage data ' ~ (age / 60) | round(0) | int ~ ' min)'] %}
+                {% set ns.stale = ns.stale + [name ~ ' (no power/voltage data ' ~ (age / 60) | round(0) | int ~ ' min)'] %}
               {% endif %}
             {% endif %}
           {% endif %}
@@ -64,9 +63,9 @@ template:
         unique_id: zigbee_device_offline
         icon: mdi:zigbee
         device_class: problem
-        state: "{{ (unavailable | count + voltage.stale | count) > 0 }}"
+        state: "{{ (unavailable | count + power.stale | count) > 0 }}"
         attributes:
-          offline_devices: "{{ unavailable + voltage.stale }}"
+          offline_devices: "{{ unavailable + power.stale }}"
           unavailable_entities: "{{ unavailable }}"
-          stale_devices: "{{ voltage.stale }}"
-          voltage_devices: "{{ voltage.count }}"
+          stale_devices: "{{ power.stale }}"
+          power_devices: "{{ power.count }}"
