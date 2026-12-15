@@ -26,6 +26,17 @@ See `../README.md` for how the pieces fit together.
 
 ## Confirm placeholder entities
 
+- [ ] **Dump the entity list for the agent to reconcile.** In HA, Developer Tools → Template, paste
+      the template below and send the agent the output. Give it to the agent privately (in chat, or
+      the private repo), **not in this public repo**: some entity IDs contain people's names. The
+      agent then checks every entity the packages and ESPHome configs read against it, and reports
+      anything missing, misnamed or in unexpected units.
+      ```jinja
+      {% for s in states | sort(attribute='entity_id') -%}
+      {{ s.entity_id }} | {{ s.state }} | {{ s.attributes.unit_of_measurement | default('') }} | {{ s.name }}
+      {% endfor %}
+      ```
+
 Each of these is a guess in the YAML, marked `# PLACEHOLDER`. Confirm the ID (and, where noted, the
 units or sign), or give the right one.
 
