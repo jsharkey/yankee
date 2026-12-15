@@ -1,0 +1,186 @@
+# cdale: how the house runs on-grid and off-grid
+
+This folder holds the ESPHome nodes and Home Assistant packages for one house: Midea heat pumps
+driven over IR with Follow Me, CYD wall panels, a resistive water heater, an EG4 18kPV inverter with
+a 28.6 kWh battery, and solar. The house is either **on-grid** (normal) or **off-grid** (an outage, on
+battery and solar), and either **occupied** or **vacant** (`input_boolean.house_awake`).
+
+**Home Assistant decides; the nodes execute; each node has a simple fallback if HA disappears.** Every
+decision is written to an append-only log, so a season can be replayed and the thresholds tuned.
+
+The owner's deployment checklist is [`ha_packages/HUMAN_TASKS.md`](ha_packages/HUMAN_TASKS.md).
+
+## Packages (`ha_packages/`)
+
+| file | what it does |
+|---|---|
+| `power.yaml` | grid detection and the load-shed stages (existing). Load shed always wins. |
+| `heatpumps.yaml` | heat-pump COP/BTU estimates, defrost detection and `binary_sensor.heat_pump_heating_mode` (existing) |
+| `offgrid_core.yaml` | the off-grid gate, the solar window, the spare-solar estimate |
+| `hot_water.yaml` | the hot water left in the tank, in gallons and showers |
+| `water_heater.yaml` | the off-grid hot-water share, the on-grid 4-9 PM block, and the one switch decision |
+| `hvac_targets.yaml` | each zone's target T and its on/off switch |
+| `hvac_modes.yaml` | HEAT / COOL per area, setpoints per zone, the off-grid ladders, apply and reassert |
+| `hvac_watchdog.yaml` | alerts when a unit's real mode (UART) disagrees with what HA sent (IR) |
+| `cdale_log.yaml` | the decision log, the 10-minute snapshot, boot/reload records, the startup pass |
+
+Every controller follows one pattern. **A trigger-based template sensor decides**, with the decision and
+its reasons in attributes (`rule`, `why`). **A dumb automation applies it**, only when the desired
+state differs from the actual one, and calls `script.cdale_log`. IR is sent on change only, never on
+a timer (each frame makes the unit beep). The decision templates are tested with plain jinja2:
+
+    python3 -I cdale/ha_packages/tests/run_all.py
+
+**After a restart nothing is remembered.** On every HA start (`cdale_startup`): zone targets go back
+to 70 °F, zone switches on (the A-frame and basement off while off-grid), each area's mode is picked
+afresh, the off-grid ladders start at rung 0 and the water-heater credit at 0. Then every zone and the
+water heater are applied once. The hot-water estimate is a tank model, not control state, so it keeps
+its value.
+
+## Zones, areas and modes
+
+Six zones, each with its own target T (`input_number.hvac_target_<zone>`, default 70 °F) and switch
+(`input_boolean.hvac_zone_on_<zone>`). A multi-zone outdoor unit can only heat or cool at one time, so
+**the mode is decided per area** (per outdoor unit), and the setpoints per zone:
+
+| area | zones |
+|---|---|
+| `family` | `upstairs_loft`, `downstairs_kitchen` |
+| `bedrooms` | `upstairs_bedrooms`, `downstairs_bedrooms` (ducted handlers) |
+| `a_frame` | `a_frame` |
+| `basement` | `basement` |
+
+HA picks HEAT or COOL (not Midea AUTO). An area *enters* a mode when its temperature crosses a
+trigger and *stays* in it, the unit holding its setpoint, until the opposite trigger is crossed.
+Switching needs the opposite trigger held 30 min and at least 2 h since the last switch.
+Between the triggers with no remembered mode (after a restart), it starts in HEAT if it's colder
+outdoors than indoors, else COOL.
+
+| grid | occupancy | units | enter HEAT below | HEAT setpoint | enter COOL above | COOL setpoint |
+|---|---|---|---|---|---|---|
+| on-grid | occupied | all six | T − 2 | T − 2 | T + 4 | T + 4 |
+| on-grid | vacant | house (not the A-frame, basement) | 55 °F | 55 °F | never | – |
+| off-grid | occupied | house | 70 °F | 72 °F | 74 °F | 71 °F |
+| off-grid | vacant | house | 68 °F | 72 °F | never | – |
+
+- The area's temperature is the mean over its switched-on zones (on-grid occupied: the mean of
+  room − T).
+- A switched-off zone is sent `off` and left out.
+- The A-frame and basement run only on-grid and occupied, and the load shed's second stage turns them
+  off.
+- **Off-grid, the units run only inside the solar window**; outside it they're off and the mode is
+  remembered. A propane boiler at 40 °F (by hand, no HA control) is the freeze backstop.
+
+**The CYD panels:**
+- **On-grid:** warmer and cooler change the zone's T. A long press turns the zone's switch off; tapping
+  the power icon turns it back on. The panel shows the unit's actual target.
+- **Off-grid:** the buttons are hidden ("limp" mode) and the panel shows the hot water left as showers:
+  red under 0.5, yellow 0.5-1.5, green from 1.5.
+
+## Off-grid: the solar window and spare solar
+
+The heat pumps and the water heater **never run from the battery**. They use only solar that would
+otherwise be wasted:
+
+- **The solar window** (`binary_sensor.offgrid_solar_window`) opens when the battery is at 98% and
+  there's spare solar. It closes below 90%, or 10 min after the spare solar ends.
+- **Spare solar can't be measured:** with the battery full, the inverter throttles the panels down to
+  the load. So `sensor.offgrid_spare_power` *estimates* a budget for the controllable loads:
+  1. **a clear-sky ceiling** from the sun's position (`sun.sun`) and the outdoor temperature;
+  2. **a throttle detector:** string voltage above a seasonal threshold in good sun means the
+     inverter is holding the panels back, so there's room;
+  3. **a push:** while throttled, raise the budget every 3 min, by at least 500 W or 20% of the gap to
+     the ceiling, never above the ceiling minus the house load;
+  4. **the battery as the brake:** a discharge of up to 1.5 kW is tolerated for 10 min (a passing
+     cloud); more, or for longer, backs the budget off to the PV reading minus 0.3 kW. The water
+     heater's on-pulses are excused: the battery covers them by design.
+- **The water heater** gets a share of the budget, 30% by default (`input_number.offgrid_hot_water_share`,
+  HA only, not on the CYD), occupied only. An energy credit averages the 5.35 kW on/off element down
+  to its share, with no more than about 6 toggles an hour.
+- **The heat pumps** get the rest, `(1 − share) × budget`, never minus the element's live draw. That
+  would stop and restart the compressors every time the element switched.
+  - **They follow the budget through a ladder per outdoor unit:** rung 0 is both heads off; then the
+    first head comes on 4 °F, then 2 °F, short of the setpoint S, then reaches S; then the second head
+    does the same. One rung at a time, alternating between the two units every 5 min.
+  - **Moving:** up after 10 min at least 700 W under the allowance, down after 5 min at least 300 W
+    over (at once if more than 1.5 kW over), and rung 0 if the allowance is under 0.6 kW.
+  - **Head order:** the kitchen before the loft, and the downstairs bedrooms before the upstairs.
+  - All of these are starting values, to be tuned with a step-response test.
+
+## On-grid: the water heater
+
+Imports cost more 4-9 PM, when the inverter runs the house from the battery. So, occupied:
+- **The element is blocked 4-9 PM** and reheats from 9 PM.
+- **It's released early** if the tank-top probe (a DS18B20 on the water-heater node) reads below
+  about 125 °F, until it's back above about 135 °F.
+- **With no probe reading,** it's released when the estimate falls under 15 gal, until it's back
+  above 25 gal.
+
+Vacant, the water heater is off, on-grid or off-grid.
+
+**The decision** (`sensor.water_heater_desired`), in order: load shed → vacant → off-grid (the share's run
+signal, inside the window only) → on-grid occupied (off during the block, otherwise on).
+
+**The hot-water estimate** (`sensor.hot_water_left`) models the tank in 4 stratified layers, × 0.75. The
+draw is taken from the well's pumped water, and it re-anchors to full when the heater is satisfied.
+
+## When Home Assistant is lost (ESPHome)
+
+Each IR node and the water-heater node remember the last grid state HA told them
+(`binary_sensor.offgrid_active`, kept across reboots). After **15 min without HA:**
+
+- **last known on-grid:** the house units go to AUTO 20 °C on their own sensor; the A-frame and
+  basement go off; the water heater is left as it is;
+- **last known off-grid:** every unit goes off and the water heater to vacation. Nothing runs from
+  the battery unattended.
+
+Follow Me stops as soon as the API disconnects, so the unit uses its own thermistor. When HA comes
+back it re-applies each zone; that's logged as `reassert`, not as a person's change.
+
+**The watchdog:** four zones also have a UART node that reads the unit's real state. If a zone's UART
+mode and IR mode disagree for 5 min, HA sends one Pushover alert and logs it. It never writes to a
+UART entity.
+
+## The decision log
+
+`script.cdale_log` appends one JSON line per record to `/config/cdale_logs/decisions.jsonl` (HA's
+File integration). It's never purged, and it's included in backups.
+
+| field | meaning |
+|---|---|
+| `ts` | when (local ISO time) |
+| `schema`, `ver` | the record format (1) and the policy version (`sensor.cdale_policy_version`) |
+| `controller` | `hvac`, `water_heater`, `window`, `spare`, `targets`, `watchdog`, `human`, `boot`, `startup`, `snapshot` |
+| `rule` | a short stable slug (below) |
+| `action`, `area`, `zone`, `from`, `to` | what changed, where, and from what to what |
+| `why` | a readable sentence with the numbers |
+| `extra` | numbers the controller wanted kept (draw, allowance, rung, credit, ...) |
+| `snap` | the house at that moment: grid, occupancy, shed stage, battery, PV and string voltages, house load, the spare-solar estimate, the window, outdoor temperature, each area and zone, the water heater, the share |
+
+- **A snapshot on its own** is written every 10 minutes.
+- **A `boot` record** (policy version, HA version, every tunable) is written at each start and after
+  each YAML reload.
+- **People's changes are logged as `human`:** CYD nudges, zone switches, occupancy, the share and manual
+  climate changes. They're told apart from the controllers' own writes by the service-call context.
+
+**Rule slugs:**
+- **heat pumps:** `ongrid_occupied_heat`, `ongrid_occupied_cool`, `vacant_heat`, `offgrid_window_heat`,
+  `offgrid_window_cool`, `offgrid_vacant_heat`, `offgrid_window_closed`, `starting_mode`, `zone_off`,
+  `aux_off`, `load_shed`, `inputs_missing`, `ladder_up`, `ladder_down`, `ladder_floor`, `reassert`;
+- **targets:** `reset_occupied`, `reset_startup`, `grid_return`;
+- **water heater:** `load_shed`, `vacant`, `grid_unknown`, `offgrid_no_window`, `offgrid_share`,
+  `peak_block`, `probe_release`, `estimate_release`, `no_data_release`, `ongrid_normal`, `off_peak`;
+- **window and spare solar:** `window_open`, `window_close`, `push`, `hold`, `brake`, `cloud_ride`;
+- **watchdog:** `ir_uart_mismatch`, `ir_uart_agree`;
+- **people:** `human_target`, `human_zone_switch`, `human_occupancy`, `human_share`, `human_climate`;
+- **bookkeeping:** `boot`, `reload`, `startup`, `snapshot`.
+
+**To summarise a season:**
+
+    python3 -I cdale/tools/decisions.py decisions.jsonl
+
+It prints a timeline, counts per rule, the hours in each mode, the heat↔cool switches per day, and
+the water heater's kWh in 4-9 PM.
+
+**Bump the policy version** (`cdale_log.yaml`, `YYYY.MM.DD-N`) with every change to a package, a rule
+or a tunable, then restart.

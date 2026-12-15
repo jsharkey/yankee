@@ -98,7 +98,7 @@
 template:
   # ---------------------------------------------------------------- the gate
   - binary_sensor:
-      - name: "Off-grid Active"
+      - name: "Offgrid Active"  # no hyphen: the name makes the entity ID
         unique_id: offgrid_active
         icon: mdi:transmission-tower-off
         delay_on: "00:01:00"
@@ -272,7 +272,7 @@ template:
                 'step_at': now().isoformat() if changed else state_attr(me, 'step_at'),
                 'tunables': tunables} }}
     sensor:
-      - name: "Off-grid Spare Power"
+      - name: "Offgrid Spare Power"  # no hyphen: the name makes the entity ID
         unique_id: offgrid_spare_power
         icon: mdi:solar-power-variant-outline
         unit_of_measurement: W
@@ -374,7 +374,7 @@ template:
             {{ {'on': ns.on, 'ended_since': ns.end, 'why': ns.why, 'soc': soc,
                 'rule': 'window_open' if ns.on else 'window_close', 'tunables': tunables} }}
     binary_sensor:
-      - name: "Off-grid Solar Window"
+      - name: "Offgrid Solar Window"  # no hyphen: the name makes the entity ID
         unique_id: offgrid_solar_window
         icon: mdi:sun-clock
         availability: "{{ has_value('sensor.18kpv_battery_soc') }}"

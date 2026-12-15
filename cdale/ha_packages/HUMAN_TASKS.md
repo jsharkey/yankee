@@ -32,12 +32,17 @@ units or sign), or give the right one.
 - [ ] `switch.water_heater`: the AO Smith node's switch (`aosmith.yaml`, `name: None`, so its ID follows
       the device name).
 - [ ] `sensor.18kpv_battery_power`: battery power, **and its sign** (charging positive or negative?).
-      The sign lives in one place in `offgrid_core.yaml`.
+      The sign lives in one place in `offgrid_core.yaml` (`BATT_SIGN` in the `battery_w()` macro).
+- [ ] `sensor.emporia_monitor_total_power` is measured at the grid service (import +, export −), and
+      `sensor.18kpv_eps_power` reads 0 on-grid. The on-grid house load is worked out from them.
+- [ ] The sprinkler zone switches `hot_water.yaml` uses to tell irrigation from household
+      well water: `switch.sprinkler_controller_zone_1_lower_front_yard`, `..._zone_2_upper_front_yard`,
+      `..._zone_3_lower_east_yard`, `..._zone_4_upper_east_yard` (worked out from `sprinkler.yaml`).
 - [ ] `sensor.18kpv_pv1_voltage`, `sensor.18kpv_pv2_voltage`, `sensor.18kpv_pv3_voltage`: the per-string PV
       voltages.
 - [ ] The room temperature sensors the IR nodes use for Follow Me: `sensor.temp_up_loft`,
       `sensor.temp_down_kitchen`, `sensor.temp_up_beds`, `sensor.temp_down_beds`, `sensor.temp_aframe`,
-      `sensor.temp_bsmt` (°F).
+      `sensor.temp_bsmt` (°F; °C is converted).
 - [ ] `notify.cdale_decisions`, `notify.pushover`, `sensor.home_assistant_version` (above).
 
 ## Deploy
@@ -47,7 +52,13 @@ units or sign), or give the right one.
 - [ ] Flash the IR nodes (`cdale/midea/midea-ir-*.yaml`), the CYD panels (`cdale/cyd/cyd-*.yaml`) and the
       water-heater node (`cdale/aosmith.yaml`).
 - [ ] After flashing, check each node's grid memory: it should report `binary_sensor.offgrid_active` and
-      keep the last value across a reboot.
+      keep the last value across a reboot. It starts as off-grid (the safe side) until HA reports.
+- [ ] First flash of the IR nodes: `restore_from_flash` is now on (so the grid memory survives a power
+      cut), so the climate state and vane settings may come back at their defaults once.
+- [ ] Note the new reboot timeouts on the IR and water-heater nodes: no reboot on a lost API (the
+      fallback handles it), and Wi-Fi reboots after 60 min instead of 15, so the 15-min fallback can run.
+- [ ] Once nothing else uses it, retire the panels' old `input_boolean.electrical_grid_online` mirror:
+      the CYDs now read `binary_sensor.offgrid_active`.
 
 ## Hardware
 
@@ -64,3 +75,21 @@ units or sign), or give the right one.
 - [ ] The heat-pump step-response experiment (private notes): tunes the ladders (`hvac_modes.yaml`).
 - [ ] A deliberate off-grid day: the solar window, the spare-solar estimate, the share and the cloud
       ride-through.
+
+## Questions for the owner (from the first pass)
+
+- **CYD:** a zone that's switched on but whose unit is off (for example off-grid, outside the window)
+  shows "Off" as the target. Before, an off unit showed the power icon; now only an off zone switch
+  does. OK?
+- **CYD:** the basement panel keeps its dummy right zone (as before). OK?
+- **Spare solar:** no throttle detection within 8° of the western horizon, a stand-in for "the last
+  hour before the terrain cuts the sun" (less than an hour in summer). Tune after the throttle
+  experiment?
+- **Spare solar:** on-grid, `throttled` is computed rather than forced off, to show the detector stays
+  quiet. OK?
+- **Ladders:** a step into rung 0 waits 10 min from the ladder's last move (compressor protection);
+  only upward moves wait for the ladder's 5-min slot. Is that the intent?
+- **Ladders/apply:** a setpoint within 1 °F of the unit's reported setpoint counts as equal, because
+  the units round to whole °C (this only prevents re-sending IR; nothing is rounded).
+- **Water heater:** the 10-min minimum between toggles is skipped for load shed, off-grid outside
+  the window and an unknown grid. Should going vacant off-grid also skip it?

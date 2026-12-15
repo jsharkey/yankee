@@ -66,7 +66,8 @@
 #   switch.water_heater                               PLACEHOLDER: aosmith.yaml's template switch has
 #                                                     `name: None`, so its entity ID comes from the
 #                                                     device's friendly name ("Water Heater"); check it.
-# This file is generated so the repeated core blocks stay identical; edit every copy alike.
+# The peak block and the desired sensor repeat one core block in their state and each attribute (HA
+# renders each on its own); edit every copy alike. test_water_heater.py checks they are identical.
 
 input_number:
   offgrid_hot_water_share:
@@ -89,7 +90,7 @@ template:
         seconds: "/30"
         id: tick
     sensor:
-      - name: "Off-grid Water Heater Credit"
+      - name: "Offgrid Water Heater Credit"  # no hyphen: the name makes the entity ID
         unique_id: offgrid_water_heater_credit
         icon: mdi:scale-balance
         unit_of_measurement: kWh
@@ -136,7 +137,7 @@ template:
           - input_number.offgrid_hot_water_share
         id: gate
     binary_sensor:
-      - name: "Off-grid Water Heater Run"
+      - name: "Offgrid Water Heater Run"  # no hyphen: the name makes the entity ID
         unique_id: offgrid_water_heater_run
         icon: mdi:water-boiler-auto
         state: >
@@ -171,7 +172,7 @@ template:
           - input_boolean.house_awake
         id: input
     binary_sensor:
-      - name: "On-grid Water Heater Peak Block"
+      - name: "Ongrid Water Heater Peak Block"  # no hyphen: the name makes the entity ID
         unique_id: ongrid_water_heater_peak_block
         icon: mdi:water-boiler-off
         # The same core block is repeated in the state and each attribute (HA renders each one on
@@ -666,6 +667,9 @@ automation:
       - trigger: state
         entity_id: sensor.water_heater_desired
         attribute: sw_prev
+      # the startup pass (cdale_log.yaml) applies once after a restart
+      - trigger: event
+        event_type: cdale_startup_apply
     conditions:
       - condition: template
         value_template: >
@@ -677,7 +681,7 @@ automation:
           want: "{{ states('sensor.water_heater_desired') }}"
           was: "{{ states('switch.water_heater') }}"
           reassert: >
-            {{ trigger.from_state is not none
+            {{ trigger.platform == 'state' and trigger.from_state is not none
                and (trigger.from_state.attributes.sw_prev | default('')) in ['unavailable', 'unknown'] }}
       - action: "switch.turn_{{ want }}"
         target:

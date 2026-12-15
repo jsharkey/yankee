@@ -34,7 +34,7 @@ for key in ("offgrid_water_heater_credit", "offgrid_water_heater_run", "ongrid_w
     c.true(any(t.get("trigger") == "homeassistant" and t.get("id") == "start" for t in trig), f"{key} start")
 for aid in ("water_heater_apply", "water_heater_peak_block_log"):
     trig = pkg.automation(aid)["triggers"]
-    c.true(all(t["trigger"] == "state" for t in trig), f"{aid}: state triggers only (parent context)")
+    c.true(all(t["trigger"] in ("state", "event") for t in trig), f"{aid}: state/event triggers only (parent context)")
 apply_a = pkg.automation("water_heater_apply")
 c.true(any(t.get("attribute") == "sw_prev" for t in apply_a["triggers"]), "apply re-checks on switch moves")
 

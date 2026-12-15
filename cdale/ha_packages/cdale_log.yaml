@@ -39,7 +39,9 @@
 # events; scripts and input_* helpers don't, so a call_service trigger catches `reload`.
 # Startup pass (ground rule: after a restart, start fresh): after the boot record,
 # script.hvac_targets_reset (hvac_targets.yaml) resets targets and zone switches; every controller
-# sensor resets itself on its own start trigger; then a `startup` record is written.
+# sensor resets itself on its own start trigger; a minute later every zone is applied once
+# (script.hvac_apply_zone) and the water heater too (event cdale_startup_apply); then a `startup`
+# record is written.
 #
 # Human inputs: CYD target nudges, zone switches, occupied/vacant, the hot-water share and manual
 # climate changes are logged as controller `human`. Our own controllers' writes are told apart by
@@ -53,7 +55,7 @@
 #
 # PLACEHOLDERS: notify.cdale_decisions (the File notify entity), sensor.home_assistant_version
 #   (any sensor whose state is the HA version, e.g. from the Version integration),
-#   sensor.18kpv_pv{1,2,3}_voltage, sensor.water_heater_hot_water_credit, switch.water_heater.
+#   sensor.18kpv_pv{1,2,3}_voltage, switch.water_heater.
 
 template:
   - sensor:
@@ -128,7 +130,7 @@ script:
                  'areas': n.areas, 'zones': n.zones,
                  'wh': {'sw': states('switch.water_heater'),
                         'w': num('sensor.emporia_monitor_water_heater_power', 0) | float(none),
-                        'credit': num('sensor.water_heater_hot_water_credit', 3) | float(none),
+                        'credit': num('sensor.offgrid_water_heater_credit', 3) | float(none),
                         'gal': num(hw) | float(none), 'showers': state_attr(hw, 'showers'),
                         'probe': num('sensor.water_heater_tank_top_temperature') | float(none),
                         'desired': states('sensor.water_heater_desired'),
@@ -185,6 +187,25 @@ automation:
         data:
           reason: startup
         continue_on_error: true
+      # apply every zone and the water heater once from the fresh decisions: their apply automations
+      # fire only on a change, and a desired state that comes back as it was before the restart isn't one
+      - delay: "00:01:10"
+      - repeat:
+          for_each:
+            - {area: family, zone: upstairs_loft}
+            - {area: family, zone: downstairs_kitchen}
+            - {area: bedrooms, zone: upstairs_bedrooms}
+            - {area: bedrooms, zone: downstairs_bedrooms}
+            - {area: a_frame, zone: a_frame}
+            - {area: basement, zone: basement}
+          sequence:
+            - action: script.hvac_apply_zone
+              data:
+                area: "{{ repeat.item.area }}"
+                zone: "{{ repeat.item.zone }}"
+                reason: startup
+              continue_on_error: true
+      - event: cdale_startup_apply
       - action: script.cdale_log
         data:
           controller: startup
