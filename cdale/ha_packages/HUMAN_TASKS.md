@@ -1,0 +1,66 @@
+# cdale: tasks only the owner can do
+
+A checklist for deploying the packages in this folder and the ESPHome changes that go with them. The
+agent writes the files and runs the tests; everything below needs hands on the house or the HA UI.
+See `../README.md` for how the pieces fit together.
+
+## Before the first deploy
+
+- [ ] **Decision log file.** In the HA UI, add the **File** integration as a *notify* entity writing
+      `/config/cdale_logs/decisions.jsonl`, with the **timestamp option off**. Create the folder.
+      Tell the agent the notify entity's ID; until then `cdale_log.yaml` uses the placeholder
+      `notify.cdale_decisions`.
+- [ ] **Allowlist the log folder** in `configuration.yaml` (a package can't set this):
+      ```yaml
+      homeassistant:
+        allowlist_external_dirs:
+          - /config/cdale_logs
+      ```
+- [ ] **Pushover:** confirm the notify service name for the IR watchdog (placeholder `notify.pushover`
+      in `hvac_watchdog.yaml`).
+- [ ] **HA version sensor:** the boot record reads `sensor.home_assistant_version` (placeholder). Add the
+      Version integration, or name the sensor you already have.
+- [ ] **Retire the existing UI automations** that touch the heat pumps, the water heater or
+      `input_boolean.house_awake`: the old vacant setback, vacation switching and the load-shed
+      actions. The packages replace them; both running would fight.
+
+## Confirm placeholder entities
+
+Each of these is a guess in the YAML, marked `# PLACEHOLDER`. Confirm the ID (and, where noted, the
+units or sign), or give the right one.
+
+- [ ] `switch.water_heater`: the AO Smith node's switch (`aosmith.yaml`, `name: None`, so its ID follows
+      the device name).
+- [ ] `sensor.18kpv_battery_power`: battery power, **and its sign** (charging positive or negative?).
+      The sign lives in one place in `offgrid_core.yaml`.
+- [ ] `sensor.18kpv_pv1_voltage`, `sensor.18kpv_pv2_voltage`, `sensor.18kpv_pv3_voltage`: the per-string PV
+      voltages.
+- [ ] The room temperature sensors the IR nodes use for Follow Me: `sensor.temp_up_loft`,
+      `sensor.temp_down_kitchen`, `sensor.temp_up_beds`, `sensor.temp_down_beds`, `sensor.temp_aframe`,
+      `sensor.temp_bsmt` (°F).
+- [ ] `notify.cdale_decisions`, `notify.pushover`, `sensor.home_assistant_version` (above).
+
+## Deploy
+
+- [ ] Copy the packages in `cdale/ha_packages/` into HA's packages folder and **restart** (a new policy
+      version needs a restart; the boot record names it).
+- [ ] Flash the IR nodes (`cdale/midea/midea-ir-*.yaml`), the CYD panels (`cdale/cyd/cyd-*.yaml`) and the
+      water-heater node (`cdale/aosmith.yaml`).
+- [ ] After flashing, check each node's grid memory: it should report `binary_sensor.offgrid_active` and
+      keep the last value across a reboot.
+
+## Hardware
+
+- [ ] **Tank-top probe:** wire the DS18B20 to the water-heater node on GPIO14 (with a 4.7 kΩ pull-up to
+      3.3 V), on the tank wall under the upper thermostat cover, insulated. **Breaker off: 240 V.**
+- [ ] **Calibrate it** (with the agent): ice water against a reference thermometer; a draw test at a
+      known flow, logging the probe against a hot tap; as a sanity check only, the reading right
+      after the tank is satisfied. Record the results in `aosmith.yaml` as `probe.yaml` does, and set
+      the release / resume thresholds (about 125 / 135 °F) in `water_heater.yaml`.
+
+## Experiments (pass 2)
+
+- [ ] The throttle experiment (private notes): tunes the spare-solar estimate (`offgrid_core.yaml`).
+- [ ] The heat-pump step-response experiment (private notes): tunes the ladders (`hvac_modes.yaml`).
+- [ ] A deliberate off-grid day: the solar window, the spare-solar estimate, the share and the cloud
+      ride-through.

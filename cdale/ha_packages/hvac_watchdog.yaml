@@ -1,0 +1,129 @@
+# IR mode watchdog (read only).
+#
+# Why: IR is open loop. A missed frame leaves HA believing a mode the unit isn't in. Four zones also
+# have a UART node that reads the unit's real state (climate.<zone>_heat_pump_uart, cdale/midea/
+# midea-uart-*.yaml); the bedroom air handlers have none.
+#
+# Rule: for each of those four zones, compare the MODE ONLY (hvac_mode) of the IR climate entity
+# with the UART one, after mapping both onto one vocabulary (heat, cool, off, auto for heat_cool/auto,
+# dry, fan_only). Skip while either entity is unavailable. If they disagree for MISMATCH_MIN
+# (5 min: the IR send, the unit's response and the UART poll), send ONE Pushover notification naming
+# the zone and both modes, and write a `watchdog` record. No repeat for that zone until they've
+# agreed again (the binary sensor has to go off and back on; a node dropping
+# out and coming back still in disagreement alerts again). Setpoints are not compared.
+#
+# NEVER write to a *_heat_pump_uart entity: it can command the unit.
+#
+# Entities
+#   binary_sensor.hvac_watchdog_<zone>_mismatch   on = IR and UART modes disagree (after delay_on);
+#                                                 attributes ir, uart (mapped modes)
+#
+# Tunables: MISMATCH_MIN 5 (delay_on of the mismatch sensors), the notify service.
+# PLACEHOLDER: notify.pushover (the Pushover notify service name; HUMAN_TASKS.md).
+
+template:
+  - binary_sensor:
+      - name: "HVAC Watchdog Upstairs Loft Mismatch"
+        unique_id: hvac_watchdog_upstairs_loft_mismatch
+        icon: mdi:eye-check-outline
+        delay_on: &mismatch_min "00:05:00"
+        availability: &avail >-
+          {% set z = this.entity_id | replace('binary_sensor.hvac_watchdog_', '') | replace('_mismatch', '') %}
+          {{ has_value('climate.' ~ z ~ '_heat_pump_ir') and has_value('climate.' ~ z ~ '_heat_pump_uart') }}
+        state: &state >-
+          {% set z = this.entity_id | replace('binary_sensor.hvac_watchdog_', '') | replace('_mismatch', '') %}
+          {% set MAP = {'heat_cool': 'auto', 'auto': 'auto', 'heat': 'heat', 'cool': 'cool', 'off': 'off',
+                        'dry': 'dry', 'fan_only': 'fan_only'} %}
+          {% set ir = states('climate.' ~ z ~ '_heat_pump_ir') %}
+          {% set uart = states('climate.' ~ z ~ '_heat_pump_uart') %}
+          {{ MAP.get(ir, ir) != MAP.get(uart, uart) }}
+        attributes: &attrs
+          ir: >-
+            {% set z = this.entity_id | replace('binary_sensor.hvac_watchdog_', '') | replace('_mismatch', '') %}
+            {% set m = states('climate.' ~ z ~ '_heat_pump_ir') %}
+            {{ {'heat_cool': 'auto'}.get(m, m) }}
+          uart: >-
+            {% set z = this.entity_id | replace('binary_sensor.hvac_watchdog_', '') | replace('_mismatch', '') %}
+            {% set m = states('climate.' ~ z ~ '_heat_pump_uart') %}
+            {{ {'heat_cool': 'auto'}.get(m, m) }}
+      - name: "HVAC Watchdog Downstairs Kitchen Mismatch"
+        unique_id: hvac_watchdog_downstairs_kitchen_mismatch
+        icon: mdi:eye-check-outline
+        delay_on: *mismatch_min
+        availability: *avail
+        state: *state
+        attributes: *attrs
+      - name: "HVAC Watchdog A-Frame Mismatch"
+        unique_id: hvac_watchdog_a_frame_mismatch
+        icon: mdi:eye-check-outline
+        delay_on: *mismatch_min
+        availability: *avail
+        state: *state
+        attributes: *attrs
+      - name: "HVAC Watchdog Basement Mismatch"
+        unique_id: hvac_watchdog_basement_mismatch
+        icon: mdi:eye-check-outline
+        delay_on: *mismatch_min
+        availability: *avail
+        state: *state
+        attributes: *attrs
+
+automation:
+  - id: hvac_watchdog_alert
+    alias: "HVAC watchdog: IR and UART modes disagree"
+    description: "One Pushover alert per disagreement (read only; never writes to a UART entity)."
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id:
+          - binary_sensor.hvac_watchdog_upstairs_loft_mismatch
+          - binary_sensor.hvac_watchdog_downstairs_kitchen_mismatch
+          - binary_sensor.hvac_watchdog_a_frame_mismatch
+          - binary_sensor.hvac_watchdog_basement_mismatch
+        # from off, unknown (a mismatch found at start) or unavailable (a node came back still wrong)
+        not_from: "on"
+        to: "on"
+    actions:
+      - variables:
+          zone: "{{ trigger.entity_id | replace('binary_sensor.hvac_watchdog_', '') | replace('_mismatch', '') }}"
+          ir: "{{ state_attr(trigger.entity_id, 'ir') }}"
+          uart: "{{ state_attr(trigger.entity_id, 'uart') }}"
+      - action: notify.pushover   # PLACEHOLDER: the Pushover notify service
+        data:
+          title: "Heat pump mode mismatch"
+          message: >-
+            {{ zone | replace('_', ' ') }}: HA sent {{ ir }} over IR, the unit reports {{ uart }}
+            (for 5 min or more).
+        continue_on_error: true
+      - action: script.cdale_log
+        data:
+          controller: watchdog
+          rule: ir_uart_mismatch
+          action: alert
+          zone: "{{ zone }}"
+          from: "{{ ir }}"
+          to: "{{ uart }}"
+          why: "IR mode {{ ir }} but UART mode {{ uart }} for 5 min"
+
+  - id: hvac_watchdog_cleared
+    alias: "HVAC watchdog: modes agree again"
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id:
+          - binary_sensor.hvac_watchdog_upstairs_loft_mismatch
+          - binary_sensor.hvac_watchdog_downstairs_kitchen_mismatch
+          - binary_sensor.hvac_watchdog_a_frame_mismatch
+          - binary_sensor.hvac_watchdog_basement_mismatch
+        from: "on"
+        to: "off"
+    actions:
+      - action: script.cdale_log
+        data:
+          controller: watchdog
+          rule: ir_uart_agree
+          action: clear
+          zone: "{{ trigger.entity_id | replace('binary_sensor.hvac_watchdog_', '') | replace('_mismatch', '') }}"
+          why: "IR and UART modes agree again"

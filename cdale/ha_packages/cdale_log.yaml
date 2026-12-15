@@ -1,0 +1,334 @@
+# cdale decision log: one append-only JSON Lines file for a whole season.
+#
+# Why: HA's recorder purges after ~10 days and keeps only numbers long-term. To tune the policy
+# later, every decision needs what was decided, why, and what the house looked like at that moment.
+# So every controller calls script.cdale_log, the only writer, which appends one JSON line per
+# record through HA's File integration (a notify entity).
+#
+# Setup (owner, see HUMAN_TASKS.md): add the File integration in the UI as a notify entity writing
+# /config/cdale_logs/decisions.jsonl with the timestamp option OFF, put /config/cdale_logs in
+# homeassistant: allowlist_external_dirs in configuration.yaml, and set LOG_NOTIFY below.
+# When the file is new the File notifier writes a non-JSON header line and a line of dashes;
+# cdale/tools/decisions.py skips any line that isn't JSON.
+#
+# Record schema (schema 1). One JSON object per line:
+#   ts          ISO time the record was written (local, with offset)
+#   schema      1
+#   ver         the policy version (sensor.cdale_policy_version) that produced it
+#   controller  hvac | water_heater | window | spare | targets | watchdog | human | startup | boot | snapshot
+#   rule        short stable slug (offgrid_window_heat, peak_block, probe_release, cloud_ride, load_shed,
+#               ladder_up, reassert, boot, reload, snapshot, ...; see cdale/README.md)
+#   action      what was done (set_mode, set_setpoint, turn_on, turn_off, open, close, reset, alert, ...)
+#   area, zone  where (either may be absent)
+#   from, to    the old and new value, as strings (absent when not a change)
+#   why         a readable sentence with the numbers
+#   extra       a dict of numbers the controller wanted kept (draw, allowance, rung, ...)
+#   snap        the snapshot (below); every record carries one
+# Snapshot (`snap`), also written on its own every 10 minutes (controller snapshot):
+#   grid: off (offgrid_active), occ (occupied), shed (load-shed stage)
+#   bat: soc %, w (+ = discharging); pv: w, v [string voltages]; house_w; spare: budget, pv_clear,
+#   throttled, phase, window; t_out °F
+#   areas.<area>: mode (applied), mem (remembered), since (ISO), rung, kw
+#   zones.<zone>: room °F, t (target T), on (zone switch), mode, sp (climate setpoint)
+#   wh: sw, w, credit, gal, showers, probe, desired
+#   tun: share (%), the live-tunable helpers
+# Size: ~1-2 KB a record, 144 snapshots a day: about 1 MB a day.
+#
+# Boot and reloads: at HA start (and after any YAML reload) a `boot` record lists the policy
+# version, the HA version and every tunable. Automations and templates fire their own reload
+# events; scripts and input_* helpers don't, so a call_service trigger catches `reload`.
+# Startup pass (ground rule: after a restart, start fresh): after the boot record,
+# script.hvac_targets_reset (hvac_targets.yaml) resets targets and zone switches; every controller
+# sensor resets itself on its own start trigger; then a `startup` record is written.
+#
+# Human inputs: CYD target nudges, zone switches, occupied/vacant, the hot-water share and manual
+# climate changes are logged as controller `human`. Our own controllers' writes are told apart by
+# context: they run from state/event-triggered automations, so their writes carry a parent_id. A
+# write with no parent is a person (user_id set: the HA UI/app; none: a device such as a CYD). A
+# climate entity coming back from unavailable is a node reconnecting, not a person (hvac_modes.yaml
+# logs that as `reassert`).
+#
+# Tunables: LOG_NOTIFY (the File notify entity, PLACEHOLDER), POLICY_VERSION (bump on every change
+# to any cdale package, rule or tunable: YYYY.MM.DD-N), the snapshot interval (10 min).
+#
+# PLACEHOLDERS: notify.cdale_decisions (the File notify entity), sensor.home_assistant_version
+#   (any sensor whose state is the HA version, e.g. from the Version integration),
+#   sensor.18kpv_pv{1,2,3}_voltage, sensor.water_heater_hot_water_credit, switch.water_heater.
+
+template:
+  - sensor:
+      - name: "cdale Policy Version"
+        unique_id: cdale_policy_version
+        icon: mdi:tag-text-outline
+        state: "2026.12.15-1"
+        attributes:
+          schema: "1"
+
+script:
+  cdale_log:
+    alias: "cdale: write a decision-log record"
+    description: "The only writer of /config/cdale_logs/decisions.jsonl. See cdale_log.yaml."
+    icon: mdi:notebook-edit-outline
+    mode: queued
+    max: 50
+    fields:
+      controller: {description: "hvac, water_heater, window, spare, targets, watchdog, human, ...", required: true}
+      rule: {description: "short stable slug", required: true}
+      action: {description: "what was done"}
+      area: {description: "area (family, bedrooms, a_frame, basement)"}
+      zone: {description: "zone (upstairs_loft, ...)"}
+      from: {description: "old value"}
+      to: {description: "new value"}
+      why: {description: "readable sentence with the numbers"}
+      extra: {description: "dict of numbers to keep"}
+    sequence:
+      - variables:
+          record: >-
+            {%- set ZONES = {'upstairs_loft': 'up_loft', 'downstairs_kitchen': 'down_kitchen',
+                             'upstairs_bedrooms': 'up_beds', 'downstairs_bedrooms': 'down_beds',
+                             'a_frame': 'aframe', 'basement': 'bsmt'} -%}
+            {%- set AREAS = {'family': 'sensor.emporia_monitor_heat_pump_living_power',
+                             'bedrooms': 'sensor.emporia_monitor_heat_pump_bedrooms_power',
+                             'a_frame': 'sensor.emporia_monitor_a_frame_power',
+                             'basement': 'sensor.emporia_monitor_heat_pump_basement_power'} -%}
+            {%- macro num(e, nd=1) -%}{{ (states(e) | float(none)) | round(nd) if has_value(e) and is_number(states(e)) else none }}{%- endmacro -%}
+            {%- set n = namespace(areas={}, zones={}) -%}
+            {%- for a, pw in AREAS.items() -%}
+              {%- set d = 'sensor.hvac_' ~ a ~ '_desired' -%}
+              {%- set kw = states(pw) | float(none) -%}
+              {%- if kw is not none and state_attr(pw, 'unit_of_measurement') != 'kW' -%}{%- set kw = kw / 1000 -%}{%- endif -%}
+              {%- set n.areas = dict(n.areas, **{a: {'mode': states(d), 'mem': state_attr(d, 'mode'),
+                   'since': state_attr(d, 'since'), 'rung': state_attr(d, 'rung'),
+                   'kw': kw | round(3) if kw is not none else none}}) -%}
+            {%- endfor -%}
+            {%- for z, s in ZONES.items() -%}
+              {%- set c = 'climate.' ~ z ~ '_heat_pump_ir' -%}
+              {%- set n.zones = dict(n.zones, **{z: {'room': num('sensor.temp_' ~ s) | float(none),
+                   't': num('input_number.hvac_target_' ~ z, 0) | float(none),
+                   'on': states('input_boolean.hvac_zone_on_' ~ z), 'mode': states(c),
+                   'sp': state_attr(c, 'temperature')}}) -%}
+            {%- endfor -%}
+            {%- set sp = 'sensor.offgrid_spare_power' -%}
+            {%- set hw = 'sensor.hot_water_left' -%}
+            {%- set snap = {
+                 'grid': {'off': states('binary_sensor.offgrid_active'),
+                          'online': states('binary_sensor.electrical_grid_online'),
+                          'occ': states('input_boolean.house_awake'),
+                          'shed': num('sensor.electrical_load_shed_stage', 0) | float(none)},
+                 'bat': {'soc': num('sensor.18kpv_battery_soc') | float(none), 'w': state_attr(sp, 'battery_w')},
+                 'pv': {'w': num('sensor.18kpv_pv_power', 0) | float(none),
+                        'v': [num('sensor.18kpv_pv1_voltage') | float(none), num('sensor.18kpv_pv2_voltage') | float(none),
+                              num('sensor.18kpv_pv3_voltage') | float(none)]},
+                 'house_w': state_attr(sp, 'house_w'),
+                 'spare': {'budget': num(sp, 0) | float(none), 'pv_clear': state_attr(sp, 'pv_clear'),
+                           'throttled': state_attr(sp, 'throttled'), 'phase': state_attr(sp, 'phase'),
+                           'ctl_w': state_attr(sp, 'controllable_w'),
+                           'window': states('binary_sensor.offgrid_solar_window')},
+                 't_out': num('sensor.temp_outdoor') | float(none),
+                 'areas': n.areas, 'zones': n.zones,
+                 'wh': {'sw': states('switch.water_heater'),
+                        'w': num('sensor.emporia_monitor_water_heater_power', 0) | float(none),
+                        'credit': num('sensor.water_heater_hot_water_credit', 3) | float(none),
+                        'gal': num(hw) | float(none), 'showers': state_attr(hw, 'showers'),
+                        'probe': num('sensor.water_heater_tank_top_temperature') | float(none),
+                        'desired': states('sensor.water_heater_desired'),
+                        'desired_rule': state_attr('sensor.water_heater_desired', 'rule')},
+                 'tun': {'share': num('input_number.offgrid_hot_water_share', 0) | float(none)}} -%}
+            {%- set r = {'ts': now().isoformat(timespec='seconds'), 'schema': 1,
+                         'ver': states('sensor.cdale_policy_version'),
+                         'controller': controller, 'rule': rule} -%}
+            {%- if action is defined and action not in (none, '') -%}{%- set r = dict(r, action=action) -%}{%- endif -%}
+            {%- if area is defined and area not in (none, '') -%}{%- set r = dict(r, area=area) -%}{%- endif -%}
+            {%- if zone is defined and zone not in (none, '') -%}{%- set r = dict(r, zone=zone) -%}{%- endif -%}
+            {%- if from is defined and from is not none -%}{%- set r = dict(r, **{'from': from | string}) -%}{%- endif -%}
+            {%- if to is defined and to is not none -%}{%- set r = dict(r, to=to | string) -%}{%- endif -%}
+            {%- if why is defined and why not in (none, '') -%}{%- set r = dict(r, why=why) -%}{%- endif -%}
+            {%- if extra is defined and extra is mapping and extra | length > 0 -%}{%- set r = dict(r, extra=extra) -%}{%- endif -%}
+            {{ dict(r, snap=snap) | to_json }}
+      - action: notify.send_message
+        target:
+          entity_id: notify.cdale_decisions   # PLACEHOLDER: the File integration's notify entity
+        data:
+          # HA may parse the rendered JSON back into a dict; to_json turns it into one line again
+          message: "{{ record if record is string else record | to_json }}"
+        continue_on_error: true
+
+automation:
+  # ---------------------------------------------------------------- boot record and startup pass
+  - id: cdale_startup
+    alias: "cdale: boot record and startup pass"
+    description: "At HA start: write `boot`, reset targets and zone switches from scratch, write `startup`."
+    mode: single
+    triggers:
+      - trigger: homeassistant
+        event: start
+    actions:
+      # let the template sensors render their start state first
+      - delay: "00:00:20"
+      - action: script.cdale_log
+        data:
+          controller: boot
+          rule: boot
+          action: start
+          why: "Home Assistant started"
+          extra: &boot_extra >-
+            {{ {'ha_version': states('sensor.home_assistant_version'),
+                'policy': states('sensor.cdale_policy_version'),
+                'tunables': {
+                  'spare': state_attr('sensor.offgrid_spare_power', 'tunables'),
+                  'window': state_attr('binary_sensor.offgrid_solar_window', 'tunables'),
+                  'water_heater': state_attr('sensor.water_heater_desired', 'tunables'),
+                  'hvac': state_attr('sensor.hvac_tunables', 'tunables'),
+                  'hot_water_share': states('input_number.offgrid_hot_water_share') | float(none),
+                  'watchdog_minutes': 5}} }}
+      - action: script.hvac_targets_reset
+        data:
+          reason: startup
+        continue_on_error: true
+      - action: script.cdale_log
+        data:
+          controller: startup
+          rule: startup
+          action: reset
+          why: >-
+            fresh start: targets 70 °F, zone switches on{{ ' (A-frame and basement off: off-grid)'
+            if is_state('binary_sensor.offgrid_active', 'on') else '' }}, modes re-picked,
+            ladders at rung 0, water-heater credit 0
+
+  - id: cdale_reload_record
+    alias: "cdale: record YAML reloads"
+    description: "A reload can change behaviour without a restart; write a boot-style record."
+    # restart + a short delay collapses a burst of reload events into one record
+    mode: restart
+    triggers:
+      - trigger: event
+        event_type: automation_reloaded
+        id: automation
+      - trigger: event
+        event_type: event_template_reloaded
+        id: template
+      - trigger: event
+        event_type: call_service
+        event_data:
+          service: reload
+        id: service
+      - trigger: event
+        event_type: call_service
+        event_data:
+          domain: homeassistant
+          service: reload_all
+        id: all
+    actions:
+      - delay: "00:00:10"
+      - action: script.cdale_log
+        data:
+          controller: boot
+          rule: reload
+          action: reload
+          why: >-
+            YAML reloaded ({{ trigger.id }}{{ ': ' ~ trigger.event.data.domain
+            if trigger.id == 'service' else '' }})
+          extra: *boot_extra
+
+  # ---------------------------------------------------------------- the 10-minute snapshot
+  - id: cdale_snapshot
+    alias: "cdale: 10-minute snapshot"
+    mode: single
+    triggers:
+      - trigger: time_pattern
+        minutes: "/10"
+    actions:
+      - action: script.cdale_log
+        data:
+          controller: snapshot
+          rule: snapshot
+
+  # ---------------------------------------------------------------- human inputs
+  - id: cdale_log_human_helpers
+    alias: "cdale: log human changes to targets, zone switches, occupancy and share"
+    mode: queued
+    max: 30
+    triggers:
+      - trigger: state
+        entity_id:
+          - input_number.hvac_target_upstairs_loft
+          - input_number.hvac_target_downstairs_kitchen
+          - input_number.hvac_target_upstairs_bedrooms
+          - input_number.hvac_target_downstairs_bedrooms
+          - input_number.hvac_target_a_frame
+          - input_number.hvac_target_basement
+          - input_boolean.hvac_zone_on_upstairs_loft
+          - input_boolean.hvac_zone_on_downstairs_kitchen
+          - input_boolean.hvac_zone_on_upstairs_bedrooms
+          - input_boolean.hvac_zone_on_downstairs_bedrooms
+          - input_boolean.hvac_zone_on_a_frame
+          - input_boolean.hvac_zone_on_basement
+          - input_boolean.house_awake
+          - input_number.offgrid_hot_water_share
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.from_state is not none and trigger.to_state is not none
+             and trigger.from_state.state not in ('unknown', 'unavailable')
+             and trigger.to_state.state not in ('unknown', 'unavailable')
+             and trigger.to_state.context.parent_id is none }}
+    actions:
+      - variables:
+          oid: "{{ trigger.entity_id.split('.')[1] }}"
+          kind: >-
+            {{ 'target' if oid.startswith('hvac_target_') else 'zone_switch' if oid.startswith('hvac_zone_on_')
+               else 'occupancy' if oid == 'house_awake' else 'share' }}
+          zone: "{{ oid | replace('hvac_target_', '') | replace('hvac_zone_on_', '') if kind in ('target', 'zone_switch') else '' }}"
+          source: "{{ 'ui' if trigger.to_state.context.user_id else 'device' }}"
+      - action: script.cdale_log
+        data:
+          controller: human
+          rule: "human_{{ kind }}"
+          action: set
+          zone: "{{ zone }}"
+          from: "{{ trigger.from_state.state }}"
+          to: "{{ trigger.to_state.state }}"
+          why: "{{ trigger.entity_id }} changed by a person ({{ source }})"
+          extra:
+            source: "{{ source }}"
+
+  - id: cdale_log_human_climate
+    alias: "cdale: log manual heat-pump changes"
+    mode: queued
+    max: 30
+    triggers:
+      - trigger: state
+        entity_id: &ir_climates
+          - climate.upstairs_loft_heat_pump_ir
+          - climate.downstairs_kitchen_heat_pump_ir
+          - climate.upstairs_bedrooms_heat_pump_ir
+          - climate.downstairs_bedrooms_heat_pump_ir
+          - climate.a_frame_heat_pump_ir
+          - climate.basement_heat_pump_ir
+      - trigger: state
+        entity_id: *ir_climates
+        attribute: temperature
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.from_state is not none and trigger.to_state is not none
+             and trigger.from_state.state not in ('unknown', 'unavailable')
+             and trigger.to_state.state not in ('unknown', 'unavailable')
+             and trigger.to_state.context.parent_id is none
+             and (trigger.from_state.state != trigger.to_state.state
+                  or trigger.from_state.attributes.temperature != trigger.to_state.attributes.temperature) }}
+    actions:
+      - variables:
+          zone: "{{ trigger.entity_id.split('.')[1] | replace('_heat_pump_ir', '') }}"
+          source: "{{ 'ui' if trigger.to_state.context.user_id else 'device' }}"
+      - action: script.cdale_log
+        data:
+          controller: human
+          rule: human_climate
+          action: set
+          zone: "{{ zone }}"
+          from: "{{ trigger.from_state.state }} {{ trigger.from_state.attributes.temperature }}"
+          to: "{{ trigger.to_state.state }} {{ trigger.to_state.attributes.temperature }}"
+          why: "{{ trigger.entity_id }} changed outside the controllers ({{ source }})"
+          extra:
+            source: "{{ source }}"
