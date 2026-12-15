@@ -1,0 +1,161 @@
+# Hot water left in the tank (sensor.hot_water_left): an estimate for the CYD and the on-grid peak block.
+#
+# The model: a 4-layer stratified tank, top to bottom, scaled by a 0.75 calibration. A single energy
+# balance ("kWh in = gallons out") overstates shower-usable water by about a quarter when the tank is
+# only partly charged, so the tank is split into layers that keep hot water on top.
+#
+# The tank: 46 gal (nominal 50) in 4 layers of about 11.5 gal; 140 °F thermostats, mixing valve to
+# 120 °F. Every minute:
+#   1. Element: the energy since the last tick (Emporia daily counter) goes into layer 1 (the upper
+#      element) while layer 1 is below 136 °F (140 - 4 °F differential), otherwise into layer 3 (the
+#      lower element). Upper priority, as the tank's own wiring does.
+#   2. Buoyancy: any layer warmer than the one above it mixes with it.
+#   3. Standby loss: UA 1.25 W/°F to a 65 °F basement, split over the layers (matches the measured
+#      0.45 kWh reheat every 5-6 h).
+#   4. Draw: hot water used = 24% of the gallons the well pumped (40% from 4 to 9 PM, when showers
+#      dominate; 264 gal per well kWh), skipped while a sprinkler zone runs. That much 120 °F-equivalent
+#      heat leaves the top and inlet water enters at the bottom (plug flow between the layers).
+#   5. Re-anchor: when the element had been heating and stops with the switch on, both thermostats are
+#      satisfied, so every layer is set back to 140 °F.
+#
+# What it publishes:
+#   state      shower-usable gallons (120 °F-equivalent): the layers from the top down that are at
+#              105 °F or more, each 11.5 gal x (T - inlet) / (120 - inlet), x 0.75. A full tank reads
+#              about 44 gal.
+#   showers    that / 11.5 gal (one 8-min shower at 1.8 GPM), a number. A full tank reads about 3.8.
+#              The CYD colours it (red < 0.5, yellow 0.5-1.5, green >= 1.5); no colour lives in HA.
+#   layers_next, usable_next, well_kwh, wh_kwh, ts, was_heating: the model's own state.
+#
+# Timing: HA renders the state and every attribute against the same previous `this`, so the layers
+# live in `layers_next`, `usable_next` reads them a tick later, and the state shows that a tick after:
+# a 2-minute lag, harmless here.
+#
+# Restarts: this is a model of the tank, not control state, so it is left to restore itself (ground
+# rule 10). After a long outage the standby step is capped at 1 h.
+#
+# Accuracy: rough. The draw comes from the well (the hot share varies 18-42% day to day) and the well
+# pumps in pressure-tank batches. The tank-top probe (aosmith.yaml) is what the peak block trusts first.
+#
+# Tunables (in the template): TSET 140 °F, DIFF 4 °F, UA 1.25 W/°F, TAMB 65 °F, HOT_SHARE 0.24 / 0.40,
+# GAL_PER_KWH 264, the monthly inlet table (°F, Jan-Dec: 45 44 45 47 50 53 56 57 56 53 49 46),
+# CALIB 0.75, SHOWER_GAL 11.5.
+#
+# Entities:
+#   sensor.emporia_monitor_well_daily_energy           daily counter (emporia.yaml), Wh or kWh
+#   sensor.emporia_monitor_water_heater_daily_energy   daily counter (emporia.yaml), Wh or kWh
+#   sensor.emporia_monitor_water_heater_power          W (kW handled)
+#   switch.water_heater                                PLACEHOLDER: the aosmith.yaml template switch has
+#                                                      `name: None`, so its entity ID comes from the
+#                                                      device name ("Water Heater" -> switch.water_heater)
+#   switch.sprinkler_controller_zone_{1..4}_*          PLACEHOLDER: sprinkler.yaml zone relays
+
+template:
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+    sensor:
+      - name: "Hot Water Left"
+        unique_id: hot_water_left
+        icon: mdi:water-thermometer
+        unit_of_measurement: gal
+        state_class: measurement
+        state: >
+          {{ (this.attributes.usable_next | default(44)) | float(44) }}
+        attributes:
+          showers: >
+            {{ ((this.attributes.usable_next | default(44) | float(44)) / 11.5) | round(1) }}
+          # The whole model runs here once per tick: the previous layers and readings from `this` in,
+          # the new layers out.
+          layers_next: >
+            {%- set TSET = 140.0 -%}{%- set DIFF = 4.0 -%}{%- set UA = 1.25 -%}{%- set TAMB = 65.0 -%}
+            {%- set M = 46.0 * 8.34 / 4 -%}{%- set BTU = 3412.14 -%}
+            {%- set HOT_SHARE = 0.40 if 16 <= now().hour < 21 else 0.24 -%}{%- set GAL_PER_KWH = 264 -%}
+            {%- set tin = [45, 44, 45, 47, 50, 53, 56, 57, 56, 53, 49, 46][now().month - 1] -%}
+            {%- set WE = 'sensor.emporia_monitor_well_daily_energy' -%}
+            {%- set HE = 'sensor.emporia_monitor_water_heater_daily_energy' -%}
+            {%- set w = states(WE) | float(-1) -%}
+            {%- if w >= 0 and state_attr(WE, 'unit_of_measurement') == 'Wh' %}{% set w = w / 1000 %}{% endif -%}
+            {%- set h = states(HE) | float(-1) -%}
+            {%- if h >= 0 and state_attr(HE, 'unit_of_measurement') == 'Wh' %}{% set h = h / 1000 %}{% endif -%}
+            {%- set pw = this.attributes.well_kwh | default(-1) | float(-1) -%}
+            {%- set ph = this.attributes.wh_kwh | default(-1) | float(-1) -%}
+            {%- set pts = this.attributes.ts | default(0) | float(0) -%}
+            {#- a counter that went down was reset at midnight: count from zero -#}
+            {%- set dw = 0 if (w < 0 or pw < 0) else (w - pw if w >= pw else w) -%}
+            {%- set dh = 0 if (h < 0 or ph < 0) else (h - ph if h >= ph else h) -%}
+            {%- set ts = as_timestamp(now()) -%}
+            {%- set dt = 0 if pts <= 0 else [[(ts - pts) / 3600, 0] | max, 1] | min -%}
+            {%- set irr = ['switch.sprinkler_controller_zone_1_lower_front_yard',
+                           'switch.sprinkler_controller_zone_2_upper_front_yard',
+                           'switch.sprinkler_controller_zone_3_lower_east_yard',
+                           'switch.sprinkler_controller_zone_4_upper_east_yard']
+                          | select('is_state', 'on') | list | count > 0 -%}
+            {%- set draw_gal = 0 if irr else dw * GAL_PER_KWH * HOT_SHARE -%}
+            {%- set prev = this.attributes.layers_next | default([TSET, TSET, TSET, TSET]) -%}
+            {%- set ns = namespace(T=prev | map('float', TSET) | list) -%}
+            {%- if ns.T | count != 4 %}{% set ns.T = [TSET, TSET, TSET, TSET] %}{% endif -%}
+            {#- 1. element: upper priority -#}
+            {%- if dh > 0 -%}
+              {%- set k = 1 if ns.T[1] < TSET - DIFF else 3 -%}
+              {%- set ns.T = ns.T[:k] + [ns.T[k] + dh * BTU / M] + ns.T[k + 1:] -%}
+            {%- endif -%}
+            {#- 2. buoyancy: bubble warmer layers up -#}
+            {%- for _ in range(4) -%}
+              {%- for k in [3, 2, 1] -%}
+                {%- if ns.T[k] > ns.T[k - 1] -%}
+                  {%- set a = (ns.T[k] + ns.T[k - 1]) / 2 -%}
+                  {%- set ns.T = ns.T[:k - 1] + [a, a] + ns.T[k + 1:] -%}
+                {%- endif -%}
+              {%- endfor -%}
+            {%- endfor -%}
+            {#- 3. standby losses -#}
+            {%- set ns2 = namespace(out=[]) -%}
+            {%- for t in ns.T -%}{%- set ns2.out = ns2.out + [t - UA / 4 * (t - TAMB) * dt * 3.412 / M] -%}{%- endfor -%}
+            {%- set ns.T = ns2.out -%}
+            {#- 4. draw from the top, inlet water at the bottom -#}
+            {%- set nd = namespace(need=draw_gal * 8.34 * (120 - tin) / BTU) -%}
+            {%- for _ in range(4) -%}
+              {%- if nd.need > 1e-9 and ns.T[0] > tin + 0.5 -%}
+                {%- set per = M * (ns.T[0] - tin) / BTU -%}
+                {%- set f = [1.0, nd.need / per] | min -%}
+                {%- set nd.need = nd.need - f * per -%}
+                {%- set ns.T = [(1 - f) * ns.T[0] + f * ns.T[1], (1 - f) * ns.T[1] + f * ns.T[2],
+                                (1 - f) * ns.T[2] + f * ns.T[3], (1 - f) * ns.T[3] + f * tin] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {#- 5. re-anchor when the tank says it is satisfied -#}
+            {%- set PE = 'sensor.emporia_monitor_water_heater_power' -%}
+            {%- set p = states(PE) | float(0) -%}
+            {%- if state_attr(PE, 'unit_of_measurement') == 'kW' %}{% set p = p * 1000 %}{% endif -%}
+            {%- set was = this.attributes.was_heating | default(false) -%}
+            {%- if was and p < 50 and is_state('switch.water_heater', 'on') -%}
+              {%- set ns.T = [TSET, TSET, TSET, TSET] -%}
+            {%- endif -%}
+            {{ ns.T | map('round', 4) | list }}
+          usable_next: >
+            {%- set tin = [45, 44, 45, 47, 50, 53, 56, 57, 56, 53, 49, 46][now().month - 1] -%}
+            {%- set T = this.attributes.layers_next | default([140, 140, 140, 140]) -%}
+            {%- set ns = namespace(g=0.0, ok=true) -%}
+            {%- for t in T | map('float', 140) -%}
+              {%- if ns.ok and t >= 105 -%}{%- set ns.g = ns.g + 11.5 * (t - tin) / (120 - tin) -%}
+              {%- else -%}{%- set ns.ok = false -%}{%- endif -%}
+            {%- endfor -%}
+            {#- CALIB 0.75: the layer count ignores inlet mixing and moves in 1.3-shower steps; against a
+                12-layer tank model the daily peaks fit truth = 0.75 x this -#}
+            {{ (ns.g * 0.75) | round(1) }}
+          well_kwh: >
+            {% set WE = 'sensor.emporia_monitor_well_daily_energy' %}
+            {% set w = states(WE) | float(-1) %}
+            {% if w >= 0 and state_attr(WE, 'unit_of_measurement') == 'Wh' %}{% set w = w / 1000 %}{% endif %}
+            {{ w if w >= 0 else (this.attributes.well_kwh | default(-1)) }}
+          wh_kwh: >
+            {% set HE = 'sensor.emporia_monitor_water_heater_daily_energy' %}
+            {% set h = states(HE) | float(-1) %}
+            {% if h >= 0 and state_attr(HE, 'unit_of_measurement') == 'Wh' %}{% set h = h / 1000 %}{% endif %}
+            {{ h if h >= 0 else (this.attributes.wh_kwh | default(-1)) }}
+          ts: "{{ as_timestamp(now()) }}"
+          was_heating: >
+            {% set PE = 'sensor.emporia_monitor_water_heater_power' %}
+            {% set p = states(PE) | float(0) %}
+            {% if state_attr(PE, 'unit_of_measurement') == 'kW' %}{% set p = p * 1000 %}{% endif %}
+            {{ p > 1000 or ((this.attributes.was_heating | default(false)) and p >= 50) }}

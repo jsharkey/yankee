@@ -1,0 +1,175 @@
+# Zone targets (T) and zone on/off switches for the six heat-pump zones.
+#
+# T (input_number.hvac_target_<zone>, °F, 60-80, step 1) is the zone's target. The mode
+# controller (hvac_modes.yaml) derives the setpoints from it on-grid while occupied: HEAT holds
+# T - 2, COOL holds T + 4. The CYD warmer/cooler buttons nudge it while occupied.
+#
+# The zone switch (input_boolean.hvac_zone_on_<zone>) is the CYD's power state for the zone:
+#   off: the controller sends the unit `off` and leaves it off, whatever the mode logic says;
+#   on:  the unit is *allowed* to run; the mode, off-grid window and vacant rules still apply.
+#
+# Rules:
+#   - Every vacant -> occupied change (input_boolean.house_awake off -> on; a state trigger with
+#     from/to, so a reload can't fire it) and the startup pass (cdale_log.yaml calls the script
+#     with reason: startup; ground rule 10) run script.hvac_targets_reset:
+#       every T back to DEFAULT_T (70 °F), every zone switch on, except the A-frame and the
+#       basement while off-grid (binary_sensor.offgrid_active on): those two are set off.
+#     It writes one `targets` record, rule reset_<reason>.
+#   - When the grid returns while occupied (offgrid_active on -> off), the A-frame and basement
+#     switches go back on so they follow the on-grid occupied rules. Rule grid_return.
+#
+# Tunables: DEFAULT_T 70 °F (here, in the script's variables, and as each slider's `initial`).
+# `initial:` means the helpers don't restore after a restart, which is what we want (fresh start).
+#
+# Entities used: input_boolean.house_awake (existing), binary_sensor.offgrid_active
+# (offgrid_core.yaml), script.cdale_log (cdale_log.yaml).
+#
+# Context: both automations are state-triggered, so their helper writes carry a parent_id and the
+# human-input logger in cdale_log.yaml doesn't log them as people's changes.
+
+input_number:
+  hvac_target_upstairs_loft: &target
+    name: "HVAC target upstairs loft"
+    min: 60
+    max: 80
+    step: 1
+    initial: 70
+    unit_of_measurement: "°F"
+    mode: slider
+    icon: mdi:thermostat
+  hvac_target_downstairs_kitchen:
+    <<: *target
+    name: "HVAC target downstairs kitchen"
+  hvac_target_upstairs_bedrooms:
+    <<: *target
+    name: "HVAC target upstairs bedrooms"
+  hvac_target_downstairs_bedrooms:
+    <<: *target
+    name: "HVAC target downstairs bedrooms"
+  hvac_target_a_frame:
+    <<: *target
+    name: "HVAC target A-frame"
+  hvac_target_basement:
+    <<: *target
+    name: "HVAC target basement"
+
+input_boolean:
+  hvac_zone_on_upstairs_loft:
+    name: "HVAC zone on upstairs loft"
+    initial: true
+    icon: mdi:power
+  hvac_zone_on_downstairs_kitchen:
+    name: "HVAC zone on downstairs kitchen"
+    initial: true
+    icon: mdi:power
+  hvac_zone_on_upstairs_bedrooms:
+    name: "HVAC zone on upstairs bedrooms"
+    initial: true
+    icon: mdi:power
+  hvac_zone_on_downstairs_bedrooms:
+    name: "HVAC zone on downstairs bedrooms"
+    initial: true
+    icon: mdi:power
+  hvac_zone_on_a_frame:
+    name: "HVAC zone on A-frame"
+    initial: true
+    icon: mdi:power
+  hvac_zone_on_basement:
+    name: "HVAC zone on basement"
+    initial: true
+    icon: mdi:power
+
+script:
+  hvac_targets_reset:
+    alias: "HVAC: reset zone targets and zone switches"
+    description: "Every T to 70 °F, every zone switch on (A-frame and basement off while off-grid)."
+    mode: queued
+    max: 10
+    fields:
+      reason:
+        description: "occupied (vacant -> occupied) or startup (the HA start pass)"
+        required: true
+        example: occupied
+    variables:
+      default_t: 70
+      offgrid: "{{ is_state('binary_sensor.offgrid_active', 'on') }}"
+      house_on: >-
+        {{ ['input_boolean.hvac_zone_on_upstairs_loft', 'input_boolean.hvac_zone_on_downstairs_kitchen',
+            'input_boolean.hvac_zone_on_upstairs_bedrooms', 'input_boolean.hvac_zone_on_downstairs_bedrooms'] }}
+      aux: "{{ ['input_boolean.hvac_zone_on_a_frame', 'input_boolean.hvac_zone_on_basement'] }}"
+      switches_on: "{{ house_on if offgrid else house_on + aux }}"
+      switches_off: "{{ aux if offgrid else [] }}"
+    sequence:
+      - action: input_number.set_value
+        target:
+          entity_id:
+            - input_number.hvac_target_upstairs_loft
+            - input_number.hvac_target_downstairs_kitchen
+            - input_number.hvac_target_upstairs_bedrooms
+            - input_number.hvac_target_downstairs_bedrooms
+            - input_number.hvac_target_a_frame
+            - input_number.hvac_target_basement
+        data:
+          value: "{{ default_t }}"
+      - action: input_boolean.turn_on
+        target:
+          entity_id: "{{ switches_on }}"
+      - if:
+          - condition: template
+            value_template: "{{ switches_off | length > 0 }}"
+        then:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: "{{ switches_off }}"
+      - action: script.cdale_log
+        data:
+          controller: targets
+          rule: "reset_{{ reason }}"
+          action: reset
+          to: "{{ default_t }}"
+          why: >-
+            {{ 'vacant -> occupied' if reason == 'occupied' else 'HA start' }}: every target to
+            {{ default_t }} °F, zone switches on{{ ' except the A-frame and basement (off-grid)' if offgrid else '' }}
+          extra:
+            target_f: "{{ default_t }}"
+            offgrid: "{{ 1 if offgrid else 0 }}"
+
+automation:
+  - id: hvac_targets_reset_on_occupied
+    alias: "HVAC: reset targets on vacant -> occupied"
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.house_awake
+        from: "off"
+        to: "on"
+    actions:
+      - action: script.hvac_targets_reset
+        data:
+          reason: occupied
+
+  - id: hvac_targets_grid_return
+    alias: "HVAC: A-frame and basement back on when the grid returns while occupied"
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.offgrid_active
+        from: "on"
+        to: "off"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.house_awake
+        state: "on"
+    actions:
+      - action: input_boolean.turn_on
+        target:
+          entity_id:
+            - input_boolean.hvac_zone_on_a_frame
+            - input_boolean.hvac_zone_on_basement
+      - action: script.cdale_log
+        data:
+          controller: targets
+          rule: grid_return
+          action: turn_on
+          to: "on"
+          why: "grid back while occupied: A-frame and basement zone switches on (on-grid occupied rules)"
