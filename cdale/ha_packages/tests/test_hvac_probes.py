@@ -48,13 +48,19 @@ c.eq(auto["triggers"][0]["entity_id"], [f"sensor.temp_{z}" for z in ZONES], "log
 A, B, C, D = (f"sensor.p{i}" for i in "abcd")
 
 
-def probe(srcs, states, units=None, reported=None):
-    """states: {e: value}; reported: {e: minutes ago} (default 5)."""
-    w = World({e: str(v) for e, v in states.items()},
-              attrs={(e, "unit_of_measurement"): u for e, u in (units or {}).items()}, now=NOW,
-              changed={e: NOW - dt.timedelta(hours=10) for e in states},
-              reported={e: NOW - dt.timedelta(minutes=(reported or {}).get(e, 5)) for e in states})
-    p = w.value(PROBE, variables={"sources": srcs})
+SELF = "sensor.temp_up_loft"
+c.true(all(b["actions"][0]["variables"]["zone_sensor"] == f"sensor.temp_{z}" for z, (b, _) in blocks.items()),
+       "each zone names itself (for its previous dropped list)")
+
+
+def probe(srcs, states, units=None, reported=None, was=None, now=NOW):
+    """states: {e: value}; reported: {e: minutes ago} (default 5); was: the previous dropped attribute."""
+    at = {(e, "unit_of_measurement"): u for e, u in (units or {}).items()}
+    at[(SELF, "dropped")] = was
+    w = World({e: str(v) for e, v in states.items()}, attrs=at, now=now,
+              changed={e: now - dt.timedelta(hours=10) for e in states},
+              reported={e: now - dt.timedelta(minutes=(reported or {}).get(e, 5)) for e in states})
+    p = w.value(PROBE, variables={"sources": srcs, "zone_sensor": SELF})
     ent = blocks["up_loft"][1]
     vs = {"probe": p}
     return p, truthy(w.render(ent["availability"], variables=vs)), w.value(ent["state"], variables=vs)
@@ -74,11 +80,11 @@ p, av, _ = probe([A], {})
 c.eq((av, p["dropped"]), (False, {A: "missing"}), "no such entity -> unavailable")
 p, av, st = probe([A], {A: 20}, units={A: "°C"})
 c.eq((av, st), (True, 68.0), "°C converted")
-p, av, _ = probe([A], {A: 68}, reported={A: 239})
-c.true(av, "239 min quiet: still used")
-p, av, _ = probe([A], {A: 68}, reported={A: 240})
-c.eq((av, p["dropped"]), (False, {A: "stale"}), "240 min quiet: stale")
+p, av, _ = probe([A], {A: 68}, reported={A: 119})
+c.true(av, "119 min quiet: still used")
 p, av, _ = probe([A], {A: 68}, reported={A: 120})
+c.eq((av, p["dropped"]), (False, {A: "stale"}), "120 min quiet: stale")
+p, av, _ = probe([A], {A: 68}, reported={A: 90})
 c.true(av, "a single source can't be judged stuck")
 for v, ok in ((19.9, False), (20, True), (110, True), (110.1, False)):
     p, av, _ = probe([A], {A: v})
@@ -94,15 +100,45 @@ p, av, st = probe([A, B], {A: 67, B: 70}, reported={B: 300})
 c.eq((st, p["dropped"]), (67.0, {B: "stale"}), "one stale: the other")
 p, av, _ = probe([A, B], {A: 67, B: 70}, reported={A: 300, B: 300})
 c.eq((av, p["dropped"]), (False, {A: "stale", B: "stale"}), "both stale: unavailable")
-# stuck: quiet 60 min and > 1.5 °F from the fresh one
-p, av, st = probe([A, B], {A: 72, B: 70}, reported={A: 60})
+# stuck: quiet 45 min and > 1 °F from the fresh one
+p, av, st = probe([A, B], {A: 71.1, B: 70}, reported={A: 45})
 c.eq((st, p["dropped"]), (70.0, {A: "stuck"}), "stuck: quiet and off")
-p, av, st = probe([A, B], {A: 71.5, B: 70}, reported={A: 60})
-c.eq((st, p["dropped"]), (70.8, {}), "quiet but agrees: kept")
-p, av, st = probe([A, B], {A: 72, B: 70}, reported={A: 59})
-c.eq(p["dropped"], {}, "59 min: not yet stuck")
+p, av, st = probe([A, B], {A: 71, B: 70}, reported={A: 45})
+c.eq((st, p["dropped"]), (70.5, {}), "quiet but within 1 °F: kept")
+p, av, st = probe([A, B], {A: 72, B: 70}, reported={A: 44})
+c.eq(p["dropped"], {}, "44 min: not yet stuck")
 p, av, st = probe([A, B], {A: 72, B: 70}, reported={A: 90, B: 90})
 c.eq((st, p["dropped"]), (71.0, {}), "both quiet: nothing to compare with, both kept")
+# once stuck, it stays stuck while quiet, even when the room comes back past it
+p, av, st = probe([A, B], {A: 70.2, B: 70}, reported={A: 70}, was={A: "stuck"})
+c.eq((st, p["dropped"]), (70.0, {A: "stuck"}), "stuck holds while quiet")
+p, av, st = probe([A, B], {A: 70.2, B: 70}, reported={A: 1}, was={A: "stuck"})
+c.eq((st, p["dropped"]), (70.1, {}), "reports again: back in")
+p, av, st = probe([A, B], {A: 70.2, B: 70}, reported={A: 70}, was={B: "stuck"})
+c.eq(p["dropped"], {}, "another source's old stuck doesn't carry over")
+
+# a synthetic freeze, minute by minute: A reports every 15 min, then freezes at 68.3 for 4 h while
+# the room falls 2 °F and comes back; B reports only on 0.36 °F changes. A must leave the mean once
+# it's clearly behind (> 1 °F off after 45 min quiet), stay out through the recovery, and come back
+# when it reports again.
+t0 = NOW - dt.timedelta(hours=5)
+room = lambda m: 68.3 - 2.0 * min(m, 120) / 120 + 2.0 * max(0, m - 120) / 120 if m >= 0 else 68.3
+was, out, b_val, b_rep = {}, {}, 68.28, t0
+for m in range(-30, 250):
+    t = NOW - dt.timedelta(hours=5) + dt.timedelta(minutes=m)
+    if abs(room(m) - b_val) >= 0.36:
+        b_val, b_rep = round(room(m), 2), t
+    a_rep = t0 if m >= 0 else t - dt.timedelta(minutes=m % 15)
+    a_val = 68.3 if m >= 0 else room(m)
+    p, _, st = probe([A, B], {A: a_val, B: b_val}, was=was, now=t,
+                     reported={A: (t - a_rep).total_seconds() / 60, B: (t - b_rep).total_seconds() / 60})
+    was = p["dropped"]
+    out[m] = (st, dict(was))
+first = min(m for m, (_, d) in out.items() if A in d)
+c.true(45 <= first <= 90, f"frozen A dropped after {first} min")
+c.true(all(A in d for m, (_, d) in out.items() if first <= m < 240), "A stays out through the recovery")
+c.eq(out[230][1].get(A), "stale", "stale by 2 h")
+c.true(all(abs(st - room(m)) <= 0.8 for m, (st, d) in out.items() if m >= 0), "mean stays near the room")
 
 # three or more: outliers
 p, av, st = probe([A, B, C], {A: 68, B: 69, C: 80})
@@ -122,8 +158,8 @@ cond = auto["conditions"][0]["value_template"]
 
 
 class S:
-    def __init__(self, state, attrs=None):
-        self.state, self.attributes = state, attrs or {}
+    def __init__(self, state, attrs=None, at=NOW):
+        self.state, self.attributes, self.last_changed = state, attrs or {}, at
 
 
 def run(tid, frm, to):
@@ -148,8 +184,12 @@ c.eq(r["rule"], "probe_restored", "restore logged")
 c.eq(run("dropped", S("68", {"dropped": {B: "stale"}}), S("unavailable")), None, "going unavailable: not a restore")
 r = run("all_lost", S("68", {"dropped": {B: "stale"}, "used": [A]}), S("unavailable"))
 c.eq((r["rule"], r["action"]), ("probe_all_lost", "follow_me_off"), "all lost")
-r = run("back", S("unavailable"), S("68", {"used": [A]}))
+r = run("back", S("unavailable", at=NOW - dt.timedelta(minutes=6)), S("68", {"used": [A]}))
 c.eq(r["rule"], "probe_back", "back")
+c.eq(run("back", S("unavailable", at=NOW - dt.timedelta(seconds=15)), S("68", {"used": [A]})), None,
+     "back from a 15 s blip: not logged")
+TR = {t["id"]: t for t in auto["triggers"]}
+c.eq((TR["dropped"].get("for"), TR["all_lost"].get("for")), ("00:02:00", "00:05:00"), "log debounce")
 c.eq(run("all_lost", S("unknown"), S("unavailable")), None, "startup unknown ignored")
 c.true("notify.pushover" in str(auto["actions"][1]["choose"][0]["sequence"]), "all lost sends Pushover")
 c.done()

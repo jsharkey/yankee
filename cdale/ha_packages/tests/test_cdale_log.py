@@ -10,7 +10,7 @@ c.eq(pkg.script("cdale_log")["mode"], "queued")
 c.true(pkg.script("cdale_log")["max"] >= 50, "queue max")
 
 w = World({
-    "sensor.cdale_policy_version": "2026.12.15-5", "binary_sensor.offgrid_active": "off",
+    "sensor.cdale_policy_version": "2026.12.15-6", "binary_sensor.offgrid_active": "off",
     "input_boolean.house_awake": "on", "sensor.offgrid_load_shed_stage": "0",
     "sensor.18kpv_grid_frequency": "60.0", "sensor.18kpv_eps_power": "0",
     "sensor.18kpv_battery_soc": "97.0", "sensor.18kpv_pv_power": "3210", "sensor.18kpv_pv1_voltage": "441.2",
@@ -29,7 +29,7 @@ v = {"controller": "hvac", "rule": "ongrid_occupied_heat", "action": "set_mode",
      "zone": "upstairs_loft", "from": "cool", "to": "heat", "why": "mean room-T -2.4", "extra": {"draw": 850}}
 line = w.render(rec_tpl, variables=v)
 r = json.loads(line)
-c.eq(r["schema"], 1); c.eq(r["ver"], "2026.12.15-5"); c.eq(r["controller"], "hvac")
+c.eq(r["schema"], 1); c.eq(r["ver"], "2026.12.15-6"); c.eq(r["controller"], "hvac")
 c.eq(r["from"], "cool"); c.eq(r["to"], "heat"); c.eq(r["extra"], {"draw": 850})
 s = r["snap"]
 c.eq(s["bat"]["soc"], 97.0); c.eq(s["pv"]["w"], 3210.0); c.eq(s["pv"]["v"][0], 441.2); c.eq(s["pv"]["v"][1], None)

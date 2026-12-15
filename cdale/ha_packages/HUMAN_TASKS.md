@@ -20,6 +20,17 @@ See `../README.md` for how the pieces fit together.
       `notify.pushover` in `hvac_watchdog.yaml` and `alerts.yaml`).
 - [ ] **HA version sensor:** the boot record reads `sensor.home_assistant_version` (placeholder). Add the
       Version integration, or name the sensor you already have.
+- [ ] **Room probes: fill them in.** In `hvac_probes.yaml`, replace each
+      `sensor.placeholder_<zone>_temperature` with the real Zigbee probe(s) for that zone, one or more
+      per zone (°F or °C), for `up_loft`, `down_kitchen`, `up_beds`, `down_beds`, `aframe` and `bsmt`.
+      Each zone's list is written once, in its `&src_<zone>` anchor.
+- [ ] **Room probes: delete the old helpers first.** If `sensor.temp_up_loft`, `sensor.temp_down_kitchen`,
+      `sensor.temp_up_beds`, `sensor.temp_down_beds`, `sensor.temp_aframe` or `sensor.temp_bsmt` already
+      exist (min/max or template helpers in the UI), delete them before deploying, or HA names the
+      package's sensors `..._2` and the IR nodes keep reading the old ones.
+- [ ] **Room probes: check reporting.** In Developer Tools → States, each probe's `last_reported`
+      should move at least hourly even when the temperature is steady. A probe silent for 2 h is
+      dropped as `stale`; if one of yours is quieter than that when healthy, raise `STALE_MIN`.
 - [ ] **Retire the existing UI automations** that touch the heat pumps, the water heater or
       `input_boolean.house_awake`: the old vacant setback, vacation switching and the load-shed
       actions. The packages replace them; both running would fight.
@@ -53,13 +64,6 @@ units or sign), or give the right one.
       while it's open.
 - [ ] `sensor.tze200_a8sdabtg_ts0601_9_bunkrm_temperature`: the air around the tank, for the tank's
       standby loss (`hot_water.yaml`; 55 °F while it has no value).
-- [ ] **Room probes** (`hvac_probes.yaml`): replace each `sensor.placeholder_<zone>_temperature` with
-      the real Zigbee probe(s) for that zone, one or more per zone (°F or °C). Each zone's list is
-      written once, in its `&src_<zone>` anchor. If `sensor.temp_up_loft` etc. already exist as UI
-      helpers (min/max or template), **delete them first**, or HA names the package's ones `_2`.
-- [ ] Check the probes report at least hourly even when the temperature doesn't change (Developer
-      Tools → States: `last_reported` moves). A probe that only reports on change would be dropped as
-      `stale` after 4 h of steady temperature; then raise `STALE_MIN` or the probe's reporting.
 - [ ] `sensor.18kpv_grid_frequency` keeps a value (e.g. 0 Hz) during an outage. If it goes
       unavailable, so does the off-grid gate: the water heater then goes off (`grid_unknown`) and the
       house heat pumps hold their last state.

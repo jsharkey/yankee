@@ -15,12 +15,12 @@
 # over the sources that are still good. Sources are dropped, each for as long as the reason holds:
 #   missing      no such entity, or no number (unavailable / unknown)
 #   implausible  outside MIN_F..MAX_F (a dead battery or a bad reading)
-#   stale        no report at all for STALE_MIN. Zigbee probes report at least hourly even when the
-#                value doesn't change (last_reported moves), so 4 h of silence means it's stuck. ZHA
-#                only marks a battery device unavailable after 6 h, and some never do.
-#   stuck        no report for STUCK_MIN while it reads more than STUCK_F away from the median of the
-#                sources that did report in that time: frozen while the room moved. Needs one fresh
-#                source to compare with.
+#   stale        no report at all for STALE_MIN (2 h). Seen: a probe that reports every 15 min went
+#                silent for almost 4 h, frozen, while still "available" (ZHA only marks a battery
+#                device unavailable after 6 h); a change-only probe's quiet spells run up to ~85 min.
+#   stuck        no report for STUCK_MIN (45 min) while it reads more than STUCK_F (1 °F) away from the
+#                median of the sources that did report in that time: frozen while the room moved. It
+#                then stays stuck until it reports again. Needs one fresh source to compare with.
 #   outlier      with 3 or more good sources, more than OUTLIER_F from their median (a probe in the
 #                sun, on a cold wall, or reading wrong).
 # With every source dropped the sensor is UNAVAILABLE. The IR node then gets no temperature (NaN),
@@ -32,12 +32,13 @@
 # Attributes: sources ({entity: {f, status}}), used (the entities in the mean), dropped ({entity:
 # status}). No ages in the attributes, so the recorder only writes when something changes.
 #
-# hvac_probes_log logs a source being dropped or coming back (controller probes, rules probe_dropped /
-# probe_restored), and a zone losing every source (probe_all_lost, plus one Pushover: the unit is on
-# its own thermistor) or getting one back (probe_back).
+# hvac_probes_log logs a source being dropped or coming back for 2 min (controller probes, rules
+# probe_dropped / probe_restored), and a zone losing every source for 5 min (probe_all_lost, plus one
+# Pushover: past the IR nodes' ride-through, the unit is on its own thermistor) or getting one back
+# after such a loss (probe_back). Seconds-long unavailable blips (ZHA restarts) are not logged.
 #
 # Tunables (named constants in the template; test_hvac_probes.py checks the sensors agree):
-#   STALE_MIN 240, STUCK_MIN 60, STUCK_F 1.5 °F, OUTLIER_F 5 °F, MIN_F 20 °F, MAX_F 110 °F
+#   STALE_MIN 120, STUCK_MIN 45, STUCK_F 1.0 °F, OUTLIER_F 5 °F, MIN_F 20 °F, MAX_F 110 °F
 #
 # PLACEHOLDER: every sensor.placeholder_*_temperature below: the real Zigbee probes for each zone,
 # one or more per zone (HUMAN_TASKS.md). notify.pushover.
@@ -54,13 +55,15 @@ template:
     actions:
       - variables:
           sources: *src_up_loft
+          zone_sensor: sensor.temp_up_loft
           probe: &probe >-
-            {%- set STALE_MIN = 240 -%}
-            {%- set STUCK_MIN = 60 -%}
-            {%- set STUCK_F = 1.5 -%}
+            {%- set STALE_MIN = 120 -%}
+            {%- set STUCK_MIN = 45 -%}
+            {%- set STUCK_F = 1.0 -%}
             {%- set OUTLIER_F = 5.0 -%}
             {%- set MIN_F = 20 -%}
             {%- set MAX_F = 110 -%}
+            {%- set was = state_attr(zone_sensor, 'dropped') or {} -%}
             {%- set n = namespace(rows=[], out=[], fresh=[]) -%}
             {#- 1. read every source: value in °F, minutes since it last reported -#}
             {%- for e in sources -%}
@@ -77,10 +80,12 @@ template:
                 {%- if st == 'ok' and age < STUCK_MIN -%}{%- set n.fresh = n.fresh + [v] -%}{%- endif -%}
               {%- endif -%}
             {%- endfor -%}
-            {#- 2. stuck: quiet for STUCK_MIN and away from the sources that did report -#}
+            {#- 2. stuck: quiet for STUCK_MIN and away from the sources that did report; once stuck it
+                   stays stuck until it reports again (no flapping as the room moves past it) -#}
             {%- set fm = n.fresh | median if n.fresh | count > 0 else none -%}
             {%- for r in n.rows -%}
-              {%- if r.status == 'ok' and fm is not none and r.age >= STUCK_MIN and (r.f - fm) | abs > STUCK_F -%}
+              {%- if r.status == 'ok' and r.age >= STUCK_MIN
+                     and (was.get(r.e) == 'stuck' or (fm is not none and (r.f - fm) | abs > STUCK_F)) -%}
                 {%- set n.out = n.out + [dict(r, status='stuck')] -%}
               {%- else -%}
                 {%- set n.out = n.out + [r] -%}
@@ -131,6 +136,7 @@ template:
     actions:
       - variables:
           sources: *src_down_kitchen
+          zone_sensor: sensor.temp_down_kitchen
           probe: *probe
     sensor:
       - name: "Temp Down Kitchen"
@@ -153,6 +159,7 @@ template:
     actions:
       - variables:
           sources: *src_up_beds
+          zone_sensor: sensor.temp_up_beds
           probe: *probe
     sensor:
       - name: "Temp Up Beds"
@@ -175,6 +182,7 @@ template:
     actions:
       - variables:
           sources: *src_down_beds
+          zone_sensor: sensor.temp_down_beds
           probe: *probe
     sensor:
       - name: "Temp Down Beds"
@@ -197,6 +205,7 @@ template:
     actions:
       - variables:
           sources: *src_aframe
+          zone_sensor: sensor.temp_aframe
           probe: *probe
     sensor:
       - name: "Temp Aframe"
@@ -219,6 +228,7 @@ template:
     actions:
       - variables:
           sources: *src_bsmt
+          zone_sensor: sensor.temp_bsmt
           probe: *probe
     sensor:
       - name: "Temp Bsmt"
@@ -248,10 +258,14 @@ automation:
           - sensor.temp_aframe
           - sensor.temp_bsmt
         attribute: dropped
+        # a source blipping unavailable for seconds (seen at every ZHA restart) isn't news
+        for: "00:02:00"
         id: dropped
       - trigger: state
         entity_id: *probe_sensors
         to: unavailable
+        # the IR nodes ride through 5 min on the last reading; only a longer loss is news
+        for: "00:05:00"
         id: all_lost
       - trigger: state
         entity_id: *probe_sensors
@@ -263,6 +277,8 @@ automation:
           {{ trigger.from_state is not none and trigger.to_state is not none
              and trigger.from_state.state != 'unknown' and trigger.to_state.state != 'unknown'
              and not (trigger.id == 'back' and trigger.to_state.state == 'unavailable')
+             and not (trigger.id == 'back'
+                      and (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() < 300)
              and not (trigger.id == 'dropped'
                       and 'unavailable' in [trigger.from_state.state, trigger.to_state.state]) }}
     actions:

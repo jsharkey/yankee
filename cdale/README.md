@@ -147,14 +147,15 @@ Each zone's `sensor.temp_<zone>` (what the IR node sends as Follow Me, and what 
 alerts read) is the mean of one or more probes, in °F. A probe is left out while it is:
 - **missing:** unavailable, unknown or not there;
 - **implausible:** outside 20-110 °F;
-- **stale:** no report at all for 4 h (Zigbee probes report at least hourly even when the value is
-  steady, so silence means it's stuck; ZHA only marks it unavailable after 6 h, if ever);
-- **stuck:** no report for 1 h while more than 1.5 °F away from the probes that did report;
+- **stale:** no report at all for 2 h (a probe can freeze while still "available": ZHA only marks a
+  battery device unavailable after 6 h, if ever);
+- **stuck:** no report for 45 min while more than 1 °F away from the probes that did report; it then
+  stays out until it reports again;
 - **an outlier:** with 3 or more good probes, more than 5 °F from their median.
 
 With no good probe left the sensor is unavailable. The IR node rides through 5 min on the last good
 reading, then stops Follow Me and the unit runs on its own thermistor (one Pushover, and the log says so); the controllers hold that area. Drops and
-returns are logged (controller `probes`).
+returns lasting 2 min are logged (controller `probes`); seconds-long blips (ZHA restarts) aren't.
 
 ## When Home Assistant is lost (ESPHome)
 
