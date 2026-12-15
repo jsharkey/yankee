@@ -19,8 +19,8 @@
 # 0.5-1.5 and green from 1.5.
 # All show/hide is done by one script, panel_update, which every input calls.
 # Home Assistant lost: once the panel has had no Home Assistant connection
-# (one subscribed to states, so a log viewer doesn't count) for 30 s, from
-# boot or from a drop, it shows page_offline, a bouncing amber warning, over
+# (one subscribed to states, so a log viewer doesn't count) for 5 min, from
+# boot or from a drop, it shows page_offline, bouncing like the away text, over
 # the awake/asleep pages; when Home Assistant is back, panel_update returns to
 # the page house_awake calls for. ha_check (every second) owns the
 # connection state; panel_update owns the pages.
@@ -65,7 +65,6 @@ font:
           "\U0000f8af", # battery_50
           "\U0000f155", # battery_25
           "\U0000e846", # thermometer
-          "\U0000e002", # warning
           "\U0000e646", # power_off
           "\U0000f16f", # mode_off_on
           "\U0000f061", # shower
@@ -334,9 +333,9 @@ lvgl:
       widgets:
         - label:
             id: text_offline
-            text: "\U0000e002 Smart home system offline\nCheck network rack in battery room"
+            text: "Smart home system offline\nCheck network rack in battery room"
             text_font: font_small
-            text_color: 0xFFB000
+            text_color: grey
             text_align: CENTER
     - id: page_awake
       bg_color: black
@@ -676,7 +675,7 @@ interval:
           id: text_asleep
           x: !lambda "return rand() % 160;"
           y: !lambda "return rand() % 200;"
-      # Same bounce for the offline warning, kept inside its page (the label
+      # Same bounce for the offline text, kept inside its page (the label
       # is wider than the away one, so the range comes from the sizes).
       - lvgl.widget.update:
           id: text_offline
@@ -726,11 +725,11 @@ script:
       - lambda: |-
           const uint32_t now = millis();
           if (global_api_server->is_connected(true)) id(ha_last_seen) = now;
-          const bool offline = now - id(ha_last_seen) >= 30000;
+          const bool offline = now - id(ha_last_seen) >= 300000;
           if (offline != id(ha_offline)) {
             id(ha_offline) = offline;
             if (offline) {
-              ESP_LOGW("panel", "No Home Assistant for 30 s: offline page");
+              ESP_LOGW("panel", "No Home Assistant for 5 min: offline page");
             } else {
               ESP_LOGI("panel", "Home Assistant back");
             }
