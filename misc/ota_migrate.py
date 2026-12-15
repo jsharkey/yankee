@@ -214,7 +214,7 @@ def locate_ota_file(yaml_path: Path) -> OtaBlock:
 # --- the device side -------------------------------------------------------
 
 
-async def _device_info(ip: str, port: int, key: str):
+async def _device_info(ip: str, port: int, key: str | None):
     from aioesphomeapi import APIClient
 
     cli = APIClient(ip, port, None, noise_psk=key, client_info="ota-migrate")
@@ -226,7 +226,7 @@ async def _device_info(ip: str, port: int, key: str):
             await cli.disconnect(force=True)
 
 
-def device_info(ip: str, port: int, key: str):
+def device_info(ip: str, port: int, key: str | None):
     """(DeviceInfo, None) or (None, why not)."""
     try:
         return asyncio.run(_device_info(ip, port, key)), None
@@ -316,6 +316,15 @@ def version_tuple(v: str) -> tuple[int, ...]:
 
 def check_identity(name: str, ip: str, api_port: int, key: str):
     info, err = device_info(ip, api_port, key)
+    if info is None and err and err.startswith("EncryptionPlaintextAPIError"):
+        # Firmware built before the api key was added: its api is plaintext,
+        # which still tells us who it is
+        say("  api: the running firmware's api is not encrypted yet; checking it")
+        say("       without the key instead")
+        info, err = device_info(ip, api_port, None)
+        if info is not None:
+            say("  note: after this flash the api requires the key, so Home Assistant")
+            say("        will ask for it (Settings > Devices > ESPHome > Reconfigure)")
     if info is None:
         say(f"  api: could not connect with this YAML's api key ({err})")
         if not confirm_shady(
