@@ -1,10 +1,27 @@
 # Base for Midea units driven over IR. A zone file (midea-ir-<zone>.yaml)
 # sets `zone`, dashed like the file name, `zone_friendly`, and the vane flags
-# if the unit has vanes, then includes this.
+# if the unit has vanes, and `fallback_mode`, then includes this.
+#
+# HA-lost fallback: when the node has had no Home Assistant connection for
+# `fallback_delay`, it acts on the last grid state it heard from HA
+# (`binary_sensor.offgrid_active`, kept in `last_offgrid` across reboots):
+#   - last known on-grid: `fallback_mode`, `auto20` (house zones: AUTO at 20C,
+#     inside the unit's 17-30C range so there's no Follow Me offset) or `off`
+#     (the A-frame and basement);
+#   - last known off-grid: OFF on every unit. The heat pumps must never run
+#     from the battery unattended; the boiler at 40F is the backstop.
+# Follow Me already stops the moment the API disconnects (yankee_midea_ir.h),
+# so the unit holds the fallback on its own thermistor. The timer also starts
+# at boot, so a power-on boot (HEAT 8C) ends in the same fallback if HA never
+# appears. When HA comes back it re-applies every area's desired state.
 
 substitutions:
   vertical_vane_supported: "false"
   horizontal_vane_supported: "false"
+  # How long without Home Assistant before the fallback. Must stay shorter
+  # than wifi's reboot_timeout below, or a node without wifi would reboot
+  # (restarting the timer) before it ever fell back.
+  fallback_delay: 15min
 
 esphome:
   name: midea-ir-${zone}
@@ -16,6 +33,9 @@ esphome:
   on_boot:
     priority: -100
     then:
+      # The HA-lost timer runs from every boot; it does nothing if HA is
+      # connected by the time it runs out.
+      - script.execute: ha_lost_fallback
       - if:
           condition:
             lambda: return ESP.getResetInfoPtr()->reason == REASON_DEFAULT_RST;
@@ -31,12 +51,100 @@ esp8266:
   board: esp12e
   framework:
     version: recommended
+  # Keep preferences (the climate state, the vanes and `last_offgrid`) in
+  # flash, so the last grid state survives a power cut too, not just a soft
+  # reboot. They're written only when they change.
+  restore_from_flash: true
 
 packages:
   common: !include ../common.yaml
 
 logger:
   baud_rate: 0
+
+api:
+  # The defaults (15min) would reboot the node before the fallback timer ran
+  # out, and restart it. HA being gone is what the fallback handles; wifi
+  # still reboots a node that can't reconnect, well after the fallback.
+  reboot_timeout: 0s
+  on_client_disconnected:
+    - logger.log:
+        format: "API client disconnected; fallback in ${fallback_delay} unless Home Assistant is back"
+    - script.execute: ha_lost_fallback
+  # No stop on connect: the script checks the connection again when its
+  # delay runs out, so a log viewer connecting can't cancel it.
+
+wifi:
+  reboot_timeout: 60min
+
+globals:
+  # Last state of binary_sensor.offgrid_active heard from HA (true = off-grid).
+  # Starts off-grid, the safe side, until HA has said otherwise.
+  - id: last_offgrid
+    type: bool
+    restore_value: true
+    initial_value: "true"
+
+binary_sensor:
+  - platform: homeassistant
+    id: offgrid_from_ha
+    entity_id: binary_sensor.offgrid_active
+    internal: true
+    # unavailable/unknown are ignored, so the last real state is kept.
+    trigger_on_initial_state: true
+    on_state:
+      - lambda: |-
+          if (id(last_offgrid) != x) {
+            ESP_LOGI("fallback", "Grid state from HA: %s", x ? "off-grid" : "on-grid");
+            id(last_offgrid) = x;
+          }
+
+script:
+  - id: ha_lost_fallback
+    mode: restart
+    then:
+      - delay: ${fallback_delay}
+      - if:
+          condition:
+            api.connected:
+              state_subscription_only: true
+          then:
+            - logger.log: "Home Assistant connected; no fallback"
+          else:
+            - if:
+                condition:
+                  lambda: |-
+                    const std::string mode = "${fallback_mode}";
+                    if (mode != "auto20" && mode != "off")
+                      ESP_LOGE("fallback", "Unknown fallback_mode '%s'; using off", mode.c_str());
+                    return !id(last_offgrid) && mode == "auto20";
+                then:
+                  - logger.log:
+                      level: WARN
+                      format: "No Home Assistant for ${fallback_delay}, last known on-grid: AUTO 20C"
+                  - if:
+                      condition:
+                        lambda: |-
+                          return id(midea_climate).mode != climate::CLIMATE_MODE_HEAT_COOL ||
+                                 id(midea_climate).target_temperature != 20.0f;
+                      then:
+                        - climate.control:
+                            id: midea_climate
+                            mode: HEAT_COOL
+                            target_temperature: 20°C
+                else:
+                  - logger.log:
+                      level: WARN
+                      format: "No Home Assistant for ${fallback_delay}, last known %s: OFF"
+                      args: ['id(last_offgrid) ? "off-grid" : "on-grid"']
+                  # Already off (for example after a wifi reboot): don't re-send.
+                  - if:
+                      condition:
+                        lambda: return id(midea_climate).mode != climate::CLIMATE_MODE_OFF;
+                      then:
+                        - climate.control:
+                            id: midea_climate
+                            mode: "OFF"
 
 remote_transmitter:
   id: ir_tx

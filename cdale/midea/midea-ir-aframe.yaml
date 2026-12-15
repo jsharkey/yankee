@@ -1,6 +1,8 @@
 substitutions:
   zone: aframe
   zone_friendly: "A-Frame"
+  # HA lost while last known on-grid: auto20 or off (see midea-ir.yaml).
+  fallback_mode: "off"
   vertical_vane_supported: "true"
   horizontal_vane_supported: "true"
 
