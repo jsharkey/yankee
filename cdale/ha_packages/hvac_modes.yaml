@@ -1,0 +1,644 @@
+# Heat-pump mode controller: HA picks HEAT / COOL / off per area instead of Midea AUTO.
+#
+# AREAS (one decision per outdoor unit; heads in priority order, first head first)
+#   family    downstairs_kitchen, upstairs_loft         sensor.emporia_monitor_heat_pump_living_power
+#   bedrooms  downstairs_bedrooms, upstairs_bedrooms    sensor.emporia_monitor_heat_pump_bedrooms_power
+#   a_frame   a_frame                                   sensor.emporia_monitor_a_frame_power
+#   basement  basement                                  sensor.emporia_monitor_heat_pump_basement_power
+#
+# THE MODE TABLE (T = the zone's target, hvac_targets.yaml, default 70 °F)
+#   grid      occupancy  enter HEAT below  HEAT sp  enter COOL above  COOL sp  between      window closed
+#   on-grid   occupied   T - 2             T - 2    T + 4             T + 4    stays        -
+#   on-grid   vacant     (always HEAT)     55       never             -        HEAT         -
+#   off-grid  occupied   70                72       74                71       stays        off (mode kept)
+#   off-grid  vacant     (always HEAT)     72       never             -        HEAT         off
+#   Vacant never cools, and "stays in HEAT" makes the vacant rows HEAT whatever the room (the 55 /
+#   68 °F "enter" triggers can't change anything), so the vacant rows simply force HEAT.
+#   The A-frame and basement run only on-grid and occupied; otherwise, and whenever the load-shed
+#   aux stage is on (binary_sensor.electrical_load_shed_aux_heat_pumps, power.yaml), they're off.
+#
+# PER AREA
+#   - The area's temperature is the mean over its switched-on zones that have a room reading:
+#     on-grid occupied compares mean(room - T) with -2 / +4; the other rows compare mean(room).
+#   - A switched-off zone (input_boolean.hvac_zone_on_<zone> off) is left out of the mean and sent
+#     `off` (rule zone_off). Each switched-on zone gets the area's mode and its own setpoint.
+#   - HEAT <-> COOL needs the opposite trigger held SWITCH_HOLD_MIN (30 min, `pending` attribute)
+#     and SWITCH_GAP_MIN (2 h) since the last switch (`since`). After HA starts, `since` = the start,
+#     so the 2 h counts from the startup pass.
+#   - Starting mode: with no remembered mode (after every HA start) and the area between the
+#     triggers: HEAT if outdoors is colder than indoors (binary_sensor.heat_pump_heating_mode,
+#     heatpumps.yaml; falls back to comparing sensor.temp_outdoor with sensor.temp_avg, then HEAT).
+#
+# OFF-GRID (the house areas; A-frame and basement off)
+#   Units run only while binary_sensor.offgrid_solar_window is on; window closed -> off, mode kept.
+#   Inside the window each outdoor unit (family, bedrooms) follows the spare-power budget on a ladder
+#   (S = 72 °F HEAT / 71 °F COOL; in COOL the offsets are + instead of -):
+#     rung  0    1      2      3   4      5      6
+#     head1 off  S-4    S-2    S   S      S      S
+#     head2 off  off    off    off S-4    S-2    S
+#   A switched-off head is skipped (a 3-rung ladder, 0-3).
+#   budget    = (1 - share) x sensor.offgrid_spare_power; share = input_number.offgrid_hot_water_share
+#               while occupied, 0 while vacant. The element's live draw is never subtracted.
+#   allowance = budget - the other outdoor unit's measured draw.
+#   up one    : draw >= LADDER_UP_MARGIN_W (700) under the allowance for LADDER_UP_HOLD_MIN (10),
+#               >= LADDER_GAP_MIN (10) since this ladder's last move, and only in this ladder's
+#               decision slot (LADDER_SLOT_MIN = 5 min slots, alternating: family even, bedrooms odd).
+#   down one  : draw >= LADDER_DOWN_MARGIN_W (300) over for LADDER_DOWN_HOLD_MIN (5); more than
+#               LADDER_FAST_DOWN_W (1500) over: at once. Downs don't wait for the gap, except the
+#               step into rung 0 (the compressor's restart protection).
+#   floor     : allowance < LADDER_FLOOR_W (600) -> rung 0 (via rung 1 if the gap hasn't passed).
+#   defrost   : while binary_sensor.heat_pump_<living|bedrooms>_defrost is on, over-budget is ignored.
+#   window    : opens at rung 0 and climbs; closes -> rung 0, off.
+#   After any move the under/over timers restart. Timers are kept as ISO times in attributes.
+#
+# HOW IT'S BUILT
+#   - sensor.hvac_tunables holds every number above as one dict attribute, `tunables` (the boot
+#     record logs it; the apply script reads two of them). The YAML anchor &tunables is the one place to edit them; each desired sensor gets
+#     the same mapping as `k` through the anchor. (A sensor read at runtime could be unavailable
+#     at the start trigger, so the anchor, not the sensor, feeds the controllers.)
+#   - sensor.hvac_<area>_desired: trigger-based; the action computes one dict `d` (the YAML anchor
+#     &hvac_calc, shared by all four areas; the area's config is `cfg`) and the state and
+#     attributes read it. The previous decision is read back from the sensor's own attributes
+#     (actions can't see `this`). On the `start` trigger the previous state is ignored: no mode
+#     remembered, rung 0, since = now (ground rule 10).
+#     state: heat / cool / off (off when no zone runs, e.g. rung 0)
+#     attributes: mode (remembered heat/cool or None), since (ISO, last switch or start),
+#       pending ({to, since} while the opposite trigger is held), rung, last_move, under_since,
+#       over_since, ladder_active, draw (W), allowance (W), mean (°F; on-grid occupied: room - T),
+#       row (og_occ / og_vac / off_occ / off_vac / aux_off / hold), zones
+#       ({zone: {hvac_mode, setpoint, rule}}), rule, why.
+#     rule slugs: ongrid_occupied_heat/_cool, vacant_heat, offgrid_window_heat/_cool,
+#       offgrid_vacant_heat, offgrid_window_closed, starting_mode, ladder_up/_down/_floor,
+#       load_shed, aux_off, zone_off (per zone), inputs_missing (grid or occupancy unknown: the
+#       previous zones are kept, nothing is sent), reassert (reconnect, set by the apply script).
+#   - script.hvac_apply_zone compares one zone's desired {hvac_mode, setpoint} with its IR climate
+#     entity and sends only what differs (one climate.set_temperature with hvac_mode, so one IR
+#     frame), then logs via script.cdale_log. A setpoint within SETPOINT_TOLERANCE_F (1 °F) counts
+#     as equal: the units take whole °C, so a °F setpoint comes back rounded by up to 0.9 °F.
+#   - automation hvac_apply runs it for every zone of an area when that area's `zones` attribute
+#     changes (a state trigger, so writes carry a parent_id; never a time_pattern; never a timer).
+#   - automation hvac_reassert: an IR climate entity coming back from `unavailable` (node
+#     reconnect; it reports its fallback state first) -> after REASSERT_DELAY_S the zone is
+#     re-applied and logged with rule reassert (not a human change).
+#
+# PLACEHOLDERS / to confirm
+#   sensor.temp_up_loft, sensor.temp_down_kitchen, sensor.temp_up_beds, sensor.temp_down_beds,
+#   sensor.temp_aframe, sensor.temp_bsmt: the room temperatures the IR nodes use for Follow Me
+#   (midea-ir.yaml: sensor.temp_<zone>), °F (°C converted).                     # PLACEHOLDER
+#   sensor.emporia_monitor_a_frame_power is the whole A-frame circuit (not used by a ladder).
+
+template:
+  # ---------------------------------------------------------------- tunables (the one place)
+  - trigger:
+      - platform: homeassistant
+        event: start
+        id: start
+      - platform: event
+        event_type: event_template_reloaded
+        id: reload
+    action:
+      - variables:
+          k: &tunables
+            default_target_f: 70            # T when a target is unreadable
+            ongrid_heat_offset_f: 2         # on-grid occupied: HEAT below / at T - 2
+            ongrid_cool_offset_f: 4         # on-grid occupied: COOL above / at T + 4
+            vacant_heat_setpoint_f: 55      # on-grid vacant HEAT setpoint
+            offgrid_heat_below_f: 70        # off-grid occupied: enter HEAT below
+            offgrid_cool_above_f: 74        # off-grid occupied: enter COOL above
+            offgrid_heat_setpoint_f: 72     # off-grid HEAT (soak), occupied and vacant
+            offgrid_cool_setpoint_f: 71     # off-grid COOL (pre-cool)
+            switch_hold_min: 30             # opposite trigger held this long ...
+            switch_gap_min: 120             # ... and this long since the last switch
+            ladder_offset_1_f: 4            # rung 1/4: S -/+ 4
+            ladder_offset_2_f: 2            # rung 2/5: S -/+ 2
+            ladder_up_margin_w: 700         # up: this far under the allowance ...
+            ladder_up_hold_min: 10          # ... for this long
+            ladder_gap_min: 10              # min time between a ladder's moves (and before rung 0)
+            ladder_down_margin_w: 300       # down: this far over ...
+            ladder_down_hold_min: 5         # ... for this long
+            ladder_fast_down_w: 1500        # down at once when this far over
+            ladder_floor_w: 600             # allowance below this: rung 0
+            ladder_slot_min: 5              # decision slots, alternating between the two ladders
+            default_hot_water_share_pct: 30 # if the share slider is unreadable
+            setpoint_tolerance_f: 1.0       # apply: a setpoint this close counts as equal
+            reassert_delay_s: 20            # apply: wait after a node reconnects
+    sensor:
+      - name: "hvac_tunables"
+        unique_id: hvac_tunables
+        icon: mdi:tune-variant
+        state: "{{ k | length }}"
+        attributes:
+          tunables: "{{ k }}"
+
+  # ---------------------------------------------------------------- family
+  - trigger: &desired_triggers
+      - platform: homeassistant
+        event: start
+        id: start
+      - platform: time_pattern
+        minutes: "/1"
+        id: tick
+      - platform: state
+        id: input
+        entity_id:
+          - binary_sensor.offgrid_active
+          - input_boolean.house_awake
+          - binary_sensor.offgrid_solar_window
+          - binary_sensor.electrical_load_shed_aux_heat_pumps
+          - input_number.hvac_target_upstairs_loft
+          - input_number.hvac_target_downstairs_kitchen
+          - input_number.hvac_target_upstairs_bedrooms
+          - input_number.hvac_target_downstairs_bedrooms
+          - input_number.hvac_target_a_frame
+          - input_number.hvac_target_basement
+          - input_boolean.hvac_zone_on_upstairs_loft
+          - input_boolean.hvac_zone_on_downstairs_kitchen
+          - input_boolean.hvac_zone_on_upstairs_bedrooms
+          - input_boolean.hvac_zone_on_downstairs_bedrooms
+          - input_boolean.hvac_zone_on_a_frame
+          - input_boolean.hvac_zone_on_basement
+    action:
+      - variables:
+          k: *tunables
+          cfg:
+            area: family
+            aux: false
+            ladder: true
+            slot: 0
+            power: sensor.emporia_monitor_heat_pump_living_power
+            other_power: sensor.emporia_monitor_heat_pump_bedrooms_power
+            defrost: binary_sensor.heat_pump_living_defrost
+            zones:   # priority order: first head first
+              - {zone: downstairs_kitchen, room: sensor.temp_down_kitchen}   # PLACEHOLDER room sensor
+              - {zone: upstairs_loft, room: sensor.temp_up_loft}             # PLACEHOLDER room sensor
+      - variables:
+          d: &hvac_calc >-
+            {%- set K = k -%}
+            {%- set now_ts = as_timestamp(now()) -%}
+            {%- set now_iso = now().isoformat() -%}
+            {%- set me = 'sensor.hvac_' ~ cfg.area ~ '_desired' -%}
+            {%- set fresh = trigger.id == 'start' or not has_value(me) -%}
+            {#- ---------- the previous decision (ignored on start) ---------- -#}
+            {%- set p_mode = none if fresh else state_attr(me, 'mode') -%}
+            {%- set p_mode = p_mode if p_mode in ['heat', 'cool'] else none -%}
+            {%- set p_since = now_iso if fresh else (state_attr(me, 'since') or now_iso) -%}
+            {%- set p_pending = none if fresh else state_attr(me, 'pending') -%}
+            {%- set p_pending = p_pending if p_pending is mapping else none -%}
+            {%- set p_rung = 0 if fresh else (state_attr(me, 'rung') | int(0)) -%}
+            {%- set p_last_move = none if fresh else state_attr(me, 'last_move') -%}
+            {%- set p_under = none if fresh else state_attr(me, 'under_since') -%}
+            {%- set p_over = none if fresh else state_attr(me, 'over_since') -%}
+            {%- set p_ladder = false if fresh else (state_attr(me, 'ladder_active') == true) -%}
+            {%- set p_zones = {} if fresh else (state_attr(me, 'zones') or {}) -%}
+            {%- set p_zones = p_zones if p_zones is mapping else {} -%}
+            {#- ---------- inputs ---------- -#}
+            {%- set ok = has_value('binary_sensor.offgrid_active') and has_value('input_boolean.house_awake') -%}
+            {%- set offgrid = is_state('binary_sensor.offgrid_active', 'on') -%}
+            {%- set occ = is_state('input_boolean.house_awake', 'on') -%}
+            {%- set window = is_state('binary_sensor.offgrid_solar_window', 'on') -%}
+            {%- set shed = is_state('binary_sensor.electrical_load_shed_aux_heat_pumps', 'on') -%}
+            {%- set ns = namespace(n=0, sd=0, sr=0, on=[], t={}) -%}
+            {%- for z in cfg.zones -%}
+              {%- set T = states('input_number.hvac_target_' ~ z.zone) | float(K.default_target_f) -%}
+              {%- set ns.t = dict(ns.t, **{z.zone: T}) -%}
+              {%- if not is_state('input_boolean.hvac_zone_on_' ~ z.zone, 'off') -%}
+                {%- set ns.on = ns.on + [z.zone] -%}
+                {%- set r = states(z.room) | float(none) -%}
+                {%- if r is not none -%}
+                  {%- if state_attr(z.room, 'unit_of_measurement') in ['°C', 'C'] -%}{%- set r = r * 9 / 5 + 32 -%}{%- endif -%}
+                  {%- set ns.n = ns.n + 1 -%}
+                  {%- set ns.sd = ns.sd + r - T -%}
+                  {%- set ns.sr = ns.sr + r -%}
+                {%- endif -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- set mean_d = (ns.sd / ns.n) if ns.n > 0 else none -%}
+            {%- set mean_r = (ns.sr / ns.n) if ns.n > 0 else none -%}
+            {%- set row = 'hold' if not ok
+                 else 'aux_off' if cfg.aux and (offgrid or not occ or shed)
+                 else ('off_occ' if occ else 'off_vac') if offgrid
+                 else ('og_occ' if occ else 'og_vac') -%}
+            {#- ---------- the mode ---------- -#}
+            {%- set m = namespace(mode=p_mode, since=p_since, pending=p_pending, event=none, why='') -%}
+            {%- set x = none -%}
+            {%- if row in ['og_vac', 'off_vac'] -%}
+              {%- if m.mode == 'cool' -%}
+                {%- set m.since = now_iso -%}
+                {%- set m.event = 'switch' -%}
+                {%- set m.why = 'vacant: cool -> heat (vacant never cools); ' -%}
+              {%- endif -%}
+              {%- set m.mode = 'heat' -%}
+              {%- set m.pending = none -%}
+            {%- elif row in ['og_occ', 'off_occ'] -%}
+              {%- if row == 'og_occ' -%}
+                {%- set x = mean_d -%}
+                {%- set lo = -K.ongrid_heat_offset_f -%}
+                {%- set hi = K.ongrid_cool_offset_f -%}
+                {%- set what = 'mean room-T' -%}
+              {%- else -%}
+                {%- set x = mean_r -%}
+                {%- set lo = K.offgrid_heat_below_f -%}
+                {%- set hi = K.offgrid_cool_above_f -%}
+                {%- set what = 'mean room' -%}
+              {%- endif -%}
+              {%- set heat_trig = x is not none and x < lo -%}
+              {%- set cool_trig = x is not none and x > hi -%}
+              {%- set m.why = what ~ ' ' ~ ('n/a' if x is none else '%+.1f' % x if row == 'og_occ' else '%.1f' % x)
+                   ~ ' °F (heat below ' ~ lo ~ ', cool above ' ~ hi ~ '); ' -%}
+              {%- if m.mode is none -%}
+                {%- if heat_trig or cool_trig -%}
+                  {%- set m.mode = 'heat' if heat_trig else 'cool' -%}
+                  {%- set m.event = 'enter' -%}
+                  {%- set m.why = m.why ~ 'no remembered mode: entered ' ~ m.mode ~ '; ' -%}
+                {%- else -%}
+                  {%- if has_value('binary_sensor.heat_pump_heating_mode') -%}
+                    {%- set m.mode = 'heat' if is_state('binary_sensor.heat_pump_heating_mode', 'on') else 'cool' -%}
+                    {%- set src = 'heat_pump_heating_mode ' ~ states('binary_sensor.heat_pump_heating_mode') -%}
+                  {%- elif is_number(states('sensor.temp_outdoor')) and is_number(states('sensor.temp_avg')) -%}
+                    {%- set m.mode = 'heat' if states('sensor.temp_outdoor') | float < states('sensor.temp_avg') | float else 'cool' -%}
+                    {%- set src = 'outdoor ' ~ states('sensor.temp_outdoor') ~ ' vs indoor ' ~ states('sensor.temp_avg') -%}
+                  {%- else -%}
+                    {%- set m.mode = 'heat' -%}
+                    {%- set src = 'no outdoor/indoor reading, default heat' -%}
+                  {%- endif -%}
+                  {%- set m.event = 'starting' -%}
+                  {%- set m.why = m.why ~ 'starting mode ' ~ m.mode ~ ' (' ~ src ~ '); ' -%}
+                {%- endif -%}
+                {%- set m.pending = none -%}
+              {%- else -%}
+                {%- set want = 'cool' if (m.mode == 'heat' and cool_trig) else 'heat' if (m.mode == 'cool' and heat_trig) else none -%}
+                {%- if want is none -%}
+                  {%- set m.pending = none -%}
+                {%- else -%}
+                  {%- set ps = m.pending.since if (m.pending is not none and m.pending.to == want and m.pending.since) else now_iso -%}
+                  {%- set held = now_ts - as_timestamp(ps, now_ts) -%}
+                  {%- set age = now_ts - as_timestamp(m.since, now_ts) -%}
+                  {%- if held >= K.switch_hold_min * 60 and age >= K.switch_gap_min * 60 -%}
+                    {%- set m.why = m.why ~ m.mode ~ ' -> ' ~ want ~ ' (held ' ~ (held / 60) | round(0) ~ ' min, '
+                         ~ (age / 3600) | round(1) ~ ' h since last switch); ' -%}
+                    {%- set m.mode = want -%}
+                    {%- set m.since = now_iso -%}
+                    {%- set m.pending = none -%}
+                    {%- set m.event = 'switch' -%}
+                  {%- else -%}
+                    {%- set m.pending = {'to': want, 'since': ps} -%}
+                    {%- set m.why = m.why ~ want ~ ' pending: held ' ~ (held / 60) | round(0) ~ '/' ~ K.switch_hold_min
+                         ~ ' min, ' ~ (age / 60) | round(0) ~ '/' ~ K.switch_gap_min ~ ' min since last switch; ' -%}
+                  {%- endif -%}
+                {%- endif -%}
+              {%- endif -%}
+            {%- elif row == 'aux_off' -%}
+              {%- set m.pending = none -%}
+            {%- endif -%}
+            {#- ---------- zones, ladder ---------- -#}
+            {%- set L = namespace(rung=0, last_move=none, under=none, over=none, active=false,
+                                  draw=none, allow=none, move=none, why='', zones={}) -%}
+            {%- set rule = 'inputs_missing' -%}
+            {%- if row == 'hold' -%}
+              {%- set L.zones = p_zones -%}
+              {%- set L.rung = p_rung -%}
+              {%- set L.last_move = p_last_move -%}
+              {%- set L.active = p_ladder -%}
+              {%- set m.why = 'grid or occupancy unknown: holding the last decision' -%}
+            {%- elif row == 'aux_off' -%}
+              {%- set rule = 'load_shed' if shed else 'aux_off' -%}
+              {%- set m.why = 'load shed (aux heat-pump stage)' if shed
+                   else 'runs only on-grid and occupied (' ~ ('off-grid' if offgrid else 'vacant') ~ ')' -%}
+            {%- elif row in ['og_occ', 'og_vac'] -%}
+              {%- set rule = ('ongrid_occupied_' ~ m.mode) if row == 'og_occ' else 'vacant_heat' -%}
+              {%- if m.event == 'starting' -%}{%- set rule = 'starting_mode' -%}{%- endif -%}
+              {%- for z in cfg.zones -%}
+                {%- if z.zone in ns.on -%}
+                  {%- set T = ns.t[z.zone] -%}
+                  {%- set sp = K.vacant_heat_setpoint_f if row == 'og_vac'
+                       else (T - K.ongrid_heat_offset_f) if m.mode == 'heat' else (T + K.ongrid_cool_offset_f) -%}
+                  {%- set L.zones = dict(L.zones, **{z.zone: {'hvac_mode': m.mode, 'setpoint': sp | round(1), 'rule': rule}}) -%}
+                {%- endif -%}
+              {%- endfor -%}
+            {%- elif not window -%}
+              {%- set rule = 'offgrid_window_closed' -%}
+              {%- set m.why = m.why ~ 'solar window closed: off, mode ' ~ m.mode ~ ' remembered' -%}
+            {%- else -%}
+              {#- off-grid, window open: the ladder -#}
+              {%- set rule = ('offgrid_window_' ~ m.mode) if row == 'off_occ' else 'offgrid_vacant_heat' -%}
+              {%- if m.event == 'starting' -%}{%- set rule = 'starting_mode' -%}{%- endif -%}
+              {%- set L.active = true -%}
+              {%- set nmax = 3 * (ns.on | length) -%}
+              {%- if p_ladder -%}
+                {%- set L.rung = [p_rung, nmax] | min -%}
+                {%- set L.last_move = p_last_move -%}
+                {%- set L.under = p_under -%}
+                {%- set L.over = p_over -%}
+              {%- endif -%}
+              {%- set pw = namespace(draw=none, other=0) -%}
+              {%- for e in [cfg.power, cfg.other_power] -%}
+                {%- set v = states(e) | float(none) -%}
+                {%- if v is not none and state_attr(e, 'unit_of_measurement') == 'kW' -%}{%- set v = v * 1000 -%}{%- endif -%}
+                {%- if loop.first -%}{%- set pw.draw = v -%}{%- else -%}{%- set pw.other = v if v is not none else 0 -%}{%- endif -%}
+              {%- endfor -%}
+              {%- set spare = states('sensor.offgrid_spare_power') | float(0) -%}
+              {%- if state_attr('sensor.offgrid_spare_power', 'unit_of_measurement') == 'kW' -%}{%- set spare = spare * 1000 -%}{%- endif -%}
+              {%- set share = (states('input_number.offgrid_hot_water_share') | float(K.default_hot_water_share_pct)) / 100 if occ else 0 -%}
+              {%- set allow = (1 - share) * spare - pw.other -%}
+              {%- set draw = pw.draw -%}
+              {%- set L.draw = draw -%}
+              {%- set L.allow = allow -%}
+              {%- set defrost = is_state(cfg.defrost, 'on') -%}
+              {%- set margin = (allow - draw) if draw is not none else none -%}
+              {%- set L.under = (L.under or now_iso) if (margin is not none and margin >= K.ladder_up_margin_w) else none -%}
+              {%- set L.over = (L.over or now_iso) if (margin is not none and not defrost and -margin >= K.ladder_down_margin_w) else none -%}
+              {%- set gap_ok = L.last_move is none or (now_ts - as_timestamp(L.last_move, 0)) >= K.ladder_gap_min * 60 -%}
+              {%- set my_slot = ((now_ts // (K.ladder_slot_min * 60)) | int) % 2 == cfg.slot -%}
+              {%- set r0 = L.rung -%}
+              {%- if r0 > 0 and allow < K.ladder_floor_w -%}
+                {%- set L.rung = 0 if gap_ok else [r0, 1] | min -%}
+                {%- set L.move = 'ladder_floor' if L.rung < r0 else none -%}
+                {%- set L.why = 'allowance under the ' ~ K.ladder_floor_w ~ ' W floor' ~ ('' if gap_ok else ' (rung 0 waits for the ' ~ K.ladder_gap_min ~ ' min gap)') -%}
+              {%- elif r0 > 0 and margin is not none and not defrost and -margin > K.ladder_fast_down_w -%}
+                {%- set L.rung = r0 - 1 if (r0 > 1 or gap_ok) else r0 -%}
+                {%- set L.move = 'ladder_down' if L.rung < r0 else none -%}
+                {%- set L.why = 'over by more than ' ~ K.ladder_fast_down_w ~ ' W' -%}
+              {%- elif r0 > 0 and L.over and (now_ts - as_timestamp(L.over, now_ts)) >= K.ladder_down_hold_min * 60 -%}
+                {%- set L.rung = r0 - 1 if (r0 > 1 or gap_ok) else r0 -%}
+                {%- set L.move = 'ladder_down' if L.rung < r0 else none -%}
+                {%- set L.why = 'over by ' ~ K.ladder_down_margin_w ~ '+ W for ' ~ K.ladder_down_hold_min ~ ' min' -%}
+              {%- elif r0 < nmax and L.under and (now_ts - as_timestamp(L.under, now_ts)) >= K.ladder_up_hold_min * 60
+                       and gap_ok and my_slot and allow >= K.ladder_floor_w -%}
+                {%- set L.rung = r0 + 1 -%}
+                {%- set L.move = 'ladder_up' -%}
+                {%- set L.why = 'under by ' ~ K.ladder_up_margin_w ~ '+ W for ' ~ K.ladder_up_hold_min ~ ' min' -%}
+              {%- endif -%}
+              {%- if L.move -%}
+                {%- set rule = L.move -%}
+                {%- set L.last_move = now_iso -%}
+                {%- set L.under = none -%}
+                {%- set L.over = none -%}
+              {%- endif -%}
+              {%- set S = K.offgrid_heat_setpoint_f if m.mode == 'heat' else K.offgrid_cool_setpoint_f -%}
+              {%- set sign = -1 if m.mode == 'heat' else 1 -%}
+              {%- set h = namespace(i=0) -%}
+              {%- for z in cfg.zones -%}
+                {%- if z.zone in ns.on -%}
+                  {%- set lvl = [[L.rung - 3 * h.i, 0] | max, 3] | min -%}
+                  {%- set h.i = h.i + 1 -%}
+                  {%- if lvl == 0 -%}
+                    {%- set L.zones = dict(L.zones, **{z.zone: {'hvac_mode': 'off', 'setpoint': none, 'rule': rule}}) -%}
+                  {%- else -%}
+                    {%- set sp = S + sign * (K.ladder_offset_1_f if lvl == 1 else K.ladder_offset_2_f if lvl == 2 else 0) -%}
+                    {%- set L.zones = dict(L.zones, **{z.zone: {'hvac_mode': m.mode, 'setpoint': sp, 'rule': rule}}) -%}
+                  {%- endif -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {%- set m.why = m.why ~ 'ladder rung ' ~ r0 ~ (' -> ' ~ L.rung if L.rung != r0 else '') ~ '/' ~ nmax
+                   ~ ': draw ' ~ ('n/a' if draw is none else draw | round(0)) ~ ' W, allowance ' ~ allow | round(0)
+                   ~ ' W ((1 - ' ~ share ~ ') x spare ' ~ spare | round(0) ~ ' - other unit ' ~ pw.other | round(0) ~ ')'
+                   ~ (', defrost' if defrost else '') ~ ('; ' ~ L.why if L.why else '') -%}
+            {%- endif -%}
+            {#- every other zone (switched off, or the area not running) is off -#}
+            {%- if row != 'hold' -%}
+              {%- for z in cfg.zones -%}
+                {%- if z.zone not in L.zones -%}
+                  {%- set zr = 'zone_off' if z.zone not in ns.on else rule -%}
+                  {%- set L.zones = dict(L.zones, **{z.zone: {'hvac_mode': 'off', 'setpoint': none, 'rule': zr}}) -%}
+                {%- endif -%}
+              {%- endfor -%}
+            {%- endif -%}
+            {%- set running = L.zones.values() | selectattr('hvac_mode', 'ne', 'off') | list | length > 0 -%}
+            {%- set out = {
+                 'state': (m.mode if running else 'off'),
+                 'mode': m.mode, 'since': m.since, 'pending': m.pending,
+                 'rung': L.rung, 'last_move': L.last_move, 'under_since': L.under, 'over_since': L.over,
+                 'ladder_active': L.active,
+                 'draw': (L.draw | round(0)) if L.draw is not none else none,
+                 'allowance': (L.allow | round(0)) if L.allow is not none else none,
+                 'mean': (x | round(2)) if x is not none else ((mean_r | round(2)) if mean_r is not none else none),
+                 'row': row, 'zones': L.zones, 'rule': rule,
+                 'why': cfg.area ~ ': ' ~ m.why } -%}
+            {{ out }}
+    sensor:
+      - name: "hvac_family_desired"
+        unique_id: hvac_family_desired
+        icon: mdi:heat-pump
+        state: &desired_state "{{ d.state }}"
+        attributes: &desired_attrs
+          mode: "{{ d.mode }}"
+          since: "{{ d.since }}"
+          pending: "{{ d.pending }}"
+          rung: "{{ d.rung }}"
+          last_move: "{{ d.last_move }}"
+          under_since: "{{ d.under_since }}"
+          over_since: "{{ d.over_since }}"
+          ladder_active: "{{ d.ladder_active }}"
+          draw: "{{ d.draw }}"
+          allowance: "{{ d.allowance }}"
+          mean: "{{ d.mean }}"
+          row: "{{ d.row }}"
+          zones: "{{ d.zones }}"
+          rule: "{{ d.rule }}"
+          why: "{{ d.why }}"
+
+  # ---------------------------------------------------------------- bedrooms
+  - trigger: *desired_triggers
+    action:
+      - variables:
+          k: *tunables
+          cfg:
+            area: bedrooms
+            aux: false
+            ladder: true
+            slot: 1
+            power: sensor.emporia_monitor_heat_pump_bedrooms_power
+            other_power: sensor.emporia_monitor_heat_pump_living_power
+            defrost: binary_sensor.heat_pump_bedrooms_defrost
+            zones:   # priority order: first head first
+              - {zone: downstairs_bedrooms, room: sensor.temp_down_beds}     # PLACEHOLDER room sensor
+              - {zone: upstairs_bedrooms, room: sensor.temp_up_beds}         # PLACEHOLDER room sensor
+      - variables:
+          d: *hvac_calc
+    sensor:
+      - name: "hvac_bedrooms_desired"
+        unique_id: hvac_bedrooms_desired
+        icon: mdi:heat-pump
+        state: *desired_state
+        attributes: *desired_attrs
+
+  # ---------------------------------------------------------------- A-frame
+  - trigger: *desired_triggers
+    action:
+      - variables:
+          k: *tunables
+          cfg:
+            area: a_frame
+            aux: true
+            ladder: false
+            slot: 0
+            power: sensor.emporia_monitor_a_frame_power
+            other_power: null
+            defrost: null
+            zones:
+              - {zone: a_frame, room: sensor.temp_aframe}                    # PLACEHOLDER room sensor
+      - variables:
+          d: *hvac_calc
+    sensor:
+      - name: "hvac_a_frame_desired"
+        unique_id: hvac_a_frame_desired
+        icon: mdi:heat-pump
+        state: *desired_state
+        attributes: *desired_attrs
+
+  # ---------------------------------------------------------------- basement
+  - trigger: *desired_triggers
+    action:
+      - variables:
+          k: *tunables
+          cfg:
+            area: basement
+            aux: true
+            ladder: false
+            slot: 0
+            power: sensor.emporia_monitor_heat_pump_basement_power
+            other_power: null
+            defrost: binary_sensor.heat_pump_basement_defrost
+            zones:
+              - {zone: basement, room: sensor.temp_bsmt}                     # PLACEHOLDER room sensor
+      - variables:
+          d: *hvac_calc
+    sensor:
+      - name: "hvac_basement_desired"
+        unique_id: hvac_basement_desired
+        icon: mdi:heat-pump
+        state: *desired_state
+        attributes: *desired_attrs
+
+script:
+  hvac_apply_zone:
+    alias: "HVAC: apply one zone's desired mode and setpoint"
+    description: "Send a zone only what differs from its desired state, then log it."
+    mode: queued
+    max: 30
+    fields:
+      area: {description: "family, bedrooms, a_frame, basement", required: true}
+      zone: {description: "upstairs_loft, ...", required: true}
+      reason: {description: "change (desired state changed) or reassert (node reconnected)", required: true}
+    variables:
+      sensor_id: "{{ 'sensor.hvac_' ~ area ~ '_desired' }}"
+      ent: "{{ 'climate.' ~ zone ~ '_heat_pump_ir' }}"
+      tol: >-
+        {%- set t = state_attr('sensor.hvac_tunables', 'tunables') -%}
+        {{ t.setpoint_tolerance_f if t is mapping and 'setpoint_tolerance_f' in t else 1.0 }}
+      des: >-
+        {%- set zs = state_attr(sensor_id, 'zones') -%}
+        {{ zs[zone] if (zs is mapping and zone in zs) else none }}
+      want_mode: "{{ des.hvac_mode if des is mapping else none }}"
+      want_sp: "{{ des.setpoint if des is mapping else none }}"
+      cur_mode: "{{ states(ent) }}"
+      cur_sp: "{{ state_attr(ent, 'temperature') }}"
+      mode_differs: "{{ want_mode is not none and want_mode != cur_mode }}"
+      sp_differs: >-
+        {{ want_mode not in [none, 'off'] and is_number(want_sp)
+           and (not is_number(cur_sp) or (cur_sp | float - want_sp | float) | abs >= tol | float) }}
+      rule: >-
+        {{ 'reassert' if reason == 'reassert' else (des.rule if des is mapping and des.rule else state_attr(sensor_id, 'rule')) }}
+    sequence:
+      - condition: template
+        value_template: "{{ des is mapping and has_value(ent) and (mode_differs or sp_differs) }}"
+      - if:
+          - condition: template
+            value_template: "{{ want_mode == 'off' }}"
+        then:
+          - action: climate.set_hvac_mode
+            target:
+              entity_id: "{{ ent }}"
+            data:
+              hvac_mode: "off"
+        else:
+          # One call with both, so ESPHome sends one IR frame (one beep).
+          - action: climate.set_temperature
+            target:
+              entity_id: "{{ ent }}"
+            data:
+              hvac_mode: "{{ want_mode }}"
+              temperature: "{{ want_sp | float }}"
+      - action: script.cdale_log
+        data:
+          controller: hvac
+          rule: "{{ rule }}"
+          action: "{{ 'set_mode' if mode_differs else 'set_setpoint' }}"
+          area: "{{ area }}"
+          zone: "{{ zone }}"
+          from: "{{ cur_mode }}{{ (' ' ~ cur_sp) if is_number(cur_sp) else '' }}"
+          to: "{{ want_mode }}{{ (' ' ~ want_sp) if is_number(want_sp) else '' }}"
+          why: >-
+            {{ ('node reconnected in ' ~ cur_mode ~ '; re-applying. ' if reason == 'reassert' else '') ~ (state_attr(sensor_id, 'why') or '') }}
+          extra:
+            setpoint: "{{ want_sp }}"
+            rung: "{{ state_attr(sensor_id, 'rung') }}"
+            draw: "{{ state_attr(sensor_id, 'draw') }}"
+            allowance: "{{ state_attr(sensor_id, 'allowance') }}"
+
+automation:
+  - id: hvac_apply
+    alias: "HVAC: apply desired zone states when an area's decision changes"
+    description: "State-triggered only (no time_pattern), so writes carry a parent_id."
+    mode: queued
+    max: 30
+    triggers:
+      - trigger: state
+        entity_id: sensor.hvac_family_desired
+        attribute: zones
+        id: family
+      - trigger: state
+        entity_id: sensor.hvac_bedrooms_desired
+        attribute: zones
+        id: bedrooms
+      - trigger: state
+        entity_id: sensor.hvac_a_frame_desired
+        attribute: zones
+        id: a_frame
+      - trigger: state
+        entity_id: sensor.hvac_basement_desired
+        attribute: zones
+        id: basement
+    actions:
+      - repeat:
+          for_each: "{{ (state_attr('sensor.hvac_' ~ trigger.id ~ '_desired', 'zones') or {}).keys() | list }}"
+          sequence:
+            - action: script.hvac_apply_zone
+              data:
+                area: "{{ trigger.id }}"
+                zone: "{{ repeat.item }}"
+                reason: change
+
+  - id: hvac_reassert
+    alias: "HVAC: re-apply a zone when its IR node reconnects"
+    description: "The node reports its HA-lost fallback state first; that's logged as reassert, not a human change."
+    mode: parallel
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id:
+          - climate.upstairs_loft_heat_pump_ir
+          - climate.downstairs_kitchen_heat_pump_ir
+          - climate.upstairs_bedrooms_heat_pump_ir
+          - climate.downstairs_bedrooms_heat_pump_ir
+          - climate.a_frame_heat_pump_ir
+          - climate.basement_heat_pump_ir
+        from: "unavailable"
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.to_state.state not in ['unavailable', 'unknown'] }}"
+    variables:
+      zone: "{{ trigger.entity_id.split('.')[1] | replace('_heat_pump_ir', '') }}"
+      area: >-
+        {{ {'upstairs_loft': 'family', 'downstairs_kitchen': 'family', 'upstairs_bedrooms': 'bedrooms',
+            'downstairs_bedrooms': 'bedrooms', 'a_frame': 'a_frame', 'basement': 'basement'}[zone] }}
+    actions:
+      - delay:
+          seconds: >-
+            {%- set t = state_attr('sensor.hvac_tunables', 'tunables') -%}
+            {{ t.reassert_delay_s if t is mapping and 'reassert_delay_s' in t else 20 }}
+      - action: script.hvac_apply_zone
+        data:
+          area: "{{ area }}"
+          zone: "{{ zone }}"
+          reason: reassert

@@ -114,8 +114,6 @@ w.set(SPRINKLER, "off")
 w.set(WE, "0.010")
 w.now += dt.timedelta(minutes=1)
 th = tick(w, th)
-r = Tank4()
-r.T = list(before)
 c.true(th.attributes["layers_next"][0] <= before[0], "counter reset handled")
 
 # missing meters: the model holds (no draw, no heat), and remembers the last good counter
