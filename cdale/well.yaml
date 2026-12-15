@@ -1,7 +1,31 @@
+# Well pump relay (`name: None`, so it shows as the device: switch.well_pump in HA, from the
+# friendly name; check it in HA). The button on GPIO13 toggles it.
+#
+# HA-lost fallback (the same timer as aosmith.yaml, without the grid state):
+# when the node has had no Home Assistant connection for `fallback_delay`, the
+# relay keeps its last state; if that state was never known, the safe value is
+# OFF. RESTORE_DEFAULT_OFF already gives exactly that: at boot the relay takes
+# the state saved in flash, or OFF when nothing was ever saved, and every
+# change after that (HA or the button) is saved. So no "state known" flag is
+# kept and the fallback only logs; the relay is never switched by it. Flash
+# writes stay rare: a change is written at the next flash sync (default every
+# minute, only when something changed), and the relay changes a few times a
+# day at most. A power cut within that minute restores the state before the
+# change. The timer also runs from every boot, and the node no longer reboots
+# for a missing API (reboot_timeout 0s); wifi still reboots after 60 min.
+
+substitutions:
+  # How long without Home Assistant before the fallback. Must stay shorter than wifi's
+  # reboot_timeout below, or a node without wifi would reboot (restarting the timer) first.
+  fallback_delay: 15min
 
 esphome:
   name: well
   friendly_name: Well Pump
+  on_boot:
+    then:
+      # The HA-lost timer runs from every boot; it does nothing if HA is connected when it runs out.
+      - script.execute: ha_lost_fallback
 
 esp8266:
   board: esp01_1m
@@ -13,7 +37,16 @@ packages:
   common: !include common.yaml
 
 api:
-  reboot_timeout: 3h
+  reboot_timeout: 0s
+  on_client_disconnected:
+    - logger.log:
+        format: "API client disconnected; fallback in ${fallback_delay} unless Home Assistant is back"
+    - script.execute: ha_lost_fallback
+  # No stop on connect: the script checks the connection again when its delay runs out, so a log
+  # viewer connecting can't cancel it.
+
+wifi:
+  reboot_timeout: 60min
 
 logger:
   baud_rate: 0
@@ -33,6 +66,24 @@ switch:
     id: relay1
     restore_mode: RESTORE_DEFAULT_OFF
     icon: "mdi:water-well"
+
+script:
+  - id: ha_lost_fallback
+    mode: restart
+    then:
+      - delay: ${fallback_delay}
+      - if:
+          condition:
+            api.connected:
+              state_subscription_only: true
+          then:
+            - logger.log: "Home Assistant connected; no fallback"
+          else:
+            # Last state (restored from flash, or OFF if never saved): left as it is.
+            - logger.log:
+                level: WARN
+                format: "No Home Assistant for ${fallback_delay}: relay left %s (last state)"
+                args: ['id(relay1).state ? "ON" : "OFF"']
 
 output:
   - platform: gpio

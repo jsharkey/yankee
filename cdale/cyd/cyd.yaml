@@ -18,6 +18,12 @@
 # showers) as a shower icon and the number, coloured red under 0.5, yellow
 # 0.5-1.5 and green from 1.5.
 # All show/hide is done by one script, panel_update, which every input calls.
+# Home Assistant lost: once the panel has had no Home Assistant connection
+# (one subscribed to states, so a log viewer doesn't count) for 30 s, from
+# boot or from a drop, it shows page_offline, a bouncing amber warning, over
+# the awake/asleep pages; when Home Assistant is back, panel_update returns to
+# the page house_awake calls for. ha_check (every second) owns the
+# connection state; panel_update owns the pages.
 
 esphome:
   name: cyd-${zone}
@@ -322,6 +328,16 @@ lvgl:
                   action: input_boolean.turn_on
                   data:
                     entity_id: input_boolean.house_awake
+    # Shown by panel_update while ha_offline is set (see ha_check).
+    - id: page_offline
+      bg_color: black
+      widgets:
+        - label:
+            id: text_offline
+            text: "\U0000e002 Smart home system offline\nCheck network rack in battery room"
+            text_font: font_small
+            text_color: 0xFFB000
+            text_align: CENTER
     - id: page_awake
       bg_color: black
       widgets:
@@ -660,8 +676,30 @@ interval:
           id: text_asleep
           x: !lambda "return rand() % 160;"
           y: !lambda "return rand() % 200;"
+      # Same bounce for the offline warning, kept inside its page (the label
+      # is wider than the away one, so the range comes from the sizes).
+      - lvgl.widget.update:
+          id: text_offline
+          x: !lambda |-
+            lv_obj_t *o = id(text_offline);
+            return rand() % std::max(1, (int) (lv_obj_get_content_width(lv_obj_get_parent(o)) - lv_obj_get_width(o)));
+          y: !lambda |-
+            lv_obj_t *o = id(text_offline);
+            return rand() % std::max(1, (int) (lv_obj_get_content_height(lv_obj_get_parent(o)) - lv_obj_get_height(o)));
+  - interval: 1s
+    then:
+      - script.execute: ha_check
 
 globals:
+  # Home Assistant connection, written only by ha_check: when a subscribed
+  # client was last seen (millis; 0 = boot, which gives the boot grace) and
+  # whether the panel counts as offline.
+  - id: ha_last_seen
+    type: uint32_t
+    initial_value: "0"
+  - id: ha_offline
+    type: bool
+    initial_value: "false"
   # What panel_update decided; read by its show/hide steps.
   - id: show_offgrid
     type: bool
@@ -677,8 +715,29 @@ globals:
     type: bool
 
 script:
-  # Recomputes the page and every widget's visibility from the awake toggle,
-  # the grid state, the zone switches and the unit modes. Every one of those
+  # Tracks the Home Assistant connection. Polled rather than driven by
+  # api: on_client_connected, which fires before the client subscribes to
+  # states (so api.connected with state_subscription_only is still false
+  # there); a drop is seen within a second anyway. Calls panel_update only
+  # when ha_offline changes.
+  - id: ha_check
+    mode: single
+    then:
+      - lambda: |-
+          const uint32_t now = millis();
+          if (global_api_server->is_connected(true)) id(ha_last_seen) = now;
+          const bool offline = now - id(ha_last_seen) >= 30000;
+          if (offline != id(ha_offline)) {
+            id(ha_offline) = offline;
+            if (offline) {
+              ESP_LOGW("panel", "No Home Assistant for 30 s: offline page");
+            } else {
+              ESP_LOGI("panel", "Home Assistant back");
+            }
+            id(panel_update).execute();
+          }
+  # Recomputes the page and every widget's visibility from the Home Assistant
+  # connection (ha_offline), the awake toggle, the grid state, the zone switches and the unit modes. Every one of those
   # inputs calls it, so no two handlers fight over the same widget. It has no
   # delays, so each run finishes before the next starts.
   - id: panel_update
@@ -699,14 +758,25 @@ script:
           id(show_left_buttons) = !offgrid && !left_off;
           id(show_right_power) = !offgrid && right_off;
           id(show_right_buttons) = right_zone && !offgrid && !right_off;
+      # The page: offline over everything; else awake/asleep from house_awake
+      # (with no house_awake state the page is left alone, except that coming
+      # back from offline goes to the away page, the boot page).
       - if:
           condition:
-            lambda: "return id(house_awake).has_state() && id(house_awake).state && !id(page_awake).is_showing();"
+            lambda: "return id(ha_offline) && !id(page_offline).is_showing();"
+          then:
+            - lvgl.page.show: page_offline
+      - if:
+          condition:
+            lambda: "return !id(ha_offline) && id(house_awake).has_state() && id(house_awake).state && !id(page_awake).is_showing();"
           then:
             - lvgl.page.show: page_awake
       - if:
           condition:
-            lambda: "return id(house_awake).has_state() && !id(house_awake).state && !id(page_asleep).is_showing();"
+            lambda: |-
+              if (id(ha_offline) || id(page_asleep).is_showing()) return false;
+              if (id(house_awake).has_state()) return !id(house_awake).state;
+              return id(page_offline).is_showing();
           then:
             - lvgl.page.show: page_asleep
       # The target: the climate's actual target; empty while the unit is off
