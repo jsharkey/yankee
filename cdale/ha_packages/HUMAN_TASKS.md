@@ -98,6 +98,12 @@ units or sign), or give the right one.
 - [ ] The heat-pump step-response experiment (private notes): tunes the ladders (`hvac_modes.yaml`).
 - [ ] A deliberate off-grid day: the solar window, the spare-solar estimate, the share and the cloud
       ride-through.
+- [ ] **Room sensor check.** Put a calibrated DS18B20 right next to the Zigbee room sensors that feed
+      the IR nodes' Follow Me, for at least a night, then send the agent the history export. Ideally
+      all of them together in one spot for 24 h (one offset per sensor), and once somewhere colder
+      (slope). The same test at mahog found both Zigbee sensors reading about **+1.0 °F warm**, lagging
+      6-10 min, and within about 0.1 °F otherwise. If cdale's read warm too, the house runs about 1 °F
+      cooler than the setpoints suggest.
 
 ## Questions for the owner (from the first pass)
 
