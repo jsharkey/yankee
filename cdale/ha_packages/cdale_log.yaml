@@ -63,7 +63,7 @@ template:
       - name: "cdale Policy Version"
         unique_id: cdale_policy_version
         icon: mdi:tag-text-outline
-        state: "2026.12.15-4"
+        state: "2026.12.15-5"
         attributes:
           schema: "1"
 
@@ -75,7 +75,7 @@ script:
     mode: queued
     max: 50
     fields:
-      controller: {description: "hvac, water_heater, window, spare, targets, watchdog, alert, human, ...", required: true}
+      controller: {description: "hvac, water_heater, window, spare, targets, watchdog, alert, probes, human, ...", required: true}
       rule: {description: "short stable slug", required: true}
       action: {description: "what was done"}
       area: {description: "area (family, bedrooms, a_frame, basement)"}

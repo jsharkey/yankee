@@ -13,9 +13,11 @@
 // The room temperature comes from the climate's `sensor`, which is also shown
 // as the current temperature. Follow Me frames are sent when it changes (at
 // most every follow_me_min_interval), repeated every follow_me_interval, and
-// right after any control frame. They stop when the sensor is older than
-// follow_me_timeout or Home Assistant isn't connected, and the unit then falls
-// back to its own thermistor and holds the setpoint it was actually sent.
+// right after any control frame, always with the last good (non-NaN) reading.
+// They stop when that reading is older than follow_me_timeout, or once the
+// sensor has been NaN or Home Assistant disconnected for follow_me_ride_through
+// (5 min: an HA reboot rides through). The unit then falls back to its own
+// thermistor and holds the setpoint it was actually sent.
 //
 // Also different: optional vane selects (vertical_vane_supported /
 // horizontal_vane_supported), for units whose remote sends standalone Coolix
@@ -91,6 +93,7 @@ class YankeeMideaIR final : public climate_ir::ClimateIR {
   void set_follow_me_interval(uint32_t ms) { this->follow_me_interval_ = ms; }
   void set_follow_me_min_interval(uint32_t ms) { this->follow_me_min_interval_ = ms; }
   void set_follow_me_timeout(uint32_t ms) { this->follow_me_timeout_ = ms; }
+  void set_follow_me_ride_through(uint32_t ms) { this->follow_me_ride_through_ = ms; }
 
   void set_vertical_vane(VaneSelect *vane) {
     this->vertical_vane_ = vane;
@@ -120,7 +123,9 @@ class YankeeMideaIR final : public climate_ir::ClimateIR {
   void send_follow_me_();
   /// Send a Follow Me frame as soon as follow_me_min_interval allows.
   void request_follow_me_();
-  bool follow_me_ready_() const;
+  bool follow_me_ready_();
+  /// The sensor has a value and Home Assistant is connected.
+  bool follow_me_healthy_() const;
 
   bool has_vanes_() const { return this->vertical_vane_ != nullptr || this->horizontal_vane_ != nullptr; }
   void update_swing_modes_();
@@ -141,8 +146,12 @@ class YankeeMideaIR final : public climate_ir::ClimateIR {
   uint32_t follow_me_interval_{30000};
   uint32_t follow_me_min_interval_{10000};
   uint32_t follow_me_timeout_{180 * 60 * 1000};
+  uint32_t follow_me_ride_through_{5 * 60 * 1000};
   bool have_room_{false};
-  uint32_t last_room_ms_{0};
+  float room_c_{NAN};             // last good room temperature
+  uint32_t last_room_ms_{0};      // when it arrived
+  uint32_t last_healthy_ms_{0};   // last time the sensor had a value with HA connected
+  bool riding_through_{false};    // for logging
   bool sent_follow_me_{false};
   bool follow_me_active_{false};  // for logging when Follow Me starts/stops
   uint32_t last_follow_me_ms_{0};

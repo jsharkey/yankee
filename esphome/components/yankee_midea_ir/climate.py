@@ -9,6 +9,7 @@ AUTO_LOAD = ["climate_ir", "coolix", "select"]
 CONF_FOLLOW_ME_INTERVAL = "follow_me_interval"
 CONF_FOLLOW_ME_MIN_INTERVAL = "follow_me_min_interval"
 CONF_FOLLOW_ME_TIMEOUT = "follow_me_timeout"
+CONF_FOLLOW_ME_RIDE_THROUGH = "follow_me_ride_through"
 CONF_VERTICAL_VANE_SUPPORTED = "vertical_vane_supported"
 CONF_HORIZONTAL_VANE_SUPPORTED = "horizontal_vane_supported"
 # Filled in by _add_vane_selects from the *_supported flags.
@@ -66,6 +67,12 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(
                 CONF_FOLLOW_ME_TIMEOUT, default="180min"
             ): cv.positive_time_period_milliseconds,
+            # Keep sending the last good room temperature this long after the
+            # sensor goes NaN or Home Assistant disconnects (HA rebooting),
+            # before stopping Follow Me.
+            cv.Optional(
+                CONF_FOLLOW_ME_RIDE_THROUGH, default="5min"
+            ): cv.positive_time_period_milliseconds,
             # For units whose remote sends standalone Coolix vane commands: adds
             # a "Vertical Vane" / "Horizontal Vane" select, and switches swing to
             # the same commands.
@@ -87,6 +94,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_follow_me_interval(config[CONF_FOLLOW_ME_INTERVAL]))
     cg.add(var.set_follow_me_min_interval(config[CONF_FOLLOW_ME_MIN_INTERVAL]))
     cg.add(var.set_follow_me_timeout(config[CONF_FOLLOW_ME_TIMEOUT]))
+    cg.add(var.set_follow_me_ride_through(config[CONF_FOLLOW_ME_RIDE_THROUGH]))
 
     for key, axis, options, setter in (
         (CONF_VERTICAL_VANE, VaneAxis.VERTICAL, VERTICAL_VANE_OPTIONS, "set_vertical_vane"),

@@ -198,18 +198,22 @@ class _StateObj:
         self.attributes = {k: v for (e, k), v in world.a.items() if e == eid}
         self.last_changed = world.changed.get(eid, world.now)
         self.last_updated = self.last_changed
+        # last_reported: the last time the integration wrote the state, changed or not
+        self.last_reported = world.reported.get(eid, self.last_updated)
         self.domain, self.object_id = eid.split(".", 1)
         self.name = self.attributes.get("friendly_name", self.object_id)
 
 
 class World:
     """States, attributes and a clock. `s` maps entity_id -> state string, `a` maps
-    (entity_id, attribute) -> value, `changed` maps entity_id -> last_changed datetime."""
+    (entity_id, attribute) -> value, `changed` maps entity_id -> last_changed datetime, `reported`
+    entity_id -> last_reported (defaults to last_changed)."""
 
-    def __init__(self, states=None, attrs=None, now=None, changed=None):
+    def __init__(self, states=None, attrs=None, now=None, changed=None, reported=None):
         self.s = dict(states or {})
         self.a = dict(attrs or {})
         self.changed = dict(changed or {})
+        self.reported = dict(reported or {})
         self.now = now or dt.datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
         self.tz = UTC
 
@@ -253,10 +257,15 @@ class World:
             return t if cond else f
 
         def expand(*eids):
+            # like HA: an entity that doesn't exist expands to nothing
             out = []
             for x in eids:
                 for y in (x if isinstance(x, (list, tuple)) else [x]):
-                    out.append(_StateObj(w, y) if isinstance(y, str) else y)
+                    if isinstance(y, str):
+                        if y in w.s:
+                            out.append(_StateObj(w, y))
+                    else:
+                        out.append(y)
             return out
 
         def today_at(s="00:00"):

@@ -248,8 +248,9 @@ void YankeeMideaIR::setup() {
     return;
   this->sensor_->add_on_state_callback([this](float state) {
     if (std::isnan(state))
-      return;
+      return;  // keep the last good reading; follow_me_ready_ rides through
     this->have_room_ = true;
+    this->room_c_ = state;
     this->last_room_ms_ = millis();
     this->request_follow_me_();
   });
@@ -263,9 +264,10 @@ void YankeeMideaIR::dump_config() {
                 "  Unit range: %u-%uC\n"
                 "  Follow Me: %s\n"
                 "  Follow Me interval: %" PRIu32 " ms (min %" PRIu32 " ms)\n"
-                "  Follow Me timeout: %" PRIu32 " ms",
+                "  Follow Me timeout: %" PRIu32 " ms (ride-through %" PRIu32 " ms)",
                 MIDEA_TEMPC_MIN, MIDEA_TEMPC_MAX, this->sensor_ != nullptr ? "from sensor" : "off",
-                this->follow_me_interval_, this->follow_me_min_interval_, this->follow_me_timeout_);
+                this->follow_me_interval_, this->follow_me_min_interval_, this->follow_me_timeout_,
+                this->follow_me_ride_through_);
   LOG_SELECT("  ", "Vertical vane", this->vertical_vane_);
   LOG_SELECT("  ", "Horizontal vane", this->horizontal_vane_);
 }
@@ -279,10 +281,8 @@ float YankeeMideaIR::transmitted_target() const {
   return data.get_temp();
 }
 
-bool YankeeMideaIR::follow_me_ready_() const {
-  if (this->sensor_ == nullptr || !this->have_room_ || std::isnan(this->sensor_->state))
-    return false;
-  if (millis() - this->last_room_ms_ >= this->follow_me_timeout_)
+bool YankeeMideaIR::follow_me_healthy_() const {
+  if (std::isnan(this->sensor_->state))
     return false;
 #ifdef USE_API
   // The sensor comes from Home Assistant; without a live connection its value
@@ -291,6 +291,31 @@ bool YankeeMideaIR::follow_me_ready_() const {
     return false;
 #endif
   return true;
+}
+
+bool YankeeMideaIR::follow_me_ready_() {
+  if (this->sensor_ == nullptr || !this->have_room_ || std::isnan(this->room_c_))
+    return false;
+  const uint32_t now = millis();
+  if (now - this->last_room_ms_ >= this->follow_me_timeout_)
+    return false;
+  if (this->follow_me_healthy_()) {
+    if (this->riding_through_)
+      ESP_LOGI(TAG, "Room temperature back after %" PRIu32 " s", (now - this->last_healthy_ms_) / 1000);
+    this->riding_through_ = false;
+    this->last_healthy_ms_ = now;
+    return true;
+  }
+  // No value or no Home Assistant (rebooting?): keep the last good reading
+  // for follow_me_ride_through, then let the unit use its own thermistor.
+  if (now - this->last_healthy_ms_ < this->follow_me_ride_through_) {
+    if (!this->riding_through_)
+      ESP_LOGW(TAG, "Room temperature missing or Home Assistant disconnected; riding through on %.1fC "
+                    "for up to %" PRIu32 " s", this->room_c_, this->follow_me_ride_through_ / 1000);
+    this->riding_through_ = true;
+    return true;
+  }
+  return false;
 }
 
 void YankeeMideaIR::request_follow_me_() {
@@ -307,14 +332,15 @@ void YankeeMideaIR::request_follow_me_() {
 void YankeeMideaIR::send_follow_me_() {
   if (!this->follow_me_ready_()) {
     if (this->follow_me_active_) {
-      ESP_LOGW(TAG, "Follow Me stopped (room temperature stale or Home Assistant disconnected); "
+      ESP_LOGW(TAG, "Follow Me stopped (room temperature stale, or missing / Home Assistant disconnected "
+                    "past the ride-through); "
                     "unit falls back to its own sensor and holds %.1fC",
                this->transmitted_target());
       this->follow_me_active_ = false;
     }
     return;
   }
-  const float room = this->sensor_->state;
+  const float room = this->room_c_;
   const float offset = this->follow_me_offset();
   // FollowMeData carries whole degrees C, 0-37.
   const int temp = static_cast<int>(esphome::clamp<long>(lroundf(room + offset), 0, 37));

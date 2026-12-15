@@ -1,0 +1,319 @@
+# HVAC room probes: the one room temperature per zone, sensor.temp_<zone>, that everything reads.
+#
+# Who reads them: the IR nodes send them to the units as Follow Me (midea-ir.yaml:
+# sensor.temp_${zone} with - as _); hvac_modes.yaml (the area temperatures), alerts.yaml (house_cold,
+# boiler_firing) and the decision log's snapshot.
+#
+#   sensor.temp_up_loft       midea-ir-up-loft.yaml
+#   sensor.temp_down_kitchen  midea-ir-down-kitchen.yaml
+#   sensor.temp_up_beds       midea-ir-up-beds.yaml
+#   sensor.temp_down_beds     midea-ir-down-beds.yaml
+#   sensor.temp_aframe        midea-ir-aframe.yaml
+#   sensor.temp_bsmt          midea-ir-bsmt.yaml
+#
+# Each one is the mean of its source probes (a list of 1 or more; °C sources are converted), in °F,
+# over the sources that are still good. Sources are dropped, each for as long as the reason holds:
+#   missing      no such entity, or no number (unavailable / unknown)
+#   implausible  outside MIN_F..MAX_F (a dead battery or a bad reading)
+#   stale        no report at all for STALE_MIN. Zigbee probes report at least hourly even when the
+#                value doesn't change (last_reported moves), so 4 h of silence means it's stuck. ZHA
+#                only marks a battery device unavailable after 6 h, and some never do.
+#   stuck        no report for STUCK_MIN while it reads more than STUCK_F away from the median of the
+#                sources that did report in that time: frozen while the room moved. Needs one fresh
+#                source to compare with.
+#   outlier      with 3 or more good sources, more than OUTLIER_F from their median (a probe in the
+#                sun, on a cold wall, or reading wrong).
+# With every source dropped the sensor is UNAVAILABLE. The IR node then gets no temperature (NaN),
+# keeps sending the last good reading for its 5-min ride-through (follow_me_ride_through, also what
+# covers an HA reboot), then stops Follow Me, and the unit regulates on its own return-air
+# thermistor. hvac_modes.yaml already handles a missing room temperature.
+#
+# The sensors re-evaluate on every source change and every minute (staleness is about time passing).
+# Attributes: sources ({entity: {f, status}}), used (the entities in the mean), dropped ({entity:
+# status}). No ages in the attributes, so the recorder only writes when something changes.
+#
+# hvac_probes_log logs a source being dropped or coming back (controller probes, rules probe_dropped /
+# probe_restored), and a zone losing every source (probe_all_lost, plus one Pushover: the unit is on
+# its own thermistor) or getting one back (probe_back).
+#
+# Tunables (named constants in the template; test_hvac_probes.py checks the sensors agree):
+#   STALE_MIN 240, STUCK_MIN 60, STUCK_F 1.5 °F, OUTLIER_F 5 °F, MIN_F 20 °F, MAX_F 110 °F
+#
+# PLACEHOLDER: every sensor.placeholder_*_temperature below: the real Zigbee probes for each zone,
+# one or more per zone (HUMAN_TASKS.md). notify.pushover.
+
+template:
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: &src_up_loft
+          - sensor.placeholder_up_loft_temperature             # PLACEHOLDER
+    actions:
+      - variables:
+          sources: *src_up_loft
+          probe: &probe >-
+            {%- set STALE_MIN = 240 -%}
+            {%- set STUCK_MIN = 60 -%}
+            {%- set STUCK_F = 1.5 -%}
+            {%- set OUTLIER_F = 5.0 -%}
+            {%- set MIN_F = 20 -%}
+            {%- set MAX_F = 110 -%}
+            {%- set n = namespace(rows=[], out=[], fresh=[]) -%}
+            {#- 1. read every source: value in °F, minutes since it last reported -#}
+            {%- for e in sources -%}
+              {%- set o = expand(e) | first | default(none) -%}
+              {%- if o is none or not is_number(o.state) -%}
+                {%- set n.rows = n.rows + [{'e': e, 'f': none, 'age': none, 'status': 'missing'}] -%}
+              {%- else -%}
+                {%- set v = o.state | float -%}
+                {%- if o.attributes.get('unit_of_measurement') in ['°C', 'C'] -%}{%- set v = v * 9 / 5 + 32 -%}{%- endif -%}
+                {%- set rep = o.last_reported if o.last_reported is defined and o.last_reported else o.last_updated -%}
+                {%- set age = (now() - rep).total_seconds() / 60 -%}
+                {%- set st = 'implausible' if v < MIN_F or v > MAX_F else ('stale' if age >= STALE_MIN else 'ok') -%}
+                {%- set n.rows = n.rows + [{'e': e, 'f': v | round(1), 'age': age, 'status': st}] -%}
+                {%- if st == 'ok' and age < STUCK_MIN -%}{%- set n.fresh = n.fresh + [v] -%}{%- endif -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {#- 2. stuck: quiet for STUCK_MIN and away from the sources that did report -#}
+            {%- set fm = n.fresh | median if n.fresh | count > 0 else none -%}
+            {%- for r in n.rows -%}
+              {%- if r.status == 'ok' and fm is not none and r.age >= STUCK_MIN and (r.f - fm) | abs > STUCK_F -%}
+                {%- set n.out = n.out + [dict(r, status='stuck')] -%}
+              {%- else -%}
+                {%- set n.out = n.out + [r] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {#- 3. outliers, only with 3 or more good sources -#}
+            {%- set good = n.out | selectattr('status', 'eq', 'ok') | map(attribute='f') | list -%}
+            {%- if good | count >= 3 -%}
+              {%- set m = good | median -%}
+              {%- set n.rows = [] -%}
+              {%- for r in n.out -%}
+                {%- set n.rows = n.rows + [dict(r, status='outlier') if r.status == 'ok' and (r.f - m) | abs > OUTLIER_F else r] -%}
+              {%- endfor -%}
+              {%- set n.out = n.rows -%}
+            {%- endif -%}
+            {%- set used = n.out | selectattr('status', 'eq', 'ok') | list -%}
+            {%- set ns = namespace(src={}, dropped={}) -%}
+            {%- for r in n.out -%}
+              {%- set ns.src = dict(ns.src, **{r.e: {'f': r.f, 'status': r.status}}) -%}
+              {%- if r.status != 'ok' -%}{%- set ns.dropped = dict(ns.dropped, **{r.e: r.status}) -%}{%- endif -%}
+            {%- endfor -%}
+            {{ {'f': (used | map(attribute='f') | sum / used | count) | round(1) if used | count > 0 else none,
+                'used': used | map(attribute='e') | list, 'dropped': ns.dropped, 'sources': ns.src,
+                'tunables': {'STALE_MIN': STALE_MIN, 'STUCK_MIN': STUCK_MIN, 'STUCK_F': STUCK_F,
+                             'OUTLIER_F': OUTLIER_F, 'MIN_F': MIN_F, 'MAX_F': MAX_F}} }}
+    sensor:
+      - name: "Temp Up Loft"
+        unique_id: temp_up_loft
+        device_class: temperature
+        unit_of_measurement: "°F"
+        state_class: measurement
+        availability: &avail "{{ probe.f is not none }}"
+        state: &state "{{ probe.f }}"
+        attributes: &attrs
+          sources: "{{ probe.sources }}"
+          used: "{{ probe.used }}"
+          dropped: "{{ probe.dropped }}"
+          tunables: "{{ probe.tunables }}"
+
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: &src_down_kitchen
+          - sensor.placeholder_down_kitchen_temperature        # PLACEHOLDER
+    actions:
+      - variables:
+          sources: *src_down_kitchen
+          probe: *probe
+    sensor:
+      - name: "Temp Down Kitchen"
+        unique_id: temp_down_kitchen
+        device_class: temperature
+        unit_of_measurement: "°F"
+        state_class: measurement
+        availability: *avail
+        state: *state
+        attributes: *attrs
+
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: &src_up_beds
+          - sensor.placeholder_up_beds_temperature             # PLACEHOLDER
+    actions:
+      - variables:
+          sources: *src_up_beds
+          probe: *probe
+    sensor:
+      - name: "Temp Up Beds"
+        unique_id: temp_up_beds
+        device_class: temperature
+        unit_of_measurement: "°F"
+        state_class: measurement
+        availability: *avail
+        state: *state
+        attributes: *attrs
+
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: &src_down_beds
+          - sensor.placeholder_down_beds_temperature           # PLACEHOLDER
+    actions:
+      - variables:
+          sources: *src_down_beds
+          probe: *probe
+    sensor:
+      - name: "Temp Down Beds"
+        unique_id: temp_down_beds
+        device_class: temperature
+        unit_of_measurement: "°F"
+        state_class: measurement
+        availability: *avail
+        state: *state
+        attributes: *attrs
+
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: &src_aframe
+          - sensor.placeholder_aframe_temperature              # PLACEHOLDER
+    actions:
+      - variables:
+          sources: *src_aframe
+          probe: *probe
+    sensor:
+      - name: "Temp Aframe"
+        unique_id: temp_aframe
+        device_class: temperature
+        unit_of_measurement: "°F"
+        state_class: measurement
+        availability: *avail
+        state: *state
+        attributes: *attrs
+
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: &src_bsmt
+          - sensor.placeholder_bsmt_temperature                # PLACEHOLDER
+    actions:
+      - variables:
+          sources: *src_bsmt
+          probe: *probe
+    sensor:
+      - name: "Temp Bsmt"
+        unique_id: temp_bsmt
+        device_class: temperature
+        unit_of_measurement: "°F"
+        state_class: measurement
+        availability: *avail
+        state: *state
+        attributes: *attrs
+
+automation:
+  - id: hvac_probes_log
+    alias: "HVAC probes: log dropped / restored sources"
+    description: >-
+      Logs a probe source being dropped or coming back, and a zone losing (or regaining) every source;
+      losing every source also sends one Pushover. hvac_probes.yaml.
+    mode: queued
+    max: 20
+    triggers:
+      - trigger: state
+        entity_id: &probe_sensors
+          - sensor.temp_up_loft
+          - sensor.temp_down_kitchen
+          - sensor.temp_up_beds
+          - sensor.temp_down_beds
+          - sensor.temp_aframe
+          - sensor.temp_bsmt
+        attribute: dropped
+        id: dropped
+      - trigger: state
+        entity_id: *probe_sensors
+        to: unavailable
+        id: all_lost
+      - trigger: state
+        entity_id: *probe_sensors
+        from: unavailable
+        id: back
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.from_state is not none and trigger.to_state is not none
+             and trigger.from_state.state != 'unknown' and trigger.to_state.state != 'unknown'
+             and not (trigger.id == 'back' and trigger.to_state.state == 'unavailable')
+             and not (trigger.id == 'dropped'
+                      and 'unavailable' in [trigger.from_state.state, trigger.to_state.state]) }}
+    actions:
+      - variables:
+          zone: "{{ trigger.entity_id | replace('sensor.temp_', '') }}"
+          before: "{{ trigger.from_state.attributes.get('dropped') or {} }}"
+          after: "{{ trigger.to_state.attributes.get('dropped') or {} }}"
+          used: "{{ trigger.to_state.attributes.get('used') or [] }}"
+          newly: "{{ after.keys() | reject('in', before.keys() | list) | list }}"
+          restored: "{{ before.keys() | reject('in', after.keys() | list) | list }}"
+      - choose:
+          - conditions: "{{ trigger.id == 'all_lost' }}"
+            sequence:
+              - action: script.cdale_log
+                data:
+                  controller: probes
+                  rule: probe_all_lost
+                  action: follow_me_off
+                  zone: "{{ zone }}"
+                  why: >-
+                    {{ zone | replace('_', ' ') }}: no good room probe (last used:
+                    {{ (trigger.from_state.attributes.get('used') or []) | join(', ') or 'none' }}); the unit
+                    falls back to its own thermistor.
+              - action: notify.pushover   # PLACEHOLDER: the Pushover notify service
+                data:
+                  title: "Room probe lost"
+                  message: >-
+                    {{ zone | replace('_', ' ') }}: no working temperature probe. The heat pump is on its
+                    own sensor until one comes back (check the probe's battery).
+                continue_on_error: true
+          - conditions: "{{ trigger.id == 'back' }}"
+            sequence:
+              - action: script.cdale_log
+                data:
+                  controller: probes
+                  rule: probe_back
+                  action: follow_me_on
+                  zone: "{{ zone }}"
+                  to: "{{ trigger.to_state.state }}"
+                  why: "{{ zone | replace('_', ' ') }}: probe back ({{ used | join(', ') }})."
+          - conditions: "{{ trigger.id == 'dropped' and (newly | count > 0 or restored | count > 0) }}"
+            sequence:
+              - action: script.cdale_log
+                data:
+                  controller: probes
+                  rule: "{{ 'probe_dropped' if newly | count > 0 else 'probe_restored' }}"
+                  action: "{{ 'drop' if newly | count > 0 else 'restore' }}"
+                  zone: "{{ zone }}"
+                  why: >-
+                    {{ zone | replace('_', ' ') }}:
+                    {%- for e in newly %} dropped {{ e }} ({{ after[e] }});{% endfor -%}
+                    {%- for e in restored %} {{ e }} back;{% endfor %}
+                    averaging {{ used | count }} source(s).
+                  extra: "{{ {'dropped': after, 'used': used} }}"

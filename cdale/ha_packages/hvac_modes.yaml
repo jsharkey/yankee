@@ -86,7 +86,8 @@
 # PLACEHOLDERS / to confirm
 #   sensor.temp_up_loft, sensor.temp_down_kitchen, sensor.temp_up_beds, sensor.temp_down_beds,
 #   sensor.temp_aframe, sensor.temp_bsmt: the room temperatures the IR nodes use for Follow Me
-#   (midea-ir.yaml: sensor.temp_<zone>), °F (°C converted).                     # PLACEHOLDER
+#   (midea-ir.yaml: sensor.temp_<zone>), °F (°C converted). Defined in hvac_probes.yaml (unavailable
+#   when no probe is good: the area then holds, `inputs_missing`).
 #   sensor.emporia_monitor_a_frame_power is the whole A-frame circuit (not used by a ladder).
 
 template:
@@ -171,8 +172,8 @@ template:
             other_power: sensor.emporia_monitor_heat_pump_bedrooms_power
             defrost: binary_sensor.heat_pump_living_defrost
             zones:   # priority order: first head first
-              - {zone: downstairs_kitchen, room: sensor.temp_down_kitchen}   # PLACEHOLDER room sensor
-              - {zone: upstairs_loft, room: sensor.temp_up_loft}             # PLACEHOLDER room sensor
+              - {zone: downstairs_kitchen, room: sensor.temp_down_kitchen}   # hvac_probes.yaml
+              - {zone: upstairs_loft, room: sensor.temp_up_loft}             # hvac_probes.yaml
       - variables:
           d: &hvac_calc >-
             {%- set K = k -%}
@@ -456,8 +457,8 @@ template:
             other_power: sensor.emporia_monitor_heat_pump_living_power
             defrost: binary_sensor.heat_pump_bedrooms_defrost
             zones:   # priority order: first head first
-              - {zone: downstairs_bedrooms, room: sensor.temp_down_beds}     # PLACEHOLDER room sensor
-              - {zone: upstairs_bedrooms, room: sensor.temp_up_beds}         # PLACEHOLDER room sensor
+              - {zone: downstairs_bedrooms, room: sensor.temp_down_beds}     # hvac_probes.yaml
+              - {zone: upstairs_bedrooms, room: sensor.temp_up_beds}         # hvac_probes.yaml
       - variables:
           d: *hvac_calc
     sensor:
@@ -481,7 +482,7 @@ template:
             other_power: null
             defrost: null
             zones:
-              - {zone: a_frame, room: sensor.temp_aframe}                    # PLACEHOLDER room sensor
+              - {zone: a_frame, room: sensor.temp_aframe}                    # hvac_probes.yaml
       - variables:
           d: *hvac_calc
     sensor:
@@ -505,7 +506,7 @@ template:
             other_power: null
             defrost: binary_sensor.heat_pump_basement_defrost
             zones:
-              - {zone: basement, room: sensor.temp_bsmt}                     # PLACEHOLDER room sensor
+              - {zone: basement, room: sensor.temp_bsmt}                     # hvac_probes.yaml
       - variables:
           d: *hvac_calc
     sensor:

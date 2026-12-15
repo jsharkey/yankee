@@ -7,7 +7,7 @@ from harness import PKG_DIR, Package, Checker  # noqa: E402
 
 c = Checker("packages")
 NEW = ["power.yaml", "offgrid_core.yaml", "hot_water.yaml", "water_heater.yaml", "hvac_targets.yaml", "hvac_modes.yaml",
-       "hvac_watchdog.yaml", "cdale_log.yaml", "alerts.yaml"]
+       "hvac_watchdog.yaml", "cdale_log.yaml", "alerts.yaml", "hvac_probes.yaml"]
 
 
 def slug(s):

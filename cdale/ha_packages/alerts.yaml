@@ -62,7 +62,7 @@
 #
 # PLACEHOLDERS: notify.pushover (the Pushover notify service, as in hvac_watchdog.yaml),
 #   sensor.emporia_monitor_boiler_power, sensor.emporia_monitor_well_power, valve.sprinkler_main_valve,
-#   switch.water_heater, the room sensors sensor.temp_* (see HUMAN_TASKS.md).
+#   switch.water_heater. The room sensors sensor.temp_* are hvac_probes.yaml's.
 
 template:
   - sensor:

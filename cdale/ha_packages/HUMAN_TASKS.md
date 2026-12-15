@@ -53,9 +53,13 @@ units or sign), or give the right one.
       while it's open.
 - [ ] `sensor.tze200_a8sdabtg_ts0601_9_bunkrm_temperature`: the air around the tank, for the tank's
       standby loss (`hot_water.yaml`; 55 °F while it has no value).
-- [ ] The room temperature sensors the IR nodes use for Follow Me: `sensor.temp_up_loft`,
-      `sensor.temp_down_kitchen`, `sensor.temp_up_beds`, `sensor.temp_down_beds`, `sensor.temp_aframe`,
-      `sensor.temp_bsmt` (°F; °C is converted).
+- [ ] **Room probes** (`hvac_probes.yaml`): replace each `sensor.placeholder_<zone>_temperature` with
+      the real Zigbee probe(s) for that zone, one or more per zone (°F or °C). Each zone's list is
+      written once, in its `&src_<zone>` anchor. If `sensor.temp_up_loft` etc. already exist as UI
+      helpers (min/max or template), **delete them first**, or HA names the package's ones `_2`.
+- [ ] Check the probes report at least hourly even when the temperature doesn't change (Developer
+      Tools → States: `last_reported` moves). A probe that only reports on change would be dropped as
+      `stale` after 4 h of steady temperature; then raise `STALE_MIN` or the probe's reporting.
 - [ ] `sensor.18kpv_grid_frequency` keeps a value (e.g. 0 Hz) during an outage. If it goes
       unavailable, so does the off-grid gate: the water heater then goes off (`grid_unknown`) and the
       house heat pumps hold their last state.
@@ -116,3 +120,7 @@ units or sign), or give the right one.
 
 - **Alerts:** should clearing also send a Pushover ("house warm again")? Today it's only logged.
 - **Alerts:** is 2 h the right quiet time before `boiler_firing` clears?
+- **IR nodes:** Follow Me also stops when the room temperature hasn't *changed* for
+  `follow_me_timeout` (180 min): HA only sends a state when it changes, and a mean that holds to
+  0.1 °F for 3 h in a steady house would look stale. HA now judges staleness itself
+  (`hvac_probes.yaml`), so raise it to e.g. 12 h?

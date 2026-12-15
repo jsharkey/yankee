@@ -21,6 +21,7 @@ The owner's deployment checklist is [`ha_packages/HUMAN_TASKS.md`](ha_packages/H
 | `water_heater.yaml` | the off-grid hot-water share, the on-grid 4-9 PM block, and the one switch decision |
 | `hvac_targets.yaml` | each zone's target T and its on/off switch |
 | `hvac_modes.yaml` | HEAT / COOL per area, setpoints per zone, the off-grid ladders, apply and reassert |
+| `hvac_probes.yaml` | the room temperature per zone (`sensor.temp_<zone>`): the mean of its probes, with stale, stuck and outlying probes dropped |
 | `hvac_watchdog.yaml` | alerts when a unit's real mode (UART) disagrees with what HA sent (IR) |
 | `alerts.yaml` | Pushover alerts for states that need a person (below) |
 | `cdale_log.yaml` | the decision log, the 10-minute snapshot, boot/reload records, the startup pass |
@@ -140,6 +141,21 @@ signal, inside the window only) → on-grid occupied (off during the block, othe
 **The hot-water estimate** (`sensor.hot_water_left`) models the tank in 4 stratified layers, × 0.75. The
 draw is taken from the well's pumped water, and it re-anchors to full when the heater is satisfied.
 
+## Room temperatures (`hvac_probes.yaml`)
+
+Each zone's `sensor.temp_<zone>` (what the IR node sends as Follow Me, and what the controllers and
+alerts read) is the mean of one or more probes, in °F. A probe is left out while it is:
+- **missing:** unavailable, unknown or not there;
+- **implausible:** outside 20-110 °F;
+- **stale:** no report at all for 4 h (Zigbee probes report at least hourly even when the value is
+  steady, so silence means it's stuck; ZHA only marks it unavailable after 6 h, if ever);
+- **stuck:** no report for 1 h while more than 1.5 °F away from the probes that did report;
+- **an outlier:** with 3 or more good probes, more than 5 °F from their median.
+
+With no good probe left the sensor is unavailable. The IR node rides through 5 min on the last good
+reading, then stops Follow Me and the unit runs on its own thermistor (one Pushover, and the log says so); the controllers hold that area. Drops and
+returns are logged (controller `probes`).
+
 ## When Home Assistant is lost (ESPHome)
 
 Each IR node and the water-heater node remember the last grid state HA told them
@@ -152,7 +168,8 @@ without HA:**
 - **last known off-grid:** every unit goes off and the water heater to vacation. Nothing runs from
   the battery unattended.
 
-Follow Me stops as soon as the API disconnects, so the unit uses its own thermistor. When HA comes
+Follow Me rides through 5 min without HA (an HA reboot) on the last good room temperature, then
+stops, so the unit uses its own thermistor. When HA comes
 back it re-applies each zone; that's logged as `reassert`, not as a person's change.
 
 **The panels and the well:** a CYD panel with no Home Assistant for 5 min shows "Smart home system
@@ -189,7 +206,7 @@ File integration). It's never purged, and it's included in backups.
 |---|---|
 | `ts` | when (local ISO time) |
 | `schema`, `ver` | the record format (1) and the policy version (`sensor.cdale_policy_version`) |
-| `controller` | `hvac`, `water_heater`, `window`, `spare`, `targets`, `watchdog`, `alert`, `human`, `boot`, `startup`, `snapshot` |
+| `controller` | `hvac`, `water_heater`, `window`, `spare`, `targets`, `watchdog`, `alert`, `probes`, `human`, `boot`, `startup`, `snapshot` |
 | `rule` | a short stable slug (below) |
 | `action`, `area`, `zone`, `from`, `to` | what changed, where, and from what to what |
 | `why` | a readable sentence with the numbers |
@@ -214,6 +231,7 @@ File integration). It's never purged, and it's included in backups.
 - **alerts:** `alert_boiler_firing`, `alert_house_cold`, `alert_battery_low`, `alert_battery_heating`,
   `alert_well_running`, `alert_node_offline`, `alert_grid_change` (actions `alert`, `alert_more`,
   `cleared`, `grid_lost`, `grid_back`);
+- **room probes:** `probe_dropped`, `probe_restored`, `probe_all_lost`, `probe_back`;
 - **people:** `human_target`, `human_power`, `human_occupancy`, `human_share`, `human_climate`;
 - **bookkeeping:** `boot`, `reload`, `startup`, `snapshot`.
 
