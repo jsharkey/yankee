@@ -364,4 +364,17 @@ c.eq(w.value(wdata["rule"], variables={"trigger": trig}), "window_open", "window
 c.true(isinstance(w.value(wdata["extra"], variables={"trigger": trig}), dict), "window log extra")
 c.eq(a["tunables"]["DIS_TOL_W"], 1500, "spare tunables")
 
+
+# the element's on-pulse is excused: 5.35 kW element on, battery covering 5 kW of it -> no brake
+w = base_world(**{"sensor.18kpv_eps_power": "8350", "sensor.emporia_monitor_water_heater_power": "5350",
+                  "sensor.18kpv_battery_power": "5000"})
+spare(w, trig="start"); advance(w, 30)
+w.s["sensor.18kpv_pv1_voltage"] = w.s["sensor.18kpv_pv2_voltage"] = w.s["sensor.18kpv_pv3_voltage"] = "400"
+w.a[(SPARE, "rule")] = "hold"; w.set(SPARE, "3000")
+st, a = spare(w)
+c.true(a["phase"] != "brake" and st == 3000, f"element pulse doesn't trip the brake ({a['phase']}, {st})")
+w.s["sensor.18kpv_battery_power"] = "7000"     # 1.65 kW beyond the element: brake at once
+advance(w, 30)
+st, a = spare(w)
+c.eq((a["rule"], a["phase"]), ("brake", "brake"), "discharge beyond the element still brakes")
 c.done()

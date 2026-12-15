@@ -28,7 +28,8 @@
 #   3. Push: off-grid, window open, throttled and the battery not discharging: every PUSH_S raise the
 #      budget by max(PUSH_MIN_W, PUSH_FRAC x (PV_clear - PV)). Not throttled: hold.
 #      Never above PV_clear - house load (`ceiling_w`), never below 0.
-#   4. Brake (the cloud rule): battery discharging more than DIS_ON_W
+#   4. Brake (the cloud rule): battery discharging more than DIS_ON_W (less the element's live
+#      draw while it's on: the battery covers its on-pulses by design)
 #        up to DIS_TOL_W: tolerated for DIS_TOL_S (rule cloud_ride, budget held), then back off;
 #        more than DIS_TOL_W: back off at once;
 #        back off = budget -> min(budget, PV - house - BACKOFF_W): the PV reading is the true maximum.
@@ -200,6 +201,9 @@ template:
             {%- set house = [total - ctrl, 0] | max %}
             {%- set ceil = [pv_clear - house, 0] | max %}
             {%- set measured = pv - house - BACKOFF_W %}
+            {#- The brake excuses the element's on-pulses (5.35 kW on/off, duty-cycled by the water-heater
+                credit to its share on average): the battery covers them by design, so they must not trip it. #}
+            {%- set bd = [batt - el, 0] | max if el > 0 else batt %}
             {#- ---- previous controller state (read back from this entity) #}
             {%- set prev = states(me) | float(0) %}
             {%- set prev_rule = state_attr(me, 'rule') %}
@@ -221,19 +225,20 @@ template:
               {%- set ns.why = 'solar window closed: budget 0' %}
             {%- elif not batt_ok %}
               {%- set ns.why = 'battery power unavailable: holding, no push' %}
-            {%- elif batt > DIS_ON_W %}
+            {%- elif bd > DIS_ON_W %}
               {%- set ns.dis = ns.dis if ns.dis is number else t %}
               {%- set ns.phase = 'brake' %}
-              {%- if batt > DIS_TOL_W or t - ns.dis >= DIS_TOL_S %}
+              {%- if bd > DIS_TOL_W or t - ns.dis >= DIS_TOL_S %}
                 {%- set ns.rule = 'brake' %}{%- set ns.braked = true %}
                 {%- set ns.b = [ns.b, measured] | min %}
-                {%- set ns.why = 'battery discharging ' ~ batt | round(0) ~ ' W '
-                     ~ ('> ' ~ DIS_TOL_W ~ ' W' if batt > DIS_TOL_W
+                {%- set ns.why = 'battery discharging ' ~ bd | round(0) ~ ' W '
+                     ~ ('(element excused) ' if el > 0 else '')
+                     ~ ('> ' ~ DIS_TOL_W ~ ' W' if bd > DIS_TOL_W
                         else 'for ' ~ ((t - ns.dis) / 60) | round(1) ~ ' min')
                      ~ ': back off to PV ' ~ pv | round(0) ~ ' - house ' ~ house | round(0) ~ ' - ' ~ BACKOFF_W ~ ' W' %}
               {%- else %}
                 {%- set ns.rule = 'cloud_ride' %}
-                {%- set ns.why = 'battery discharging ' ~ batt | round(0) ~ ' W for '
+                {%- set ns.why = 'battery discharging ' ~ bd | round(0) ~ ' W for '
                      ~ ((t - ns.dis) / 60) | round(1) ~ ' min: tolerated up to ' ~ DIS_TOL_W ~ ' W for '
                      ~ (DIS_TOL_S / 60) | round(0) ~ ' min, budget held' %}
               {%- endif %}
