@@ -103,10 +103,10 @@ def apply(w, d):
     return False
 
 
-OFFGRID = {"binary_sensor.offgrid_active": "on", "binary_sensor.electrical_grid_online": "off",
+OFFGRID = {"binary_sensor.offgrid_active": "on",
            "input_boolean.house_awake": "on", "binary_sensor.offgrid_solar_window": "on",
            "input_number.offgrid_hot_water_share": "30", "sensor.offgrid_spare_power": "4000",
-           "binary_sensor.electrical_load_shed_water_heater": "off", "sensor.electrical_load_shed_stage": "0",
+           "binary_sensor.offgrid_load_shed_water_heater": "off", "sensor.offgrid_load_shed_stage": "0",
            EL: "0", SW: "off", "sensor.hot_water_left": "30"}
 
 # ---------------------------------------------------------------- credit
@@ -192,7 +192,7 @@ c.true(toggles <= 2, "small budget: rarely on")
 
 # ---------------------------------------------------------------- peak block
 P, E = "sensor.water_heater_tank_top_temperature", "sensor.hot_water_left"
-ONGRID = {"binary_sensor.offgrid_active": "off", "binary_sensor.electrical_grid_online": "on",
+ONGRID = {"binary_sensor.offgrid_active": "off",
           "input_boolean.house_awake": "on", P: "140", E: "40"}
 w = World(ONGRID)
 for h in (8, 15, 21, 23):
@@ -243,17 +243,21 @@ for k, v, rule in (("input_boolean.house_awake", "off", "inactive"), ("binary_se
     w = World(dict(ONGRID, **{k: v}), now=dt.datetime(2026, 1, 5, 18, 0, tzinfo=UTC))
     r = pb(w, This("on", {"released": True}))
     c.eq((r.state, r.attributes["rule"], r.attributes["released"]), ("off", rule, False), f"{k}={v}")
-# offgrid_active missing: the raw grid sensor stands in
+# offgrid_active missing: no stand-in, not blocked here (the desired sensor turns it off: grid_unknown)
 w = World(dict(ONGRID, **{"binary_sensor.offgrid_active": "unavailable"}), now=dt.datetime(2026, 1, 5, 18, 0, tzinfo=UTC))
-c.eq(pb(w, This("off", {})).state, "on", "fallback grid sensor: on-grid")
-w.set("binary_sensor.electrical_grid_online", "off")
-c.eq(pb(w, This("off", {})).state, "off", "fallback grid sensor: off-grid")
+r = pb(w, This("on", {"released": True}))
+c.eq((r.state, r.attributes["rule"], r.attributes["why"]), ("off", "inactive", "grid unknown"), "grid unknown")
+w.set("binary_sensor.offgrid_active", "on")
+c.eq(pb(w, This("off", {})).attributes["why"], "off-grid", "off-grid why")
+w = World(dict(ONGRID, **{"input_boolean.house_awake": "off"}), now=dt.datetime(2026, 1, 5, 18, 0, tzinfo=UTC))
+c.eq(pb(w, This("off", {})).attributes["why"], "vacant", "vacant why")
+c.true("electrical_grid_online" not in src, "no electrical_grid_online left")
 
 # ---------------------------------------------------------------- decision precedence
 PB = "binary_sensor.ongrid_water_heater_peak_block"
-BASE = {"binary_sensor.electrical_load_shed_water_heater": "off", "sensor.electrical_load_shed_stage": "0",
+BASE = {"binary_sensor.offgrid_load_shed_water_heater": "off", "sensor.offgrid_load_shed_stage": "0",
         "input_boolean.house_awake": "on", "binary_sensor.offgrid_active": "off",
-        "binary_sensor.electrical_grid_online": "on", "binary_sensor.offgrid_solar_window": "off",
+        "binary_sensor.offgrid_solar_window": "off",
         "binary_sensor.offgrid_water_heater_run": "off", PB: "off", SW: "on",
         "input_number.offgrid_hot_water_share": "30", "sensor.offgrid_spare_power": "0",
         "sensor.offgrid_water_heater_credit": "0"}
@@ -281,20 +285,28 @@ s, r, why = decide(dict(ow, **{"binary_sensor.offgrid_water_heater_run": "on", "
                                "sensor.offgrid_water_heater_credit": "0.31"}))
 c.eq((s, r), ("on", "offgrid_share"), "off-grid window, run on")
 c.true("30% of 4000 W" in why and "0.31 kWh" in why, f"why has the numbers: {why}")
-# off-grid ignores the peak block; vacant beats off-grid; load shed beats everything
+# off-grid ignores the peak block; vacant beats everything, then load shed
 c.eq(decide(dict(ow, **{PB: "on", "binary_sensor.offgrid_water_heater_run": "on"}))[0], "on", "off-grid ignores peak")
 c.eq(decide(dict(ow, **{"input_boolean.house_awake": "off", "binary_sensor.offgrid_water_heater_run": "on"}))[:2],
      ("off", "vacant"), "vacant beats off-grid")
 c.eq(decide({"input_boolean.house_awake": "off"})[:2], ("off", "vacant"), "vacant on-grid")
-c.eq(decide(dict(ow, **{"binary_sensor.electrical_load_shed_water_heater": "on", "sensor.electrical_load_shed_stage": "1",
-                        "binary_sensor.offgrid_water_heater_run": "on"}))[:2], ("off", "load_shed"), "load shed first")
-c.eq(decide({"binary_sensor.electrical_load_shed_water_heater": "on", "input_boolean.house_awake": "off"})[1],
-     "load_shed", "load shed beats vacant")
-# the grid state: offgrid_active, else the raw sensor, else off
-c.eq(decide({"binary_sensor.offgrid_active": "unavailable", "binary_sensor.electrical_grid_online": "off"})[1],
-     "offgrid_no_window", "raw grid sensor stands in")
-c.eq(decide({"binary_sensor.offgrid_active": "unavailable", "binary_sensor.electrical_grid_online": "unavailable"})[:2],
-     ("off", "grid_unknown"), "no grid state: off")
+SHED = {"binary_sensor.offgrid_load_shed_water_heater": "on", "sensor.offgrid_load_shed_stage": "1"}
+s, r, why = decide(dict(ow, **SHED, **{"binary_sensor.offgrid_water_heater_run": "on"}))
+c.eq((s, r), ("off", "load_shed"), "load shed beats the off-grid share")
+c.true("stage 1" in why, f"load shed why names the stage: {why}")
+c.eq(decide(dict(SHED, **{"input_boolean.house_awake": "off"}))[:2], ("off", "vacant"), "vacant beats load shed")
+c.eq(decide(dict(SHED, **{"binary_sensor.offgrid_active": "unavailable"}))[1], "load_shed", "load shed beats grid unknown")
+# first minute of an outage: the gate still reads on-grid, the shed already acts
+c.eq(decide(dict(SHED, **{"sensor.offgrid_load_shed_stage": "2"}), {PB_RULE: "probe_release"})[:2],
+     ("off", "load_shed"), "load shed beats on-grid releases")
+c.eq(decide({"binary_sensor.offgrid_load_shed_water_heater": "unavailable"})[:2], ("on", "ongrid_normal"),
+     "load shed unavailable: not shedding")
+c.eq(decide({"binary_sensor.offgrid_active": "unavailable", "input_boolean.house_awake": "off"})[1], "vacant",
+     "vacant beats grid unknown")
+# the grid state: offgrid_active only (no stand-in)
+for v in ("unavailable", "unknown"):
+    c.eq(decide({"binary_sensor.offgrid_active": v, "binary_sensor.offgrid_solar_window": "on",
+                 "binary_sensor.offgrid_water_heater_run": "on"})[:2], ("off", "grid_unknown"), f"grid {v}: off")
 
 # ---------------------------------------------------------------- dwell
 t0 = dt.datetime(2026, 1, 10, 12, 0, tzinfo=UTC)
@@ -334,9 +346,31 @@ c.eq(d.state, "off", "held off")
 w.set(SW, "on")                                   # (a person turned it on)
 d = desired(w, d)
 c.eq(d.state, "on", "held on after the person")
-w.set("binary_sensor.electrical_load_shed_water_heater", "on")
+w.set("binary_sensor.offgrid_load_shed_water_heater", "on")
 d = desired(w, d)
 c.eq((d.state, d.attributes["rule"], d.attributes["held"]), ("off", "load_shed", False), "load shed at once")
+# vacant acts at once too, even inside the dwell
+wv = World(dict(BASE), now=t0)
+dv = desired(wv, This("unknown", {}), START)
+wv.now += dt.timedelta(minutes=1)
+wv.set(SW, "off")
+dv = desired(wv, dv)
+wv.set(SW, "on")                                  # a person, 0 min ago: inside the dwell
+dv = desired(wv, dv)
+c.eq((dv.state, dv.attributes["held"]), ("on", False), "on, as the person left it")
+wv.set("input_boolean.house_awake", "off")
+dv = desired(wv, dv)
+c.eq((dv.state, dv.attributes["rule"], dv.attributes["held"]), ("off", "vacant", False), "vacant at once")
+c.true(apply(wv, dv), "vacant applied at once")
+# back to occupied 1 min later: on waits for the dwell (the element only comes on after 10 min)
+wv.now += dt.timedelta(minutes=1)
+dv = desired(wv, dv)
+wv.set("input_boolean.house_awake", "on")
+dv = desired(wv, dv)
+c.eq((dv.state, dv.attributes["held"], dv.attributes["rule"]), ("off", True, "ongrid_normal"), "occupied again: dwell")
+wv.now += dt.timedelta(minutes=10)
+dv = desired(wv, dv)
+c.eq(dv.state, "on", "on after the dwell")
 # off-grid outside the window acts at once
 w2 = World(dict(BASE), now=t0)
 d2 = desired(w2, This("unknown", {}), START)

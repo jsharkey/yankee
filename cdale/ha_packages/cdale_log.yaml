@@ -25,7 +25,8 @@
 #   extra       a dict of numbers the controller wanted kept (draw, allowance, rung, ...)
 #   snap        the snapshot (below); every record carries one
 # Snapshot (`snap`), also written on its own every 10 minutes (controller snapshot):
-#   grid: off (offgrid_active), occ (occupied), shed (load-shed stage)
+#   grid: off (offgrid_active, debounced), raw (the same inverter test undebounced: on = off-grid
+#   now, unknown without readings), occ (occupied), shed (load-shed stage, offgrid_core.yaml)
 #   bat: soc %, w (+ = discharging); pv: w, v [string voltages]; house_w; spare: budget, pv_clear,
 #   throttled, phase, window; t_out °F
 #   areas.<area>: mode (applied), mem (remembered), since (ISO), rung, kw
@@ -62,7 +63,7 @@ template:
       - name: "cdale Policy Version"
         unique_id: cdale_policy_version
         icon: mdi:tag-text-outline
-        state: "2026.12.15-2"
+        state: "2026.12.15-3"
         attributes:
           schema: "1"
 
@@ -74,7 +75,7 @@ script:
     mode: queued
     max: 50
     fields:
-      controller: {description: "hvac, water_heater, window, spare, targets, watchdog, human, ...", required: true}
+      controller: {description: "hvac, water_heater, window, spare, targets, watchdog, alert, human, ...", required: true}
       rule: {description: "short stable slug", required: true}
       action: {description: "what was done"}
       area: {description: "area (family, bedrooms, a_frame, basement)"}
@@ -112,11 +113,15 @@ script:
             {%- endfor -%}
             {%- set sp = 'sensor.offgrid_spare_power' -%}
             {%- set hw = 'sensor.hot_water_left' -%}
+            {#- the undebounced inverter test (offgrid_core.yaml's grid gate): on = off-grid right now #}
+            {%- set HZ, EPS = 'sensor.18kpv_grid_frequency', 'sensor.18kpv_eps_power' -%}
+            {%- set raw_off = (('off' if states(HZ) | float(0) >= 50 and states(EPS) | float(0) <= 0 else 'on')
+                               if has_value(HZ) and has_value(EPS) else 'unknown') -%}
             {%- set snap = {
                  'grid': {'off': states('binary_sensor.offgrid_active'),
-                          'online': states('binary_sensor.electrical_grid_online'),
+                          'raw': raw_off,
                           'occ': states('input_boolean.house_awake'),
-                          'shed': num('sensor.electrical_load_shed_stage', 0) | float(none)},
+                          'shed': num('sensor.offgrid_load_shed_stage', 0) | float(none)},
                  'bat': {'soc': num('sensor.18kpv_battery_soc') | float(none), 'w': state_attr(sp, 'battery_w')},
                  'pv': {'w': num('sensor.18kpv_pv_power', 0) | float(none),
                         'v': [num('sensor.18kpv_pv1_voltage') | float(none), num('sensor.18kpv_pv2_voltage') | float(none),
@@ -179,8 +184,10 @@ automation:
                 'tunables': {
                   'spare': state_attr('sensor.offgrid_spare_power', 'tunables'),
                   'window': state_attr('binary_sensor.offgrid_solar_window', 'tunables'),
+                  'load_shed': state_attr('sensor.offgrid_load_shed_stage', 'tunables'),
                   'water_heater': state_attr('sensor.water_heater_desired', 'tunables'),
                   'hvac': state_attr('sensor.hvac_tunables', 'tunables'),
+                  'alerts': state_attr('sensor.alert_tunables', 'tunables'),
                   'hot_water_share': states('input_number.offgrid_hot_water_share') | float(none),
                   'watchdog_minutes': 5}} }}
       - action: script.hvac_targets_reset

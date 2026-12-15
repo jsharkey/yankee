@@ -14,14 +14,15 @@ The owner's deployment checklist is [`ha_packages/HUMAN_TASKS.md`](ha_packages/H
 
 | file | what it does |
 |---|---|
-| `power.yaml` | grid detection and the load-shed stages (existing). Load shed always wins. |
+| `power.yaml` | grid import/export power and energy (existing) |
 | `heatpumps.yaml` | heat-pump COP/BTU estimates, defrost detection and `binary_sensor.heat_pump_heating_mode` (existing) |
-| `offgrid_core.yaml` | the off-grid gate, the solar window, the spare-solar estimate |
+| `offgrid_core.yaml` | the off-grid gate (read from the inverter), the off-grid load shed, the solar window, the spare-solar estimate |
 | `hot_water.yaml` | the hot water left in the tank, in gallons and showers |
 | `water_heater.yaml` | the off-grid hot-water share, the on-grid 4-9 PM block, and the one switch decision |
 | `hvac_targets.yaml` | each zone's target T and its on/off switch |
 | `hvac_modes.yaml` | HEAT / COOL per area, setpoints per zone, the off-grid ladders, apply and reassert |
 | `hvac_watchdog.yaml` | alerts when a unit's real mode (UART) disagrees with what HA sent (IR) |
+| `alerts.yaml` | Pushover alerts for states that need a person (below) |
 | `cdale_log.yaml` | the decision log, the 10-minute snapshot, boot/reload records, the startup pass |
 
 Every controller follows one pattern. **A trigger-based template sensor decides**, with the decision and
@@ -66,8 +67,8 @@ outdoors than indoors, else COOL.
 - The area's temperature is the mean over its switched-on zones (on-grid occupied: the mean of
   room − T).
 - A switched-off zone is sent `off` and left out.
-- The A-frame and basement run only on-grid and occupied, and the load shed's second stage turns them
-  off.
+- The A-frame and basement run only on-grid and occupied, and the off-grid load shed's second stage
+  turns them off.
 - **Off-grid, the units run only inside the solar window**; outside it they're off and the mode is
   remembered. A propane boiler at 40 °F (by hand, no HA control) is the freeze backstop.
 
@@ -76,6 +77,19 @@ outdoors than indoors, else COOL.
   the power icon turns it back on. The panel shows the unit's actual target.
 - **Off-grid:** the buttons are hidden ("limp" mode) and the panel shows the hot water left as showers:
   red under 0.5, yellow 0.5-1.5, green from 1.5.
+
+## Off-grid: the gate and the load shed
+
+- **The gate** (`binary_sensor.offgrid_active`) reads the inverter directly: on-grid means grid
+  frequency at least 50 Hz and no EPS (backup) output. It turns on after 1 min off-grid and off after
+  5 min back on-grid, and is unavailable without both readings. (It replaces the old
+  `electrical_grid_online` and `electrical_battery_saver` sensors.)
+- **The load shed** (`sensor.offgrid_load_shed_stage`) only exists off-grid: it is 0 as soon as the
+  inverter sees the grid (undebounced, so it already covers the gate's first minute). Off-grid it
+  keeps the inverter's output under 10 kW, assuming each sheddable load could jump to its worst case:
+  stage 1 turns the water heater off (`binary_sensor.offgrid_load_shed_water_heater`), stage 2 also
+  the A-frame and basement heat pumps (`binary_sensor.offgrid_load_shed_aux_heat_pumps`). It steps up
+  at once, and back down only after 120 s unchanged with 500 W of room. Only the water-heater and HVAC controllers act on it.
 
 ## Off-grid: the solar window and spare solar
 
@@ -118,7 +132,7 @@ Imports cost more 4-9 PM, when the inverter runs the house from the battery. So,
 
 Vacant, the water heater is off, on-grid or off-grid.
 
-**The decision** (`sensor.water_heater_desired`), in order: load shed → vacant → off-grid (the share's run
+**The decision** (`sensor.water_heater_desired`), in order: vacant (off at once) → the off-grid load shed → grid unknown (off) → off-grid (the share's run
 signal, inside the window only) → on-grid occupied (off during the block, otherwise on).
 
 **The hot-water estimate** (`sensor.hot_water_left`) models the tank in 4 stratified layers, × 0.75. The
@@ -139,9 +153,30 @@ without HA:**
 Follow Me stops as soon as the API disconnects, so the unit uses its own thermistor. When HA comes
 back it re-applies each zone; that's logged as `reassert`, not as a person's change.
 
+**The panels and the well:** a CYD panel with no Home Assistant for 5 min shows "Smart home system
+offline / Check network rack in battery room", bouncing like the away text, until HA is back. The
+well pump node keeps the pump as it is when HA is lost (after a power cut: its last state, else off)
+and doesn't reboot for a lost API.
+
 **The watchdog:** four zones also have a UART node that reads the unit's real state. If a zone's UART
 mode and IR mode disagree for 5 min, HA sends one Pushover alert and logs it. It never writes to a
 UART entity.
+
+## Alerts (Pushover)
+
+`alerts.yaml` sends one Pushover when an alert turns on (and logs it; clearing is only logged). A new
+room or node joining an alert that's already on sends one more. Thresholds are in
+`sensor.alert_tunables`.
+
+| alert | when |
+|---|---|
+| `boiler_firing` | the boiler draws over 60 W for 5 min: the heat pumps aren't keeping the house above 40 °F (clears after 2 h without a burn) |
+| `house_cold` | a room below 38 °F for 15 min: colder than the boiler should allow (boiler or propane failed?) |
+| `battery_low` | off-grid with the battery under 25% for 2 min (clears at 30%) |
+| `battery_heating` | off-grid, outside the solar window, the heat pumps over 500 W for 10 min or the element over 1 kW for 2 min |
+| `well_running` | the well pump running 20 min with the sprinkler valve not open (leak or burst pipe?) |
+| `node_offline` | an IR node, the water heater, the inverter link or the Emporia monitor unavailable for 30 min |
+| `grid_change` | grid lost and grid back (with the battery level) |
 
 ## The decision log
 
@@ -152,7 +187,7 @@ File integration). It's never purged, and it's included in backups.
 |---|---|
 | `ts` | when (local ISO time) |
 | `schema`, `ver` | the record format (1) and the policy version (`sensor.cdale_policy_version`) |
-| `controller` | `hvac`, `water_heater`, `window`, `spare`, `targets`, `watchdog`, `human`, `boot`, `startup`, `snapshot` |
+| `controller` | `hvac`, `water_heater`, `window`, `spare`, `targets`, `watchdog`, `alert`, `human`, `boot`, `startup`, `snapshot` |
 | `rule` | a short stable slug (below) |
 | `action`, `area`, `zone`, `from`, `to` | what changed, where, and from what to what |
 | `why` | a readable sentence with the numbers |
@@ -170,10 +205,13 @@ File integration). It's never purged, and it's included in backups.
   `offgrid_window_cool`, `offgrid_vacant_heat`, `offgrid_window_closed`, `starting_mode`, `zone_off`,
   `aux_off`, `load_shed`, `inputs_missing`, `ladder_up`, `ladder_down`, `ladder_floor`, `reassert`;
 - **targets:** `reset_occupied`, `reset_startup`, `grid_return`;
-- **water heater:** `load_shed`, `vacant`, `grid_unknown`, `offgrid_no_window`, `offgrid_share`,
+- **water heater:** `vacant`, `load_shed`, `grid_unknown`, `offgrid_no_window`, `offgrid_share`,
   `peak_block`, `probe_release`, `estimate_release`, `no_data_release`, `ongrid_normal`, `off_peak`;
 - **window and spare solar:** `window_open`, `window_close`, `throttle`, `hold`, `brake`, `cloud_ride` (the spare-solar phases are throttle / hold / brake);
 - **watchdog:** `ir_uart_mismatch`, `ir_uart_agree`;
+- **alerts:** `alert_boiler_firing`, `alert_house_cold`, `alert_battery_low`, `alert_battery_heating`,
+  `alert_well_running`, `alert_node_offline`, `alert_grid_change` (actions `alert`, `alert_more`,
+  `cleared`, `grid_lost`, `grid_back`);
 - **people:** `human_target`, `human_power`, `human_occupancy`, `human_share`, `human_climate`;
 - **bookkeeping:** `boot`, `reload`, `startup`, `snapshot`.
 

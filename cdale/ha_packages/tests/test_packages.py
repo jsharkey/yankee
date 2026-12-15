@@ -6,8 +6,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import PKG_DIR, Package, Checker  # noqa: E402
 
 c = Checker("packages")
-NEW = ["offgrid_core.yaml", "hot_water.yaml", "water_heater.yaml", "hvac_targets.yaml", "hvac_modes.yaml",
-       "hvac_watchdog.yaml", "cdale_log.yaml"]
+NEW = ["power.yaml", "offgrid_core.yaml", "hot_water.yaml", "water_heater.yaml", "hvac_targets.yaml", "hvac_modes.yaml",
+       "hvac_watchdog.yaml", "cdale_log.yaml", "alerts.yaml"]
 
 
 def slug(s):

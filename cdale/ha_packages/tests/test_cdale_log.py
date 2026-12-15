@@ -10,8 +10,9 @@ c.eq(pkg.script("cdale_log")["mode"], "queued")
 c.true(pkg.script("cdale_log")["max"] >= 50, "queue max")
 
 w = World({
-    "sensor.cdale_policy_version": "2026.12.15-2", "binary_sensor.offgrid_active": "off",
-    "input_boolean.house_awake": "on", "sensor.electrical_load_shed_stage": "0",
+    "sensor.cdale_policy_version": "2026.12.15-3", "binary_sensor.offgrid_active": "off",
+    "input_boolean.house_awake": "on", "sensor.offgrid_load_shed_stage": "0",
+    "sensor.18kpv_grid_frequency": "60.0", "sensor.18kpv_eps_power": "0",
     "sensor.18kpv_battery_soc": "97.0", "sensor.18kpv_pv_power": "3210", "sensor.18kpv_pv1_voltage": "441.2",
     "sensor.offgrid_spare_power": "1500", "sensor.temp_outdoor": "28.4",
     "sensor.emporia_monitor_heat_pump_living_power": "850", "sensor.temp_up_loft": "68.26",
@@ -28,7 +29,7 @@ v = {"controller": "hvac", "rule": "ongrid_occupied_heat", "action": "set_mode",
      "zone": "upstairs_loft", "from": "cool", "to": "heat", "why": "mean room-T -2.4", "extra": {"draw": 850}}
 line = w.render(rec_tpl, variables=v)
 r = json.loads(line)
-c.eq(r["schema"], 1); c.eq(r["ver"], "2026.12.15-2"); c.eq(r["controller"], "hvac")
+c.eq(r["schema"], 1); c.eq(r["ver"], "2026.12.15-3"); c.eq(r["controller"], "hvac")
 c.eq(r["from"], "cool"); c.eq(r["to"], "heat"); c.eq(r["extra"], {"draw": 850})
 s = r["snap"]
 c.eq(s["bat"]["soc"], 97.0); c.eq(s["pv"]["w"], 3210.0); c.eq(s["pv"]["v"][0], 441.2); c.eq(s["pv"]["v"][1], None)
@@ -36,6 +37,13 @@ c.eq(s["areas"]["family"]["kw"], 0.85); c.eq(s["areas"]["family"]["mem"], "heat"
 c.eq(s["zones"]["upstairs_loft"]["room"], 68.3); c.eq(s["zones"]["upstairs_loft"]["sp"], 68)
 c.eq(s["zones"]["basement"]["room"], None)
 c.eq(s["wh"]["probe"], None, "a missing probe is null, never 0")
+c.eq((s["grid"]["off"], s["grid"]["raw"], s["grid"]["shed"]), ("off", "off", 0.0), "grid: gate, raw test, shed")
+c.true("online" not in s["grid"], "no electrical_grid_online field")
+w.s["sensor.18kpv_eps_power"] = "2500"
+c.eq(json.loads(w.render(rec_tpl, variables=v))["snap"]["grid"]["raw"], "on", "raw: EPS carrying the house = off-grid")
+w.s["sensor.18kpv_grid_frequency"] = "unavailable"
+c.eq(json.loads(w.render(rec_tpl, variables=v))["snap"]["grid"]["raw"], "unknown", "raw: no frequency")
+w.s["sensor.18kpv_grid_frequency"], w.s["sensor.18kpv_eps_power"] = "60.0", "0"
 c.eq(s["wh"]["showers"], 2.7); c.eq(s["tun"]["share"], 30.0); c.eq(s["spare"]["pv_clear"], 4100)
 c.true("\n" not in line, "one line per record")
 c.true(len(line) < 4000, f"record size {len(line)}")

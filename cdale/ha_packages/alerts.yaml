@@ -1,0 +1,532 @@
+# House alerts (read only): things that need a person, sent as one Pushover per episode.
+#
+# Each alert is a binary sensor binary_sensor.alert_<name>, on while the condition holds (debounced by
+# delay_on / delay_off, or by `for:` on its triggers), with the numbers in its attributes.
+# alerts_notify sends ONE Pushover when it turns on and writes a cdale_log record (controller `alert`,
+# rule `alert_<name>`, action `alert`); alerts_cleared writes action `cleared` when it turns off (no
+# Pushover). No repeat until the sensor has gone off and back on. For house_cold and node_offline, a room
+# or node that joins an episode already on gets one follow-up (action `alert_more`), so one room or node
+# left cold or offline for days doesn't hide the next one.
+#
+#   boiler_firing    the propane boiler (set to 40 °F by hand, no HA control) draws > BOILER_FIRING_W for
+#                    BOILER_FIRING_MIN: the house fell to 40 °F somewhere, the heat pumps aren't keeping up
+#                    (off-grid at night, with the units off outside the solar window, this is the design
+#                    working, but still worth knowing). Off after BOILER_CLEAR_MIN without firing: the
+#                    boiler cycles, so a short delay_off would alert on every burn.
+#                    Attributes: boiler_w, coldest_room, coldest_f, temps, offgrid, window.
+#   house_cold       any room in COLD_ROOMS below COLD_F for COLD_MIN: under where the boiler should hold
+#                    it, so the boiler may have failed or run out of propane. A room counts as cold until
+#                    it's back to COLD_CLEAR_F. Attributes: names (the cold rooms), temps, coldest_f.
+#   battery_low      off-grid and the battery SOC below SOC_LOW_PCT for SOC_LOW_MIN (the reserve floor is
+#                    15 %); off once SOC is back to SOC_CLEAR_PCT (or on-grid) for SOC_CLEAR_MIN.
+#                    Attributes: soc, offgrid.
+#   battery_heating  off-grid with the solar window closed, but the heat pumps together draw > HP_BATTERY_W
+#                    for HP_BATTERY_MIN, or the water-heater element > ELEMENT_BATTERY_W for
+#                    ELEMENT_BATTERY_MIN: something runs from the battery that the controllers should have
+#                    stopped. Trigger-based (two different delays): on from a template trigger with `for:`,
+#                    off when neither holds for BATTERY_HEATING_CLEAR_MIN. Limitation: a template trigger
+#                    doesn't fire for a condition already true when HA starts; the sensor keeps its state
+#                    across a restart and is re-checked then. Attributes: hp_w, element_w, cause.
+#   well_running     the well pump draws > WELL_W continuously for WELL_MIN while the sprinkler main valve
+#                    isn't open (or opening): a leak, a burst pipe or a tap left running. The pressure tank
+#                    makes normal use cycle the pump. Attributes: well_w, valve.
+#   node_offline     an entity in NODES unavailable (or unknown) for NODE_OFFLINE_MIN (per entity, from its
+#                    last_changed): the six IR climates and the water-heater switch (HA can't control them;
+#                    their own fallback runs), plus two inputs the controllers and these alerts depend on:
+#                    the inverter's SOC and the Emporia boiler circuit (that one stands for the whole
+#                    Emporia monitor). An entity ID that doesn't exist at all is NOT flagged.
+#                    Attributes: names, entities.
+#   grid_change      not a sensor: one informational Pushover when binary_sensor.offgrid_active turns on
+#                    (grid lost) and one when it turns off (grid back), with the SOC; logged as action
+#                    grid_lost / grid_back. Transitions from unknown / unavailable are ignored.
+#
+# Entities
+#   binary_sensor.alert_boiler_firing, binary_sensor.alert_house_cold, binary_sensor.alert_battery_low,
+#   binary_sensor.alert_battery_heating, binary_sensor.alert_well_running, binary_sensor.alert_node_offline
+#   sensor.alert_tunables   state = the number of alerts on; attribute `tunables` (every tunable below)
+#
+# Tunables (named constants in the templates and delays below; test_alerts.py checks they agree with
+# sensor.alert_tunables):
+#   BOILER_FIRING_W 60 W, BOILER_FIRING_MIN 5, BOILER_CLEAR_MIN 120
+#   COLD_F 38 °F, COLD_CLEAR_F 39 °F, COLD_MIN 15, COLD_CLEAR_MIN 15, COLD_ROOMS (all six rooms)
+#   SOC_LOW_PCT 25 %, SOC_CLEAR_PCT 30 %, SOC_LOW_MIN 2, SOC_CLEAR_MIN 10
+#   HP_BATTERY_W 500 W, HP_BATTERY_MIN 10, ELEMENT_BATTERY_W 1000 W, ELEMENT_BATTERY_MIN 2,
+#   BATTERY_HEATING_CLEAR_MIN 5
+#   WELL_W 200 W, WELL_MIN 20, WELL_CLEAR_MIN 5
+#   NODE_OFFLINE_MIN 30, NODE_CLEAR_MIN 2, NODES
+# Power sensors may report W or kW (unit_of_measurement 'kW' is multiplied by 1000); room sensors °F or
+# °C (converted).
+#
+# PLACEHOLDERS: notify.pushover (the Pushover notify service, as in hvac_watchdog.yaml),
+#   sensor.emporia_monitor_boiler_power, sensor.emporia_monitor_well_power, valve.sprinkler_main_valve,
+#   switch.water_heater, the room sensors sensor.temp_* (see HUMAN_TASKS.md).
+
+template:
+  - sensor:
+      - name: "Alert Tunables"
+        unique_id: alert_tunables
+        icon: mdi:bell-cog-outline
+        state: >-
+          {{ expand(['binary_sensor.alert_boiler_firing', 'binary_sensor.alert_house_cold',
+                     'binary_sensor.alert_battery_low', 'binary_sensor.alert_battery_heating',
+                     'binary_sensor.alert_well_running', 'binary_sensor.alert_node_offline'])
+             | selectattr('state', 'eq', 'on') | list | count }}
+        attributes:
+          tunables: >-
+            {{ {'BOILER_FIRING_W': 60, 'BOILER_FIRING_MIN': 5, 'BOILER_CLEAR_MIN': 120,
+                'COLD_F': 38, 'COLD_CLEAR_F': 39, 'COLD_MIN': 15, 'COLD_CLEAR_MIN': 15,
+                'COLD_ROOMS': ['upstairs loft', 'kitchen', 'upstairs bedrooms', 'downstairs bedrooms',
+                               'A-frame', 'basement'],
+                'SOC_LOW_PCT': 25, 'SOC_CLEAR_PCT': 30, 'SOC_LOW_MIN': 2, 'SOC_CLEAR_MIN': 10,
+                'HP_BATTERY_W': 500, 'HP_BATTERY_MIN': 10, 'ELEMENT_BATTERY_W': 1000,
+                'ELEMENT_BATTERY_MIN': 2, 'BATTERY_HEATING_CLEAR_MIN': 5,
+                'WELL_W': 200, 'WELL_MIN': 20, 'WELL_CLEAR_MIN': 5,
+                'NODE_OFFLINE_MIN': 30, 'NODE_CLEAR_MIN': 2} }}
+
+  - binary_sensor:
+      # ------------------------------------------------------------ boiler_firing
+      - name: "Alert Boiler Firing"
+        unique_id: alert_boiler_firing
+        icon: mdi:fire-alert
+        delay_on: "00:05:00"     # BOILER_FIRING_MIN
+        delay_off: "02:00:00"    # BOILER_CLEAR_MIN
+        availability: "{{ is_number(states('sensor.emporia_monitor_boiler_power')) }}"   # PLACEHOLDER
+        state: >-
+          {%- set BOILER_FIRING_W = 60 -%}
+          {%- set e = 'sensor.emporia_monitor_boiler_power' -%}
+          {%- set w = states(e) | float(0) * (1000 if state_attr(e, 'unit_of_measurement') == 'kW' else 1) -%}
+          {{ w > BOILER_FIRING_W }}
+        attributes:
+          boiler_w: >-
+            {%- set e = 'sensor.emporia_monitor_boiler_power' -%}
+            {{ (states(e) | float(0) * (1000 if state_attr(e, 'unit_of_measurement') == 'kW' else 1)) | round(0) }}
+          temps: &temps >-
+            {%- set ROOMS = {'sensor.temp_up_loft': 'upstairs loft', 'sensor.temp_down_kitchen': 'kitchen',
+                             'sensor.temp_up_beds': 'upstairs bedrooms', 'sensor.temp_down_beds': 'downstairs bedrooms',
+                             'sensor.temp_aframe': 'A-frame', 'sensor.temp_bsmt': 'basement'} -%}
+            {%- set n = namespace(t={}) -%}
+            {%- for e, label in ROOMS.items() if is_number(states(e)) -%}
+              {%- set v = states(e) | float -%}
+              {%- if state_attr(e, 'unit_of_measurement') in ['°C', 'C'] -%}{%- set v = v * 9 / 5 + 32 -%}{%- endif -%}
+              {%- set n.t = dict(n.t, **{label: v | round(1)}) -%}
+            {%- endfor -%}
+            {{ n.t }}
+          coldest_room: >-
+            {%- set ROOMS = {'sensor.temp_up_loft': 'upstairs loft', 'sensor.temp_down_kitchen': 'kitchen',
+                             'sensor.temp_up_beds': 'upstairs bedrooms', 'sensor.temp_down_beds': 'downstairs bedrooms',
+                             'sensor.temp_aframe': 'A-frame', 'sensor.temp_bsmt': 'basement'} -%}
+            {%- set n = namespace(room=none, t=none) -%}
+            {%- for e, label in ROOMS.items() if is_number(states(e)) -%}
+              {%- set v = states(e) | float -%}
+              {%- if state_attr(e, 'unit_of_measurement') in ['°C', 'C'] -%}{%- set v = v * 9 / 5 + 32 -%}{%- endif -%}
+              {%- if n.t is none or v < n.t -%}{%- set n.room, n.t = label, v -%}{%- endif -%}
+            {%- endfor -%}
+            {{ n.room }}
+          coldest_f: &coldest_f >-
+            {%- set ROOMS = ['sensor.temp_up_loft', 'sensor.temp_down_kitchen', 'sensor.temp_up_beds',
+                             'sensor.temp_down_beds', 'sensor.temp_aframe', 'sensor.temp_bsmt'] -%}
+            {%- set n = namespace(t=none) -%}
+            {%- for e in ROOMS if is_number(states(e)) -%}
+              {%- set v = states(e) | float -%}
+              {%- if state_attr(e, 'unit_of_measurement') in ['°C', 'C'] -%}{%- set v = v * 9 / 5 + 32 -%}{%- endif -%}
+              {%- if n.t is none or v < n.t -%}{%- set n.t = v -%}{%- endif -%}
+            {%- endfor -%}
+            {{ n.t | round(1) if n.t is not none else none }}
+          offgrid: "{{ states('binary_sensor.offgrid_active') }}"
+          window: "{{ states('binary_sensor.offgrid_solar_window') }}"
+
+      # ------------------------------------------------------------ house_cold
+      - name: "Alert House Cold"
+        unique_id: alert_house_cold
+        icon: mdi:snowflake-alert
+        delay_on: "00:15:00"     # COLD_MIN
+        delay_off: "00:15:00"    # COLD_CLEAR_MIN
+        availability: >-
+          {{ ['sensor.temp_up_loft', 'sensor.temp_down_kitchen', 'sensor.temp_up_beds', 'sensor.temp_down_beds',
+              'sensor.temp_aframe', 'sensor.temp_bsmt'] | map('states') | select('is_number') | list | count > 0 }}
+        state: >-
+          {%- set COLD_F = 38 -%}
+          {%- set COLD_CLEAR_F = 39 -%}
+          {%- set COLD_ROOMS = ['upstairs loft', 'kitchen', 'upstairs bedrooms', 'downstairs bedrooms',
+                                'A-frame', 'basement'] -%}
+          {%- set ROOMS = {'sensor.temp_up_loft': 'upstairs loft', 'sensor.temp_down_kitchen': 'kitchen',
+                           'sensor.temp_up_beds': 'upstairs bedrooms', 'sensor.temp_down_beds': 'downstairs bedrooms',
+                           'sensor.temp_aframe': 'A-frame', 'sensor.temp_bsmt': 'basement'} -%}
+          {%- set prev = (this.attributes.get('names') if this.attributes is defined and this.attributes else none) or [] -%}
+          {%- set n = namespace(names=[]) -%}
+          {%- for e, label in ROOMS.items() if label in COLD_ROOMS and is_number(states(e)) -%}
+            {%- set v = states(e) | float -%}
+            {%- if state_attr(e, 'unit_of_measurement') in ['°C', 'C'] -%}{%- set v = v * 9 / 5 + 32 -%}{%- endif -%}
+            {%- if v < (COLD_CLEAR_F if label in prev else COLD_F) -%}{%- set n.names = n.names + [label] -%}{%- endif -%}
+          {%- endfor -%}
+          {{ n.names | count > 0 }}
+        attributes:
+          names: >-
+            {%- set COLD_F = 38 -%}
+            {%- set COLD_CLEAR_F = 39 -%}
+            {%- set COLD_ROOMS = ['upstairs loft', 'kitchen', 'upstairs bedrooms', 'downstairs bedrooms',
+                                  'A-frame', 'basement'] -%}
+            {%- set ROOMS = {'sensor.temp_up_loft': 'upstairs loft', 'sensor.temp_down_kitchen': 'kitchen',
+                             'sensor.temp_up_beds': 'upstairs bedrooms', 'sensor.temp_down_beds': 'downstairs bedrooms',
+                             'sensor.temp_aframe': 'A-frame', 'sensor.temp_bsmt': 'basement'} -%}
+            {%- set prev = (this.attributes.get('names') if this.attributes is defined and this.attributes else none) or [] -%}
+            {%- set n = namespace(names=[]) -%}
+            {%- for e, label in ROOMS.items() if label in COLD_ROOMS and is_number(states(e)) -%}
+              {%- set v = states(e) | float -%}
+              {%- if state_attr(e, 'unit_of_measurement') in ['°C', 'C'] -%}{%- set v = v * 9 / 5 + 32 -%}{%- endif -%}
+              {%- if v < (COLD_CLEAR_F if label in prev else COLD_F) -%}{%- set n.names = n.names + [label] -%}{%- endif -%}
+            {%- endfor -%}
+            {{ n.names }}
+          temps: *temps
+          coldest_f: *coldest_f
+
+      # ------------------------------------------------------------ battery_low
+      - name: "Alert Battery Low"
+        unique_id: alert_battery_low
+        icon: mdi:battery-alert-variant-outline
+        delay_on: "00:02:00"     # SOC_LOW_MIN
+        delay_off: "00:10:00"    # SOC_CLEAR_MIN
+        availability: >-
+          {{ states('binary_sensor.offgrid_active') in ['on', 'off'] and is_number(states('sensor.18kpv_battery_soc')) }}
+        state: >-
+          {%- set SOC_LOW_PCT = 25 -%}
+          {%- set SOC_CLEAR_PCT = 30 -%}
+          {%- set soc = states('sensor.18kpv_battery_soc') | float(100) -%}
+          {{ is_state('binary_sensor.offgrid_active', 'on')
+             and soc < (SOC_CLEAR_PCT if this.state == 'on' else SOC_LOW_PCT) }}
+        attributes:
+          soc: "{{ states('sensor.18kpv_battery_soc') | float(none) }}"
+          offgrid: "{{ states('binary_sensor.offgrid_active') }}"
+
+      # ------------------------------------------------------------ well_running
+      - name: "Alert Well Running"
+        unique_id: alert_well_running
+        icon: mdi:water-pump
+        delay_on: "00:20:00"     # WELL_MIN
+        delay_off: "00:05:00"    # WELL_CLEAR_MIN
+        availability: "{{ is_number(states('sensor.emporia_monitor_well_power')) }}"   # PLACEHOLDER
+        state: >-
+          {%- set WELL_W = 200 -%}
+          {%- set e = 'sensor.emporia_monitor_well_power' -%}
+          {%- set w = states(e) | float(0) * (1000 if state_attr(e, 'unit_of_measurement') == 'kW' else 1) -%}
+          {{ w > WELL_W and states('valve.sprinkler_main_valve') not in ['open', 'opening'] }}
+        attributes:
+          well_w: >-
+            {%- set e = 'sensor.emporia_monitor_well_power' -%}
+            {{ (states(e) | float(0) * (1000 if state_attr(e, 'unit_of_measurement') == 'kW' else 1)) | round(0) }}
+          valve: "{{ states('valve.sprinkler_main_valve') }}"   # PLACEHOLDER
+
+      # ------------------------------------------------------------ node_offline
+      - name: "Alert Node Offline"
+        unique_id: alert_node_offline
+        icon: mdi:lan-disconnect
+        delay_off: "00:02:00"    # NODE_CLEAR_MIN (the on delay is per entity, in the template)
+        state: >-
+          {%- set NODE_OFFLINE_MIN = 30 -%}
+          {%- set NODES = {'climate.upstairs_loft_heat_pump_ir': 'upstairs loft heat pump',
+                           'climate.downstairs_kitchen_heat_pump_ir': 'kitchen heat pump',
+                           'climate.upstairs_bedrooms_heat_pump_ir': 'upstairs bedrooms heat pump',
+                           'climate.downstairs_bedrooms_heat_pump_ir': 'downstairs bedrooms heat pump',
+                           'climate.a_frame_heat_pump_ir': 'A-frame heat pump',
+                           'climate.basement_heat_pump_ir': 'basement heat pump',
+                           'switch.water_heater': 'water heater switch',
+                           'sensor.18kpv_battery_soc': 'inverter (battery SOC)',
+                           'sensor.emporia_monitor_boiler_power': 'Emporia monitor (boiler circuit)'} -%}
+          {%- set n = namespace(names=[]) -%}
+          {%- for s in expand(NODES.keys() | list)
+                if s.state in ['unavailable', 'unknown']
+                and (now() - s.last_changed).total_seconds() >= NODE_OFFLINE_MIN * 60 -%}
+            {%- set n.names = n.names + [NODES[s.entity_id]] -%}
+          {%- endfor -%}
+          {{ n.names | count > 0 }}
+        attributes:
+          names: >-
+            {%- set NODE_OFFLINE_MIN = 30 -%}
+            {%- set NODES = {'climate.upstairs_loft_heat_pump_ir': 'upstairs loft heat pump',
+                             'climate.downstairs_kitchen_heat_pump_ir': 'kitchen heat pump',
+                             'climate.upstairs_bedrooms_heat_pump_ir': 'upstairs bedrooms heat pump',
+                             'climate.downstairs_bedrooms_heat_pump_ir': 'downstairs bedrooms heat pump',
+                             'climate.a_frame_heat_pump_ir': 'A-frame heat pump',
+                             'climate.basement_heat_pump_ir': 'basement heat pump',
+                             'switch.water_heater': 'water heater switch',
+                             'sensor.18kpv_battery_soc': 'inverter (battery SOC)',
+                             'sensor.emporia_monitor_boiler_power': 'Emporia monitor (boiler circuit)'} -%}
+            {%- set n = namespace(names=[]) -%}
+            {%- for s in expand(NODES.keys() | list)
+                  if s.state in ['unavailable', 'unknown']
+                  and (now() - s.last_changed).total_seconds() >= NODE_OFFLINE_MIN * 60 -%}
+              {%- set n.names = n.names + [NODES[s.entity_id]] -%}
+            {%- endfor -%}
+            {{ n.names }}
+          entities: >-
+            {%- set NODE_OFFLINE_MIN = 30 -%}
+            {%- set NODES = ['climate.upstairs_loft_heat_pump_ir', 'climate.downstairs_kitchen_heat_pump_ir',
+                             'climate.upstairs_bedrooms_heat_pump_ir', 'climate.downstairs_bedrooms_heat_pump_ir',
+                             'climate.a_frame_heat_pump_ir', 'climate.basement_heat_pump_ir',
+                             'switch.water_heater', 'sensor.18kpv_battery_soc',
+                             'sensor.emporia_monitor_boiler_power'] -%}
+            {{ expand(NODES) | selectattr('state', 'in', ['unavailable', 'unknown'])
+               | selectattr('last_changed', 'le', now() - timedelta(minutes=NODE_OFFLINE_MIN))
+               | map(attribute='entity_id') | list }}
+
+  # ------------------------------------------------------------ battery_heating (trigger-based: two delays)
+  - triggers:
+      - trigger: template
+        id: hp
+        for: "00:10:00"          # HP_BATTERY_MIN
+        value_template: >-
+          {%- set HP_BATTERY_W = 500 -%}
+          {%- set n = namespace(w=0) -%}
+          {%- for e in ['sensor.emporia_monitor_heat_pump_living_power', 'sensor.emporia_monitor_heat_pump_bedrooms_power',
+                        'sensor.emporia_monitor_heat_pump_basement_power', 'sensor.emporia_monitor_a_frame_power'] -%}
+            {%- set n.w = n.w + states(e) | float(0) * (1000 if state_attr(e, 'unit_of_measurement') == 'kW' else 1) -%}
+          {%- endfor -%}
+          {{ is_state('binary_sensor.offgrid_active', 'on') and is_state('binary_sensor.offgrid_solar_window', 'off')
+             and n.w > HP_BATTERY_W }}
+      - trigger: template
+        id: element
+        for: "00:02:00"          # ELEMENT_BATTERY_MIN
+        value_template: >-
+          {%- set ELEMENT_BATTERY_W = 1000 -%}
+          {%- set e = 'sensor.emporia_monitor_water_heater_power' -%}
+          {%- set w = states(e) | float(0) * (1000 if state_attr(e, 'unit_of_measurement') == 'kW' else 1) -%}
+          {{ is_state('binary_sensor.offgrid_active', 'on') and is_state('binary_sensor.offgrid_solar_window', 'off')
+             and w > ELEMENT_BATTERY_W }}
+      - trigger: template
+        id: clear
+        for: "00:05:00"          # BATTERY_HEATING_CLEAR_MIN
+        value_template: >-
+          {%- set HP_BATTERY_W = 500 -%}
+          {%- set ELEMENT_BATTERY_W = 1000 -%}
+          {%- set n = namespace(w=0) -%}
+          {%- for e in ['sensor.emporia_monitor_heat_pump_living_power', 'sensor.emporia_monitor_heat_pump_bedrooms_power',
+                        'sensor.emporia_monitor_heat_pump_basement_power', 'sensor.emporia_monitor_a_frame_power'] -%}
+            {%- set n.w = n.w + states(e) | float(0) * (1000 if state_attr(e, 'unit_of_measurement') == 'kW' else 1) -%}
+          {%- endfor -%}
+          {%- set el = 'sensor.emporia_monitor_water_heater_power' -%}
+          {%- set ew = states(el) | float(0) * (1000 if state_attr(el, 'unit_of_measurement') == 'kW' else 1) -%}
+          {{ not (is_state('binary_sensor.offgrid_active', 'on') and is_state('binary_sensor.offgrid_solar_window', 'off')
+                  and (n.w > HP_BATTERY_W or ew > ELEMENT_BATTERY_W)) }}
+      - trigger: homeassistant
+        event: start
+        id: start
+    binary_sensor:
+      - name: "Alert Battery Heating"
+        unique_id: alert_battery_heating
+        icon: mdi:battery-arrow-down
+        # on: the hp / element trigger (each with its own `for:`); off: the clear trigger;
+        # at start: stays on only if it was on and still holds
+        state: >-
+          {%- set HP_BATTERY_W = 500 -%}
+          {%- set ELEMENT_BATTERY_W = 1000 -%}
+          {%- set n = namespace(w=0) -%}
+          {%- for e in ['sensor.emporia_monitor_heat_pump_living_power', 'sensor.emporia_monitor_heat_pump_bedrooms_power',
+                        'sensor.emporia_monitor_heat_pump_basement_power', 'sensor.emporia_monitor_a_frame_power'] -%}
+            {%- set n.w = n.w + states(e) | float(0) * (1000 if state_attr(e, 'unit_of_measurement') == 'kW' else 1) -%}
+          {%- endfor -%}
+          {%- set el = 'sensor.emporia_monitor_water_heater_power' -%}
+          {%- set ew = states(el) | float(0) * (1000 if state_attr(el, 'unit_of_measurement') == 'kW' else 1) -%}
+          {%- set now_over = is_state('binary_sensor.offgrid_active', 'on')
+                             and is_state('binary_sensor.offgrid_solar_window', 'off')
+                             and (n.w > HP_BATTERY_W or ew > ELEMENT_BATTERY_W) -%}
+          {%- if trigger.id in ['hp', 'element'] -%}true
+          {%- elif trigger.id == 'clear' -%}false
+          {%- else -%}{{ this.state == 'on' and now_over }}
+          {%- endif -%}
+        attributes:
+          hp_w: >-
+            {%- set n = namespace(w=0) -%}
+            {%- for e in ['sensor.emporia_monitor_heat_pump_living_power', 'sensor.emporia_monitor_heat_pump_bedrooms_power',
+                          'sensor.emporia_monitor_heat_pump_basement_power', 'sensor.emporia_monitor_a_frame_power'] -%}
+              {%- set n.w = n.w + states(e) | float(0) * (1000 if state_attr(e, 'unit_of_measurement') == 'kW' else 1) -%}
+            {%- endfor -%}
+            {{ n.w | round(0) }}
+          element_w: >-
+            {%- set e = 'sensor.emporia_monitor_water_heater_power' -%}
+            {{ (states(e) | float(0) * (1000 if state_attr(e, 'unit_of_measurement') == 'kW' else 1)) | round(0) }}
+          cause: "{{ trigger.id }}"
+          offgrid: "{{ states('binary_sensor.offgrid_active') }}"
+          window: "{{ states('binary_sensor.offgrid_solar_window') }}"
+          soc: "{{ states('sensor.18kpv_battery_soc') | float(none) }}"
+
+automation:
+  - id: alerts_notify
+    alias: "Alerts: one Pushover per episode"
+    description: "Read only. One Pushover and one cdale_log record when an alert turns on."
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id:
+          - binary_sensor.alert_boiler_firing
+          - binary_sensor.alert_house_cold
+          - binary_sensor.alert_battery_low
+          - binary_sensor.alert_battery_heating
+          - binary_sensor.alert_well_running
+          - binary_sensor.alert_node_offline
+        # from off, unknown (true at start) or unavailable (a sensor came back with the condition holding)
+        not_from: "on"
+        to: "on"
+    actions:
+      - variables:
+          name: "{{ trigger.entity_id | replace('binary_sensor.alert_', '') }}"
+          title: >-
+            {{ {'boiler_firing': 'Boiler is firing', 'house_cold': 'House is cold',
+                'battery_low': 'Battery low (off-grid)', 'battery_heating': 'Heating from the battery',
+                'well_running': 'Well pump running', 'node_offline': 'Node offline'}.get(name, name) }}
+          message: >-
+            {%- set e = trigger.entity_id -%}
+            {%- set grid = 'off-grid' if is_state('binary_sensor.offgrid_active', 'on') else 'on-grid' -%}
+            {%- if name == 'boiler_firing' -%}
+              The boiler has drawn {{ state_attr(e, 'boiler_w') }} W for 5 min: the house fell to its 40 °F
+              backstop, the heat pumps aren't keeping up. Coldest: {{ state_attr(e, 'coldest_room') or 'no reading' }}
+              {{- ' ' ~ state_attr(e, 'coldest_f') ~ ' °F' if state_attr(e, 'coldest_f') is not none else '' }}
+              ({{ grid }}{{ ', solar window closed' if grid == 'off-grid'
+                 and is_state('binary_sensor.offgrid_solar_window', 'off') else '' }}).
+            {%- elif name == 'house_cold' -%}
+              {%- set t = state_attr(e, 'temps') or {} -%}
+              Below 38 °F for 15 min: {% for r in state_attr(e, 'names') or [] -%}
+                {{ r }}{{ ' ' ~ t[r] ~ ' °F' if r in t else '' }}{{ ', ' if not loop.last else '.' }}
+              {%- endfor %}
+              The boiler should hold 40 °F: check it and the propane.
+            {%- elif name == 'battery_low' -%}
+              Off-grid, the battery is at {{ state_attr(e, 'soc') }} % (alert below 25 %, reserve floor 15 %).
+              Cut what you can.
+            {%- elif name == 'battery_heating' -%}
+              Off-grid with the solar window closed, but
+              {{ 'the heat pumps draw ' ~ state_attr(e, 'hp_w') ~ ' W' if state_attr(e, 'cause') == 'hp'
+                 else 'the water-heater element draws ' ~ state_attr(e, 'element_w') ~ ' W' }}
+              from the battery (SOC {{ state_attr(e, 'soc') }} %). The controllers should have stopped it.
+            {%- elif name == 'well_running' -%}
+              The well pump has run at {{ state_attr(e, 'well_w') }} W for 20 min without a break, with the
+              sprinkler valve {{ state_attr(e, 'valve') }}: a leak, a burst pipe or a tap left running?
+            {%- elif name == 'node_offline' -%}
+              Unavailable for 30 min or more: {{ (state_attr(e, 'names') or []) | join(', ') }}.
+              HA can't see or control them (the heat-pump and water-heater nodes fall back on their own).
+            {%- else -%}{{ name }} is on.
+            {%- endif -%}
+          extra: >-
+            {%- set e = trigger.entity_id -%}
+            {%- set KEYS = {'boiler_firing': ['boiler_w', 'coldest_f'], 'house_cold': ['coldest_f'],
+                            'battery_low': ['soc'], 'battery_heating': ['hp_w', 'element_w', 'soc'],
+                            'well_running': ['well_w'], 'node_offline': []} -%}
+            {%- set n = namespace(d={}) -%}
+            {%- for k in KEYS.get(name, []) -%}{%- set n.d = dict(n.d, **{k: state_attr(e, k)}) -%}{%- endfor -%}
+            {{ n.d }}
+      - action: notify.pushover   # PLACEHOLDER: the Pushover notify service
+        data:
+          title: "{{ title }}"
+          message: "{{ message.split() | join(' ') }}"
+        continue_on_error: true
+      - action: script.cdale_log
+        data:
+          controller: alert
+          rule: "alert_{{ name }}"
+          action: alert
+          to: "{{ (state_attr(trigger.entity_id, 'names') or []) | join(', ') }}"
+          why: "{{ message.split() | join(' ') }}"
+          extra: "{{ extra }}"
+
+  - id: alerts_more
+    alias: "Alerts: a room or node joins an episode already on"
+    description: "One follow-up per room/node added to house_cold or node_offline while it's on."
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id:
+          - binary_sensor.alert_house_cold
+          - binary_sensor.alert_node_offline
+        attribute: names
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.from_state is not none and trigger.to_state is not none
+             and trigger.from_state.state == 'on' and trigger.to_state.state == 'on'
+             and (trigger.to_state.attributes.names or []) | reject('in', trigger.from_state.attributes.names or [])
+                 | list | count > 0 }}
+    actions:
+      - variables:
+          name: "{{ trigger.entity_id | replace('binary_sensor.alert_', '') }}"
+          added: >-
+            {{ (trigger.to_state.attributes.names or []) | reject('in', trigger.from_state.attributes.names or []) | list }}
+          message: >-
+            {{ 'Now also below 38 °F: ' if name == 'house_cold' else 'Now also unavailable for 30 min: ' }}{{
+               added | join(', ') }} (all: {{ (trigger.to_state.attributes.names or []) | join(', ') }}).
+      - action: notify.pushover   # PLACEHOLDER: the Pushover notify service
+        data:
+          title: "{{ 'House is cold' if name == 'house_cold' else 'Node offline' }}"
+          message: "{{ message }}"
+        continue_on_error: true
+      - action: script.cdale_log
+        data:
+          controller: alert
+          rule: "alert_{{ name }}"
+          action: alert_more
+          to: "{{ added | join(', ') }}"
+          why: "{{ message }}"
+
+  - id: alerts_cleared
+    alias: "Alerts: an alert ends"
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id:
+          - binary_sensor.alert_boiler_firing
+          - binary_sensor.alert_house_cold
+          - binary_sensor.alert_battery_low
+          - binary_sensor.alert_battery_heating
+          - binary_sensor.alert_well_running
+          - binary_sensor.alert_node_offline
+        from: "on"
+        to: "off"
+    actions:
+      - action: script.cdale_log
+        data:
+          controller: alert
+          rule: "alert_{{ trigger.entity_id | replace('binary_sensor.alert_', '') }}"
+          action: cleared
+          why: >-
+            {{ trigger.entity_id | replace('binary_sensor.alert_', '') }} ended after
+            {{ ((as_timestamp(trigger.to_state.last_changed) - as_timestamp(trigger.from_state.last_changed)) / 60)
+               | round(0) }} min
+
+  - id: alerts_grid_change
+    alias: "Alerts: grid lost / grid back"
+    description: "Informational: one Pushover each way, with the battery SOC."
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.offgrid_active
+        from: "off"
+        to: "on"
+        id: grid_lost
+      - trigger: state
+        entity_id: binary_sensor.offgrid_active
+        from: "on"
+        to: "off"
+        id: grid_back
+    actions:
+      - variables:
+          soc: "{{ states('sensor.18kpv_battery_soc') | float(none) }}"
+          message: >-
+            {{ 'Grid lost: the house is on the battery and solar' if trigger.id == 'grid_lost'
+               else 'Grid back: the house is on-grid again' }}, battery {{ soc ~ ' %' if soc is not none
+               else 'unknown' }}.
+      - action: notify.pushover   # PLACEHOLDER: the Pushover notify service
+        data:
+          title: "{{ 'Grid lost' if trigger.id == 'grid_lost' else 'Grid back' }}"
+          message: "{{ message }}"
+        continue_on_error: true
+      - action: script.cdale_log
+        data:
+          controller: alert
+          rule: alert_grid_change
+          action: "{{ trigger.id }}"
+          from: "{{ trigger.from_state.state }}"
+          to: "{{ trigger.to_state.state }}"
+          why: "{{ message }}"
+          extra:
+            soc: "{{ soc }}"

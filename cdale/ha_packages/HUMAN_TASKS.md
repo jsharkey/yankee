@@ -16,13 +16,18 @@ See `../README.md` for how the pieces fit together.
         allowlist_external_dirs:
           - /config/cdale_logs
       ```
-- [ ] **Pushover:** confirm the notify service name for the IR watchdog (placeholder `notify.pushover`
-      in `hvac_watchdog.yaml`).
+- [ ] **Pushover:** confirm the notify service name for the IR watchdog and the alerts (placeholder
+      `notify.pushover` in `hvac_watchdog.yaml` and `alerts.yaml`).
 - [ ] **HA version sensor:** the boot record reads `sensor.home_assistant_version` (placeholder). Add the
       Version integration, or name the sensor you already have.
 - [ ] **Retire the existing UI automations** that touch the heat pumps, the water heater or
       `input_boolean.house_awake`: the old vacant setback, vacation switching and the load-shed
       actions. The packages replace them; both running would fight.
+- [ ] **Retire the old grid sensors.** `binary_sensor.electrical_grid_online`,
+      `binary_sensor.electrical_battery_saver`, `sensor.electrical_load_shed_stage` and
+      `binary_sensor.electrical_load_shed_*` are gone. Repoint any UI automation, dashboard or history
+      card to `binary_sensor.offgrid_active`, `sensor.offgrid_load_shed_stage` and
+      `binary_sensor.offgrid_load_shed_*`, then delete the orphaned registry entries.
 
 ## Confirm placeholder entities
 
@@ -51,6 +56,11 @@ units or sign), or give the right one.
 - [ ] The room temperature sensors the IR nodes use for Follow Me: `sensor.temp_up_loft`,
       `sensor.temp_down_kitchen`, `sensor.temp_up_beds`, `sensor.temp_down_beds`, `sensor.temp_aframe`,
       `sensor.temp_bsmt` (°F; °C is converted).
+- [ ] `sensor.18kpv_grid_frequency` keeps a value (e.g. 0 Hz) during an outage. If it goes
+      unavailable, so does the off-grid gate: the water heater then goes off (`grid_unknown`) and the
+      house heat pumps hold their last state.
+- [ ] `sensor.emporia_monitor_boiler_power` and `sensor.emporia_monitor_well_power` (`alerts.yaml`): the
+      unit (W or kW), and that the boiler reads about 135 W firing and near 0 W idle.
 - [ ] `notify.cdale_decisions`, `notify.pushover`, `sensor.home_assistant_version` (above).
 
 ## Deploy
@@ -67,6 +77,11 @@ units or sign), or give the right one.
       fallback handles it), and Wi-Fi reboots after 60 min instead of 15, so the 15-min fallback can run.
 - [ ] Once nothing else uses it, retire the panels' old `input_boolean.electrical_grid_online` mirror:
       the CYDs now read `binary_sensor.offgrid_active`.
+- [ ] Flash the well node (`cdale/well.yaml`): it now keeps the pump as it is when HA is lost.
+- [ ] Check a CYD's offline page: stop HA (or unplug the panel's network) for 5 min; it should show
+      the offline text bouncing, and return to the right page when HA is back.
+- [ ] After deploying, test-fire each alert (e.g. set a state in Developer Tools → States) and check
+      the Pushover arrives and the log gets an `alert` record.
 
 ## Hardware
 
@@ -98,3 +113,18 @@ units or sign), or give the right one.
   the units round to whole °C (this only prevents re-sending IR; nothing is rounded).
 - **Water heater:** the 10-min minimum between toggles is skipped for load shed, off-grid outside
   the window and an unknown grid. Should going vacant off-grid also skip it?
+
+## Questions for the owner (second pass)
+
+- **Alerts:** is any room (the A-frame?) not heated by the boiler? If it sits below 38 °F all winter,
+  drop it from `house_cold`.
+- **Alerts:** does the boiler also heat domestic hot water or run a summer purge? Then
+  `boiler_firing` fires without the house being cold.
+- **Alerts:** off-grid outside the solar window the heat pumps are off by design, so the boiler firing
+  is expected. Suppress `boiler_firing` off-grid?
+- **Alerts:** should clearing also send a Pushover ("house warm again")? Today it's only logged.
+- **Alerts:** is 2 h the right quiet time before `boiler_firing` clears?
+- **Water heater:** during the gate's first minute off-grid the water heater still follows on-grid
+  rules, protected only by the load shed (as before). Switch it to the undebounced inverter test?
+- **Load shed:** the worst-case loads (water heater 5.7 kW, A-frame + basement 4 kW) are carried over;
+  the element is 5.35 kW. Keep them?

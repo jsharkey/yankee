@@ -15,7 +15,9 @@
 #   Vacant never cools, and "stays in HEAT" makes the vacant rows HEAT whatever the room (the 55 /
 #   68 °F "enter" triggers can't change anything), so the vacant rows simply force HEAT.
 #   The A-frame and basement run only on-grid and occupied; otherwise, and whenever the load-shed
-#   aux stage is on (binary_sensor.electrical_load_shed_aux_heat_pumps, power.yaml), they're off.
+#   aux stage is on (binary_sensor.offgrid_load_shed_aux_heat_pumps, offgrid_core.yaml), they're off.
+#   The shed wins over everything, even unknown grid or occupancy (it can be on in the first minute
+#   of an outage, while binary_sensor.offgrid_active is still debouncing and reads on-grid).
 #
 # PER AREA
 #   - The area's temperature is the mean over its switched-on zones that have a room reading:
@@ -144,7 +146,7 @@ template:
           - binary_sensor.offgrid_active
           - input_boolean.house_awake
           - binary_sensor.offgrid_solar_window
-          - binary_sensor.electrical_load_shed_aux_heat_pumps
+          - binary_sensor.offgrid_load_shed_aux_heat_pumps
           - input_number.hvac_target_upstairs_loft
           - input_number.hvac_target_downstairs_kitchen
           - input_number.hvac_target_upstairs_bedrooms
@@ -196,7 +198,7 @@ template:
             {%- set offgrid = is_state('binary_sensor.offgrid_active', 'on') -%}
             {%- set occ = is_state('input_boolean.house_awake', 'on') -%}
             {%- set window = is_state('binary_sensor.offgrid_solar_window', 'on') -%}
-            {%- set shed = is_state('binary_sensor.electrical_load_shed_aux_heat_pumps', 'on') -%}
+            {%- set shed = is_state('binary_sensor.offgrid_load_shed_aux_heat_pumps', 'on') -%}
             {%- set ns = namespace(n=0, sd=0, sr=0, on=[], t={}) -%}
             {%- for z in cfg.zones -%}
               {%- set T = states('input_number.hvac_target_' ~ z.zone) | float(K.default_target_f) -%}
@@ -214,8 +216,9 @@ template:
             {%- endfor -%}
             {%- set mean_d = (ns.sd / ns.n) if ns.n > 0 else none -%}
             {%- set mean_r = (ns.sr / ns.n) if ns.n > 0 else none -%}
-            {%- set row = 'hold' if not ok
-                 else 'aux_off' if cfg.aux and (offgrid or not occ or shed)
+            {%- set row = 'aux_off' if cfg.aux and shed
+                 else 'hold' if not ok
+                 else 'aux_off' if cfg.aux and (offgrid or not occ)
                  else ('off_occ' if occ else 'off_vac') if offgrid
                  else ('og_occ' if occ else 'og_vac') -%}
             {#- ---------- the mode ---------- -#}

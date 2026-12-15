@@ -335,11 +335,92 @@ c.eq(w.a[(WIN, "tunables")]["OPEN_SOC"], 98, "window tunables")
 # ---------------------------------------------------------------- 6. the gate
 gate = pkg.entity("offgrid_active")
 c.eq((gate["delay_on"], gate["delay_off"]), ("00:01:00", "00:05:00"), "gate debounce")
-w = World({"binary_sensor.electrical_grid_online": "off"})
-c.eq(truthy(w.render(gate["state"])), True, "grid off -> off-grid")
-w.s["binary_sensor.electrical_grid_online"] = "on"
-c.eq(truthy(w.render(gate["state"])), False, "grid on")
-c.eq(native(w.render(gate["availability"])), True, "available")
+HZ, EPS = "sensor.18kpv_grid_frequency", "sensor.18kpv_eps_power"
+for hz, eps, want in (("60.0", "0", False), ("60.02", "-150", False), ("50", "0", False),
+                      ("60.0", "3200", True), ("0", "3200", True), ("0", "0", True), ("49.9", "0", True)):
+    w = World({HZ: hz, EPS: eps})
+    c.eq(truthy(w.render(gate["state"])), want, f"gate at {hz} Hz, EPS {eps} W")
+    c.eq(native(w.render(gate["availability"])), True, "available")
+for missing in (HZ, EPS):
+    w = World({HZ: "60", EPS: "0"})
+    w.s[missing] = "unavailable"
+    c.eq(native(w.render(gate["availability"])), False, f"unavailable without {missing}")
+c.true("electrical_grid_online" not in open(pkg.path).read().split("template:", 1)[1], "no electrical_grid_online")
+
+# ---------------------------------------------------------------- 6b. the load shed
+stage_e = pkg.entity("offgrid_load_shed_stage")
+shed_wh, shed_aux = pkg.entity("offgrid_load_shed_water_heater"), pkg.entity("offgrid_load_shed_aux_heat_pumps")
+WH, AF, BS = ("sensor.emporia_monitor_water_heater_power", "sensor.emporia_monitor_a_frame_power",
+              "sensor.emporia_monitor_heat_pump_basement_power")
+
+
+def shed_world(eps, hz="0", wh="0", af="0", bs="0"):
+    return World({HZ: hz, EPS: str(eps), WH: str(wh), AF: str(af), BS: str(bs)})
+
+
+def stage(w, prev="0", age_s=600):
+    this = w.this(state=str(prev), last_changed=w.now - dt.timedelta(seconds=age_s))
+    return w.value(stage_e["state"], this=this)
+
+
+# 0 on-grid, at once, whatever the previous stage and the hold
+c.eq(stage(shed_world(0, hz="60")), 0, "on-grid: 0")
+c.eq(stage(shed_world(0, hz="60"), prev=2, age_s=5), 0, "on-grid: 0 at once, no hold")
+c.eq(stage(shed_world(12000, hz="60")), 2, "EPS > 0 with grid frequency: not on-grid by the test, shed")
+c.eq(stage(shed_world(0, hz="0"), prev=0), 0, "off-grid, EPS 0: nothing to shed")
+# the shedding order: the water heater first (projected at its 5.7 kW worst case), then the aux heat pumps
+c.eq(stage(shed_world(4000)), 0, "4 kW house: 4 + 5.7 <= 10 kW -> 0")
+c.eq(stage(shed_world(4400)), 1, "4.4 kW house: 4.4 + 5.7 > 10 kW -> stage 1 (the water heater)")
+c.eq(stage(shed_world(5900)), 1, "5.9 kW house: 5.9 + 4 <= 10 with the water heater shed -> stage 1")
+c.eq(stage(shed_world(7000)), 2, "7 kW house: 7 + 4 > 10 -> stage 2 (the aux heat pumps too)")
+# live draws: the element running, the aux heat pumps running
+c.eq(stage(shed_world(9000, wh=5350, af=600, bs=400)), 0, "9 kW EPS with the element on: 2.65 + 5.7 + 1 -> 0")
+c.eq(stage(shed_world(11000, wh=5350, af=600, bs=400)), 1, "11 kW EPS: the water heater sheds first")
+c.eq(stage(shed_world(13000, wh=5350, af=600, bs=400)), 2, "13 kW EPS: then the aux heat pumps")
+c.eq(stage(shed_world(9000, af=4500)), 1, "an aux draw above its worst case counts as is")
+# the restore band: a shed load comes back only below LIMIT - BAND (9.5 kW projected)
+c.eq(stage(shed_world(4100), prev=1), 1, "stage 1 at 4.1 kW: 9.8 kW projected, inside the band: stays 1")
+c.eq(stage(shed_world(3700), prev=1), 0, "stage 1 at 3.7 kW: 9.4 kW projected, below the band: 0")
+c.eq(stage(shed_world(6000), prev=2), 2, "stage 2 at 6 kW: 10 kW projected, inside the band: stays 2")
+c.eq(stage(shed_world(5400), prev=2), 1, "stage 2 at 5.4 kW: 9.4 kW projected: down to 1")
+c.eq(stage(shed_world(4100), prev=0), 0, "not shed at 4.1 kW: 9.8 kW projected <= 10 kW: 0")
+# the 120 s hold: stepping down waits until the stage has been unchanged 120 s; stepping up doesn't
+for age, want in ((0, 1), (60, 1), (119, 1), (120, 0), (600, 0)):
+    c.eq(stage(shed_world(3000), prev=1, age_s=age), want, f"step down after {age} s unchanged -> {want}")
+c.eq(stage(shed_world(3000), prev=2, age_s=30), 2, "stage 2, held")
+c.eq(stage(shed_world(7000), prev=1, age_s=0), 2, "stepping up is at once")
+c.eq(stage(shed_world(3000), prev="unknown", age_s=0), 0, "restart: no previous stage")
+# availability: EPS only (the frequency missing still sheds off EPS)
+w = shed_world(7000)
+c.eq(native(w.render(stage_e["availability"])), True, "available")
+w.s[HZ] = "unavailable"
+c.eq(stage(w), 2, "no frequency: shed off EPS")
+w.s[EPS] = "unavailable"
+c.eq(native(w.render(stage_e["availability"])), False, "unavailable without EPS")
+# tunables attribute matches the template's constants
+tun = World().value(stage_e["attributes"]["tunables"])
+src = stage_e["state"]
+for k in ("LIMIT_W", "BAND_W", "HOLD_S"):
+    c.true(f"set {k} = {tun[k]} " in src, f"tunable {k}")
+c.eq([l["worst_w"] for l in tun["loads"]], [5700, 4000], "worst cases")
+c.true("'worst': 5700" in src and "'worst': 4000" in src, "worst cases in the template")
+# the gates
+for st, want_wh, want_aux in (("0", False, False), ("1", True, False), ("2", True, True)):
+    w = World({"sensor.offgrid_load_shed_stage": st})
+    c.eq((truthy(w.render(shed_wh["state"])), truthy(w.render(shed_aux["state"]))), (want_wh, want_aux), f"gates at {st}")
+    c.eq(native(w.render(shed_wh["availability"])), True, "gate available")
+w = World({"sensor.offgrid_load_shed_stage": "unavailable"})
+c.eq((native(w.render(shed_wh["availability"])), native(w.render(shed_aux["availability"]))), (False, False),
+     "gates unavailable without the stage")
+# the inverter test is the same everywhere it is repeated
+core_txt = open(pkg.path).read()
+log_txt = open(os.path.join(os.path.dirname(pkg.path), "cdale_log.yaml")).read()
+c.true("states('sensor.18kpv_grid_frequency') | float(0) >= 50" in gate["state"]
+       and "states('sensor.18kpv_eps_power') | float(0) <= 0" in gate["state"], "gate test")
+c.true("states('sensor.18kpv_grid_frequency') | float(0) >= 50 and eps <= 0" in src, "shed test")
+c.true("states(HZ) | float(0) >= 50 and states(EPS) | float(0) <= 0" in log_txt, "log raw test")
+for k in ("offgrid_load_shed_stage", "offgrid_load_shed_water_heater", "offgrid_load_shed_aux_heat_pumps"):
+    c.true(k in pkg.unique_ids(), f"missing {k}")
 
 # ---------------------------------------------------------------- 7. log automation templates render
 w = base_world()

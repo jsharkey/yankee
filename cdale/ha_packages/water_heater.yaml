@@ -3,23 +3,26 @@
 #
 # Decision (sensor.water_heater_desired, state on/off; attributes rule, why, held, last_toggle,
 # sw_prev, tunables). Precedence, first match wins:
-#   1. load_shed           binary_sensor.electrical_load_shed_water_heater on (power.yaml) -> off, at once
-#   2. vacant              input_boolean.house_awake off -> off
-#      grid_unknown        neither binary_sensor.offgrid_active nor the raw grid sensor has a value -> off
-#   3. offgrid_no_window   off-grid outside binary_sensor.offgrid_solar_window -> off, at once (never
+#   1. vacant              input_boolean.house_awake off -> off, at once
+#   2. load_shed           binary_sensor.offgrid_load_shed_water_heater on (offgrid_core.yaml) -> off,
+#                          at once
+#   3. grid_unknown        binary_sensor.offgrid_active has no value -> off, at once
+#   4. offgrid_no_window   off-grid outside binary_sensor.offgrid_solar_window -> off, at once (never
 #                          from the battery)
 #      offgrid_share       off-grid inside the window -> binary_sensor.offgrid_water_heater_run
-#   4. peak_block          on-grid, occupied, 4-9 PM, tank still hot -> off
+#   5. peak_block          on-grid, occupied, 4-9 PM, tank still hot -> off
 #      probe_release / estimate_release / no_data_release
 #                          on-grid, occupied, 4-9 PM, the tank is running low -> on
 #      ongrid_normal       on-grid, occupied, otherwise -> on
-# The grid state is binary_sensor.offgrid_active (offgrid_core.yaml); while it has no value, the raw
-# binary_sensor.electrical_grid_online stands in.
+# The grid state is binary_sensor.offgrid_active (offgrid_core.yaml), computed from the inverter. It
+# has no value only while the inverter's own readings have none, so there is no stand-in: grid_unknown.
+# The load shed needs no grid state here: it is 0 whenever the raw inverter test says on-grid, and it
+# already acts in the first minute of an outage, inside the gate's 1-min debounce.
 #
 # Toggle limit: each toggle pulses the controller's buttons, so at most about 6 an hour. The desired
 # sensor holds the switch's current state until DWELL (10 min) has passed since the switch last moved
-# between on and off (held: true, and `why` says so). Load shed, off-grid outside the window and an
-# unknown grid act at once. A switch coming back from unavailable (the node reconnecting) doesn't
+# between on and off (held: true, and `why` says so). Vacant, load shed, an unknown grid and off-grid
+# outside the window act at once: they only ever turn the element off. A switch coming back from unavailable (the node reconnecting) doesn't
 # count as a move. On HA start the dwell is skipped (start fresh).
 #
 # Off-grid share (KEY_RESULTS #5 rev 2): occupied and off-grid, the element gets
@@ -55,10 +58,9 @@
 #   MARGIN_GAL 15, RESUME_GAL 25; probe plausibility 40-200 °F.
 #
 # Entities:
-#   binary_sensor.offgrid_active, binary_sensor.offgrid_solar_window, sensor.offgrid_spare_power
+#   binary_sensor.offgrid_active, binary_sensor.offgrid_solar_window, sensor.offgrid_spare_power,
+#   binary_sensor.offgrid_load_shed_water_heater, sensor.offgrid_load_shed_stage
 #                                                     offgrid_core.yaml
-#   binary_sensor.electrical_grid_online, binary_sensor.electrical_load_shed_water_heater,
-#   sensor.electrical_load_shed_stage                 power.yaml
 #   input_boolean.house_awake                         occupied
 #   sensor.emporia_monitor_water_heater_power         W (kW handled)
 #   sensor.hot_water_left                             hot_water.yaml
@@ -168,7 +170,6 @@ template:
           - sensor.water_heater_tank_top_temperature
           - sensor.hot_water_left
           - binary_sensor.offgrid_active
-          - binary_sensor.electrical_grid_online
           - input_boolean.house_awake
         id: input
     binary_sensor:
@@ -182,8 +183,8 @@ template:
           {%- set MARGIN_GAL, RESUME_GAL = 15, 25 -%}
           {%- set PEAK_START_H, PEAK_END_H = 16, 21 -%}
           {%- set PROBE_MIN_F, PROBE_MAX_F = 40, 200 -%}
-          {%- set OG, GO = 'binary_sensor.offgrid_active', 'binary_sensor.electrical_grid_online' -%}
-          {%- set ongrid = is_state(OG, 'off') if has_value(OG) else is_state(GO, 'on') -%}
+          {%- set OG = 'binary_sensor.offgrid_active' -%}
+          {%- set ongrid = is_state(OG, 'off') -%}
           {%- set occupied = is_state('input_boolean.house_awake', 'on') -%}
           {%- set peak = PEAK_START_H <= now().hour < PEAK_END_H -%}
           {%- set active = peak and ongrid and occupied -%}
@@ -219,7 +220,7 @@ template:
             {%- set reading = 'no probe and no estimate' -%}
           {%- endif -%}
           {%- if not active -%}
-            {%- set why = ('outside ' ~ PEAK_START_H ~ ':00-' ~ PEAK_END_H ~ ':00') if ongrid and occupied else ('off-grid' if not ongrid else 'vacant') -%}
+            {%- set why = ('outside ' ~ PEAK_START_H ~ ':00-' ~ PEAK_END_H ~ ':00') if ongrid and occupied else ('vacant' if ongrid else 'off-grid' if has_value(OG) else 'grid unknown') -%}
           {%- else -%}
             {%- set why = 'peak ' ~ PEAK_START_H ~ ':00-' ~ PEAK_END_H ~ ':00, ' ~ reading ~ (': blocked' if blocked else ': released') -%}
           {%- endif -%}
@@ -230,8 +231,8 @@ template:
             {%- set MARGIN_GAL, RESUME_GAL = 15, 25 -%}
             {%- set PEAK_START_H, PEAK_END_H = 16, 21 -%}
             {%- set PROBE_MIN_F, PROBE_MAX_F = 40, 200 -%}
-            {%- set OG, GO = 'binary_sensor.offgrid_active', 'binary_sensor.electrical_grid_online' -%}
-            {%- set ongrid = is_state(OG, 'off') if has_value(OG) else is_state(GO, 'on') -%}
+            {%- set OG = 'binary_sensor.offgrid_active' -%}
+            {%- set ongrid = is_state(OG, 'off') -%}
             {%- set occupied = is_state('input_boolean.house_awake', 'on') -%}
             {%- set peak = PEAK_START_H <= now().hour < PEAK_END_H -%}
             {%- set active = peak and ongrid and occupied -%}
@@ -267,7 +268,7 @@ template:
               {%- set reading = 'no probe and no estimate' -%}
             {%- endif -%}
             {%- if not active -%}
-              {%- set why = ('outside ' ~ PEAK_START_H ~ ':00-' ~ PEAK_END_H ~ ':00') if ongrid and occupied else ('off-grid' if not ongrid else 'vacant') -%}
+              {%- set why = ('outside ' ~ PEAK_START_H ~ ':00-' ~ PEAK_END_H ~ ':00') if ongrid and occupied else ('vacant' if ongrid else 'off-grid' if has_value(OG) else 'grid unknown') -%}
             {%- else -%}
               {%- set why = 'peak ' ~ PEAK_START_H ~ ':00-' ~ PEAK_END_H ~ ':00, ' ~ reading ~ (': blocked' if blocked else ': released') -%}
             {%- endif -%}
@@ -277,8 +278,8 @@ template:
             {%- set MARGIN_GAL, RESUME_GAL = 15, 25 -%}
             {%- set PEAK_START_H, PEAK_END_H = 16, 21 -%}
             {%- set PROBE_MIN_F, PROBE_MAX_F = 40, 200 -%}
-            {%- set OG, GO = 'binary_sensor.offgrid_active', 'binary_sensor.electrical_grid_online' -%}
-            {%- set ongrid = is_state(OG, 'off') if has_value(OG) else is_state(GO, 'on') -%}
+            {%- set OG = 'binary_sensor.offgrid_active' -%}
+            {%- set ongrid = is_state(OG, 'off') -%}
             {%- set occupied = is_state('input_boolean.house_awake', 'on') -%}
             {%- set peak = PEAK_START_H <= now().hour < PEAK_END_H -%}
             {%- set active = peak and ongrid and occupied -%}
@@ -314,7 +315,7 @@ template:
               {%- set reading = 'no probe and no estimate' -%}
             {%- endif -%}
             {%- if not active -%}
-              {%- set why = ('outside ' ~ PEAK_START_H ~ ':00-' ~ PEAK_END_H ~ ':00') if ongrid and occupied else ('off-grid' if not ongrid else 'vacant') -%}
+              {%- set why = ('outside ' ~ PEAK_START_H ~ ':00-' ~ PEAK_END_H ~ ':00') if ongrid and occupied else ('vacant' if ongrid else 'off-grid' if has_value(OG) else 'grid unknown') -%}
             {%- else -%}
               {%- set why = 'peak ' ~ PEAK_START_H ~ ':00-' ~ PEAK_END_H ~ ':00, ' ~ reading ~ (': blocked' if blocked else ': released') -%}
             {%- endif -%}
@@ -324,8 +325,8 @@ template:
             {%- set MARGIN_GAL, RESUME_GAL = 15, 25 -%}
             {%- set PEAK_START_H, PEAK_END_H = 16, 21 -%}
             {%- set PROBE_MIN_F, PROBE_MAX_F = 40, 200 -%}
-            {%- set OG, GO = 'binary_sensor.offgrid_active', 'binary_sensor.electrical_grid_online' -%}
-            {%- set ongrid = is_state(OG, 'off') if has_value(OG) else is_state(GO, 'on') -%}
+            {%- set OG = 'binary_sensor.offgrid_active' -%}
+            {%- set ongrid = is_state(OG, 'off') -%}
             {%- set occupied = is_state('input_boolean.house_awake', 'on') -%}
             {%- set peak = PEAK_START_H <= now().hour < PEAK_END_H -%}
             {%- set active = peak and ongrid and occupied -%}
@@ -361,7 +362,7 @@ template:
               {%- set reading = 'no probe and no estimate' -%}
             {%- endif -%}
             {%- if not active -%}
-              {%- set why = ('outside ' ~ PEAK_START_H ~ ':00-' ~ PEAK_END_H ~ ':00') if ongrid and occupied else ('off-grid' if not ongrid else 'vacant') -%}
+              {%- set why = ('outside ' ~ PEAK_START_H ~ ':00-' ~ PEAK_END_H ~ ':00') if ongrid and occupied else ('vacant' if ongrid else 'off-grid' if has_value(OG) else 'grid unknown') -%}
             {%- else -%}
               {%- set why = 'peak ' ~ PEAK_START_H ~ ':00-' ~ PEAK_END_H ~ ':00, ' ~ reading ~ (': blocked' if blocked else ': released') -%}
             {%- endif -%}
@@ -377,10 +378,9 @@ template:
         id: tick
       - trigger: state
         entity_id:
-          - binary_sensor.electrical_load_shed_water_heater
           - input_boolean.house_awake
+          - binary_sensor.offgrid_load_shed_water_heater
           - binary_sensor.offgrid_active
-          - binary_sensor.electrical_grid_online
           - binary_sensor.offgrid_solar_window
           - binary_sensor.offgrid_water_heater_run
           - binary_sensor.ongrid_water_heater_peak_block
@@ -395,18 +395,18 @@ template:
           {%- set DWELL_S = 600 -%}
           {%- set SW = 'switch.water_heater' -%}
           {%- set fresh = trigger.id == 'start' -%}
-          {%- set OG, GO = 'binary_sensor.offgrid_active', 'binary_sensor.electrical_grid_online' -%}
-          {%- set grid_known = has_value(OG) or has_value(GO) -%}
-          {%- set offgrid = is_state(OG, 'on') if has_value(OG) else is_state(GO, 'off') -%}
+          {%- set OG = 'binary_sensor.offgrid_active' -%}
+          {%- set grid_known = has_value(OG) -%}
+          {%- set offgrid = is_state(OG, 'on') -%}
           {%- set window = is_state('binary_sensor.offgrid_solar_window', 'on') -%}
           {%- set PB = 'binary_sensor.ongrid_water_heater_peak_block' -%}
           {%- set CR = 'sensor.offgrid_water_heater_credit' -%}
           {%- set bypass = false -%}
-          {%- if is_state('binary_sensor.electrical_load_shed_water_heater', 'on') -%}
+          {%- if is_state('input_boolean.house_awake', 'off') -%}
+            {%- set want, rule, why, bypass = 'off', 'vacant', 'vacant: the water heater stays off', true -%}
+          {%- elif is_state('binary_sensor.offgrid_load_shed_water_heater', 'on') -%}
             {%- set want, rule, bypass = 'off', 'load_shed', true -%}
-            {%- set why = 'load shed stage ' ~ states('sensor.electrical_load_shed_stage') ~ ': the water heater sheds first' -%}
-          {%- elif is_state('input_boolean.house_awake', 'off') -%}
-            {%- set want, rule, why = 'off', 'vacant', 'vacant: the water heater stays off' -%}
+            {%- set why = 'load shed stage ' ~ states('sensor.offgrid_load_shed_stage') ~ ': the water heater sheds first' -%}
           {%- elif not grid_known -%}
             {%- set want, rule, why, bypass = 'off', 'grid_unknown', 'grid state unknown: off to be safe', true -%}
           {%- elif offgrid and not window -%}
@@ -446,18 +446,18 @@ template:
             {%- set DWELL_S = 600 -%}
             {%- set SW = 'switch.water_heater' -%}
             {%- set fresh = trigger.id == 'start' -%}
-            {%- set OG, GO = 'binary_sensor.offgrid_active', 'binary_sensor.electrical_grid_online' -%}
-            {%- set grid_known = has_value(OG) or has_value(GO) -%}
-            {%- set offgrid = is_state(OG, 'on') if has_value(OG) else is_state(GO, 'off') -%}
+            {%- set OG = 'binary_sensor.offgrid_active' -%}
+            {%- set grid_known = has_value(OG) -%}
+            {%- set offgrid = is_state(OG, 'on') -%}
             {%- set window = is_state('binary_sensor.offgrid_solar_window', 'on') -%}
             {%- set PB = 'binary_sensor.ongrid_water_heater_peak_block' -%}
             {%- set CR = 'sensor.offgrid_water_heater_credit' -%}
             {%- set bypass = false -%}
-            {%- if is_state('binary_sensor.electrical_load_shed_water_heater', 'on') -%}
+            {%- if is_state('input_boolean.house_awake', 'off') -%}
+              {%- set want, rule, why, bypass = 'off', 'vacant', 'vacant: the water heater stays off', true -%}
+            {%- elif is_state('binary_sensor.offgrid_load_shed_water_heater', 'on') -%}
               {%- set want, rule, bypass = 'off', 'load_shed', true -%}
-              {%- set why = 'load shed stage ' ~ states('sensor.electrical_load_shed_stage') ~ ': the water heater sheds first' -%}
-            {%- elif is_state('input_boolean.house_awake', 'off') -%}
-              {%- set want, rule, why = 'off', 'vacant', 'vacant: the water heater stays off' -%}
+              {%- set why = 'load shed stage ' ~ states('sensor.offgrid_load_shed_stage') ~ ': the water heater sheds first' -%}
             {%- elif not grid_known -%}
               {%- set want, rule, why, bypass = 'off', 'grid_unknown', 'grid state unknown: off to be safe', true -%}
             {%- elif offgrid and not window -%}
@@ -496,18 +496,18 @@ template:
             {%- set DWELL_S = 600 -%}
             {%- set SW = 'switch.water_heater' -%}
             {%- set fresh = trigger.id == 'start' -%}
-            {%- set OG, GO = 'binary_sensor.offgrid_active', 'binary_sensor.electrical_grid_online' -%}
-            {%- set grid_known = has_value(OG) or has_value(GO) -%}
-            {%- set offgrid = is_state(OG, 'on') if has_value(OG) else is_state(GO, 'off') -%}
+            {%- set OG = 'binary_sensor.offgrid_active' -%}
+            {%- set grid_known = has_value(OG) -%}
+            {%- set offgrid = is_state(OG, 'on') -%}
             {%- set window = is_state('binary_sensor.offgrid_solar_window', 'on') -%}
             {%- set PB = 'binary_sensor.ongrid_water_heater_peak_block' -%}
             {%- set CR = 'sensor.offgrid_water_heater_credit' -%}
             {%- set bypass = false -%}
-            {%- if is_state('binary_sensor.electrical_load_shed_water_heater', 'on') -%}
+            {%- if is_state('input_boolean.house_awake', 'off') -%}
+              {%- set want, rule, why, bypass = 'off', 'vacant', 'vacant: the water heater stays off', true -%}
+            {%- elif is_state('binary_sensor.offgrid_load_shed_water_heater', 'on') -%}
               {%- set want, rule, bypass = 'off', 'load_shed', true -%}
-              {%- set why = 'load shed stage ' ~ states('sensor.electrical_load_shed_stage') ~ ': the water heater sheds first' -%}
-            {%- elif is_state('input_boolean.house_awake', 'off') -%}
-              {%- set want, rule, why = 'off', 'vacant', 'vacant: the water heater stays off' -%}
+              {%- set why = 'load shed stage ' ~ states('sensor.offgrid_load_shed_stage') ~ ': the water heater sheds first' -%}
             {%- elif not grid_known -%}
               {%- set want, rule, why, bypass = 'off', 'grid_unknown', 'grid state unknown: off to be safe', true -%}
             {%- elif offgrid and not window -%}
@@ -546,18 +546,18 @@ template:
             {%- set DWELL_S = 600 -%}
             {%- set SW = 'switch.water_heater' -%}
             {%- set fresh = trigger.id == 'start' -%}
-            {%- set OG, GO = 'binary_sensor.offgrid_active', 'binary_sensor.electrical_grid_online' -%}
-            {%- set grid_known = has_value(OG) or has_value(GO) -%}
-            {%- set offgrid = is_state(OG, 'on') if has_value(OG) else is_state(GO, 'off') -%}
+            {%- set OG = 'binary_sensor.offgrid_active' -%}
+            {%- set grid_known = has_value(OG) -%}
+            {%- set offgrid = is_state(OG, 'on') -%}
             {%- set window = is_state('binary_sensor.offgrid_solar_window', 'on') -%}
             {%- set PB = 'binary_sensor.ongrid_water_heater_peak_block' -%}
             {%- set CR = 'sensor.offgrid_water_heater_credit' -%}
             {%- set bypass = false -%}
-            {%- if is_state('binary_sensor.electrical_load_shed_water_heater', 'on') -%}
+            {%- if is_state('input_boolean.house_awake', 'off') -%}
+              {%- set want, rule, why, bypass = 'off', 'vacant', 'vacant: the water heater stays off', true -%}
+            {%- elif is_state('binary_sensor.offgrid_load_shed_water_heater', 'on') -%}
               {%- set want, rule, bypass = 'off', 'load_shed', true -%}
-              {%- set why = 'load shed stage ' ~ states('sensor.electrical_load_shed_stage') ~ ': the water heater sheds first' -%}
-            {%- elif is_state('input_boolean.house_awake', 'off') -%}
-              {%- set want, rule, why = 'off', 'vacant', 'vacant: the water heater stays off' -%}
+              {%- set why = 'load shed stage ' ~ states('sensor.offgrid_load_shed_stage') ~ ': the water heater sheds first' -%}
             {%- elif not grid_known -%}
               {%- set want, rule, why, bypass = 'off', 'grid_unknown', 'grid state unknown: off to be safe', true -%}
             {%- elif offgrid and not window -%}
@@ -596,18 +596,18 @@ template:
             {%- set DWELL_S = 600 -%}
             {%- set SW = 'switch.water_heater' -%}
             {%- set fresh = trigger.id == 'start' -%}
-            {%- set OG, GO = 'binary_sensor.offgrid_active', 'binary_sensor.electrical_grid_online' -%}
-            {%- set grid_known = has_value(OG) or has_value(GO) -%}
-            {%- set offgrid = is_state(OG, 'on') if has_value(OG) else is_state(GO, 'off') -%}
+            {%- set OG = 'binary_sensor.offgrid_active' -%}
+            {%- set grid_known = has_value(OG) -%}
+            {%- set offgrid = is_state(OG, 'on') -%}
             {%- set window = is_state('binary_sensor.offgrid_solar_window', 'on') -%}
             {%- set PB = 'binary_sensor.ongrid_water_heater_peak_block' -%}
             {%- set CR = 'sensor.offgrid_water_heater_credit' -%}
             {%- set bypass = false -%}
-            {%- if is_state('binary_sensor.electrical_load_shed_water_heater', 'on') -%}
+            {%- if is_state('input_boolean.house_awake', 'off') -%}
+              {%- set want, rule, why, bypass = 'off', 'vacant', 'vacant: the water heater stays off', true -%}
+            {%- elif is_state('binary_sensor.offgrid_load_shed_water_heater', 'on') -%}
               {%- set want, rule, bypass = 'off', 'load_shed', true -%}
-              {%- set why = 'load shed stage ' ~ states('sensor.electrical_load_shed_stage') ~ ': the water heater sheds first' -%}
-            {%- elif is_state('input_boolean.house_awake', 'off') -%}
-              {%- set want, rule, why = 'off', 'vacant', 'vacant: the water heater stays off' -%}
+              {%- set why = 'load shed stage ' ~ states('sensor.offgrid_load_shed_stage') ~ ': the water heater sheds first' -%}
             {%- elif not grid_known -%}
               {%- set want, rule, why, bypass = 'off', 'grid_unknown', 'grid state unknown: off to be safe', true -%}
             {%- elif offgrid and not window -%}

@@ -1,11 +1,36 @@
-# Off-grid core: the grid gate, the spare-solar estimate and the solar window.
+# Off-grid core: the grid gate, the load shed, the spare-solar estimate and the solar window.
 #
-# Everything off-grid hangs off these three entities:
-#   binary_sensor.offgrid_active          on = off-grid. binary_sensor.electrical_grid_online (power.yaml)
-#                                         inverted, debounced 1 min on / 5 min off.
+# Everything off-grid hangs off these entities:
+#   binary_sensor.offgrid_active          on = off-grid, straight from the inverter, debounced 1 min on /
+#                                         5 min off (below).
+#   sensor.offgrid_load_shed_stage        0 / 1 / 2: keeps the inverter under its capacity (below), with
+#   binary_sensor.offgrid_load_shed_water_heater     stage >= 1: the water heater off
+#   binary_sensor.offgrid_load_shed_aux_heat_pumps   stage >= 2: the A-frame and basement heat pumps off
 #   sensor.offgrid_spare_power            W, the CONTROLLABLE-LOAD BUDGET: what the heat pumps and the
 #                                         water-heater element together may draw from spare solar.
 #   binary_sensor.offgrid_solar_window    the daily window in which controllable loads may run off-grid.
+#
+# ---------------------------------------------------------------- the grid gate
+# The inverter test (the one place it is defined; the load shed and the decision log's `raw` field
+# repeat it, test_offgrid_core.py checks the copies agree):
+#   on-grid  <=>  sensor.18kpv_grid_frequency >= 50 Hz  and  sensor.18kpv_eps_power <= 0 W
+# (on-grid the inverter's EPS output reads 0; off-grid it carries the house). binary_sensor.offgrid_active
+# is that test inverted, on after 1 min off-grid, off after 5 min back on-grid; unavailable while either
+# inverter sensor has no value. Every controller and node uses the debounced gate.
+#
+# ---------------------------------------------------------------- the load shed
+# The inverter's EPS output must stay under LIMIT_W (10 kW of its 12 kW). Sheddable loads, shed in
+# this order: 1. the water heater (worst case 5.7 kW), 2. the A-frame + basement heat pumps (4 kW).
+# For each load i: projected = (EPS - every sheddable load's draw) + max(worst_i, draw_i) + the draw
+# of the loads after i (the loads before i assumed already shed). Stage = the last i (1-based) whose
+# projection is over LIMIT_W, or over LIMIT_W - BAND_W for a load already shed (the restore band).
+# Stepping down waits until the stage has been unchanged for HOLD_S (120 s); stepping up is at once.
+# On-grid by the RAW inverter test the stage is 0 at once (no hold): the grid carries the load.
+# The raw test, not the debounced gate, on purpose: the first minute of an outage (gate still off,
+# everything that was running on the grid now on the inverter) is when the shed is needed most.
+# Applied by: water_heater.yaml (sensor.water_heater_desired rule load_shed, off at once) and
+# hvac_modes.yaml (the A-frame and basement areas, rule load_shed). Tunables (the `tunables`
+# attribute): LIMIT_W 10000, BAND_W 500, HOLD_S 120, the loads and their worst cases.
 #
 # ---------------------------------------------------------------- why an estimate
 # Off-grid with a full battery the inverter throttles the panels down to the load, so the PV reading
@@ -48,7 +73,7 @@
 #
 # House load (attribute house_w) = the uncontrollable load = inverter output (EPS) minus the heat pumps
 # (living + bedrooms + basement + A-frame circuit) minus the water heater. EPS reads 0 on-grid (see
-# power.yaml's grid test), so on-grid the total is PV + grid import + battery discharge instead.
+# the grid gate above), so on-grid the total is PV + grid import + battery discharge instead.
 # controllable_w = heat pumps + water heater. W or kW sensors are both accepted.
 #
 # Battery sign: attribute battery_w is + = DISCHARGING. The macro battery_w() in the spare-power
@@ -80,8 +105,8 @@
 #   All #8 numbers are starting values, to be tuned after the throttle experiment.
 #
 # Entities read (PLACEHOLDER = guessed, owner to confirm)
-#   binary_sensor.electrical_grid_online                 power.yaml
-#   sensor.18kpv_pv_power, sensor.18kpv_eps_power, sensor.18kpv_battery_soc
+#   sensor.18kpv_grid_frequency (Hz), sensor.18kpv_eps_power (W)   the grid gate and the load shed
+#   sensor.18kpv_pv_power, sensor.18kpv_battery_soc
 #   sensor.18kpv_battery_power                           confirmed: + discharging to the load, - charging
 #   sensor.18kpv_pv1_voltage / pv2 / pv3                 confirmed
 #   sensor.emporia_monitor_total_power                   grid import (+) / export (-), on-grid house load
@@ -103,8 +128,64 @@ template:
         icon: mdi:transmission-tower-off
         delay_on: "00:01:00"
         delay_off: "00:05:00"
-        availability: "{{ has_value('binary_sensor.electrical_grid_online') }}"
-        state: "{{ is_state('binary_sensor.electrical_grid_online', 'off') }}"
+        availability: >
+          {{ has_value('sensor.18kpv_grid_frequency') and has_value('sensor.18kpv_eps_power') }}
+        # the inverter test, inverted (see the header; repeated in the load shed and cdale_log.yaml)
+        state: >
+          {{ not (states('sensor.18kpv_grid_frequency') | float(0) >= 50
+                  and states('sensor.18kpv_eps_power') | float(0) <= 0) }}
+
+  # ---------------------------------------------------------------- the load shed
+  - sensor:
+      - name: "Offgrid Load Shed Stage"  # no hyphen: the name makes the entity ID
+        unique_id: offgrid_load_shed_stage
+        icon: mdi:transmission-tower-off
+        state_class: measurement
+        availability: "{{ has_value('sensor.18kpv_eps_power') }}"
+        state: >
+          {%- set LIMIT_W = 10000 %}   {#- target max EPS power, W #}
+          {%- set BAND_W = 500 %}      {#- restore only below LIMIT_W - BAND_W #}
+          {%- set HOLD_S = 120 %}      {#- seconds unchanged before stepping down #}
+          {#- sheddable loads in shed order: the first entry is shed first #}
+          {%- set loads = [
+            {'power': ['sensor.emporia_monitor_water_heater_power'], 'worst': 5700},
+            {'power': ['sensor.emporia_monitor_a_frame_power', 'sensor.emporia_monitor_heat_pump_basement_power'], 'worst': 4000},
+          ] %}
+          {%- set eps = states('sensor.18kpv_eps_power') | float(0) %}
+          {#- the inverter test (see the header) #}
+          {%- set ongrid = states('sensor.18kpv_grid_frequency') | float(0) >= 50 and eps <= 0 %}
+          {%- set ns = namespace(cur=[], stage=0) %}
+          {%- for l in loads %}
+            {%- set ns.cur = ns.cur + [l.power | map('states') | map('float', 0) | sum] %}
+          {%- endfor %}
+          {%- set base = eps - ns.cur | sum %}
+          {%- set prev = this.state | int(0) %}
+          {%- if eps > 0 %}
+            {%- for l in loads %}
+              {%- set i = loop.index0 %}
+              {#- loads before i assumed shed (0 W), load i at its worst case, the later loads at their draw #}
+              {%- set projected = base + [l.worst, ns.cur[i]] | max + ns.cur[i+1:] | sum %}
+              {%- set threshold = (LIMIT_W - BAND_W) if i < prev else LIMIT_W %}
+              {%- if projected > threshold %}{%- set ns.stage = i + 1 %}{%- endif %}
+            {%- endfor %}
+          {%- endif %}
+          {%- set held = (now() - this.last_changed).total_seconds() < HOLD_S %}
+          {{ 0 if ongrid else (prev if (ns.stage < prev and held) else ns.stage) }}
+        attributes:
+          tunables: >
+            {{ {'LIMIT_W': 10000, 'BAND_W': 500, 'HOLD_S': 120,
+                'loads': [{'name': 'water_heater', 'worst_w': 5700}, {'name': 'aux_heat_pumps', 'worst_w': 4000}]} }}
+  - binary_sensor:
+      - name: "Offgrid Load Shed Water Heater"  # no hyphen: the name makes the entity ID
+        unique_id: offgrid_load_shed_water_heater
+        icon: mdi:water-boiler
+        availability: "{{ has_value('sensor.offgrid_load_shed_stage') }}"
+        state: "{{ states('sensor.offgrid_load_shed_stage') | int(0) >= 1 }}"
+      - name: "Offgrid Load Shed Aux Heat Pumps"  # no hyphen: the name makes the entity ID
+        unique_id: offgrid_load_shed_aux_heat_pumps
+        icon: mdi:heat-pump-outline
+        availability: "{{ has_value('sensor.offgrid_load_shed_stage') }}"
+        state: "{{ states('sensor.offgrid_load_shed_stage') | int(0) >= 2 }}"
 
   # ---------------------------------------------------------------- spare power (the budget)
   - triggers:
