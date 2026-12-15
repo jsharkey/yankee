@@ -15,7 +15,7 @@ pkg = Package("hot_water.yaml")
 ent = pkg.entity("hot_water_left")
 WE, HE = "sensor.emporia_monitor_well_daily_energy", "sensor.emporia_monitor_water_heater_daily_energy"
 PWR, SW = "sensor.emporia_monitor_water_heater_power", "switch.water_heater"
-SPRINKLER = "switch.sprinkler_controller_zone_3_lower_east_yard"
+SPRINKLER = "valve.sprinkler_main_valve"
 UTC = dt.timezone.utc
 
 
@@ -102,13 +102,13 @@ del w.a[(PWR, "unit_of_measurement")]
 
 # sprinklers: well use ignored
 before = list(th.attributes["layers_next"])
-w.set(SPRINKLER, "on")
+w.set(SPRINKLER, "open")
 w.set(WE, f"{wcum + 1:.6f}")
 w.set(SW, "off")
 w.now += dt.timedelta(minutes=1)
 th = tick(w, th)
 c.near(th.attributes["layers_next"][0], before[0], 0.05, "sprinkler draw ignored")
-w.set(SPRINKLER, "off")
+w.set(SPRINKLER, "closed")
 
 # daily counter reset at midnight: the new value counts from zero, not negative
 w.set(WE, "0.010")
@@ -123,4 +123,28 @@ w.now += dt.timedelta(minutes=1)
 th4 = tick(w, th)
 c.eq(th4.attributes["well_kwh"], th.attributes["well_kwh"], "last good well counter kept")
 c.near(th4.attributes["layers_next"][0], th.attributes["layers_next"][0], 0.05, "holds while unavailable")
+
+# the ambient around the tank: the sensor when it reads (°F or °C), else 55 °F; a warmer room loses less
+AMB = "sensor.tze200_a8sdabtg_ts0601_9_bunkrm_temperature"
+
+
+def idle(amb_state=None, unit="°F", hours=6):
+    w2 = World({WE: "1.000", HE: "0", PWR: "0", SW: "off"},
+               attrs={(WE, "unit_of_measurement"): "kWh", (HE, "unit_of_measurement"): "Wh"},
+               now=dt.datetime(2026, 1, 10, 0, 0, tzinfo=UTC))
+    if amb_state is not None:
+        w2.set(AMB, amb_state, unit_of_measurement=unit)
+    t2 = tick(w2, This("unknown", {}))
+    for _ in range(hours * 60):
+        w2.now += dt.timedelta(minutes=1)
+        t2 = tick(w2, t2)
+    return t2.attributes["layers_next"][0]
+
+
+base = idle()
+c.near(idle("55"), base, 1e-6, "no sensor = 55 °F")
+c.near(idle("unavailable"), base, 1e-6, "unavailable = 55 °F")
+c.near(idle("12.7778", "°C"), base, 1e-3, "°C converted")
+c.true(idle("75") > base, "warmer room, less standby loss")
+c.near(idle("-40"), base, 1e-6, "implausible reading ignored")
 c.done()

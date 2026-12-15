@@ -9,7 +9,7 @@ ZONES = ["upstairs_loft", "downstairs_kitchen", "upstairs_bedrooms", "downstairs
 for z in ZONES:
     n = pkg.doc["input_number"][f"hvac_target_{z}"]
     c.eq((n["min"], n["max"], n["step"], n["initial"], n["unit_of_measurement"]), (60, 80, 1, 70, "°F"), z)
-    c.eq(pkg.doc["input_boolean"][f"hvac_zone_on_{z}"]["initial"], True, z + " switch on")
+    c.eq(pkg.doc["input_boolean"][f"hvac_power_{z}"]["initial"], True, z + " switch on")
 
 scr = pkg.script("hvac_targets_reset")
 
@@ -29,7 +29,7 @@ log = scr["sequence"][-1]["data"]
 c.eq(w.render(log["rule"], variables=v), "reset_occupied", "rule slug")
 w, v = vars_for(True, "startup")
 c.eq(len(v["switches_on"]), 4, "off-grid: house zones on")
-c.eq(v["switches_off"], ["input_boolean.hvac_zone_on_a_frame", "input_boolean.hvac_zone_on_basement"], "aux off")
+c.eq(v["switches_off"], ["input_boolean.hvac_power_a_frame", "input_boolean.hvac_power_basement"], "aux off")
 c.eq(w.render(log["rule"], variables=v), "reset_startup", "startup slug")
 c.true("off-grid" in w.render(log["why"], variables=v), "why mentions off-grid")
 

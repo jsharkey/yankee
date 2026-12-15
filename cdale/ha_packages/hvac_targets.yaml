@@ -4,7 +4,7 @@
 # controller (hvac_modes.yaml) derives the setpoints from it on-grid while occupied: HEAT holds
 # T - 2, COOL holds T + 4. The CYD warmer/cooler buttons nudge it while occupied.
 #
-# The zone switch (input_boolean.hvac_zone_on_<zone>) is the CYD's power state for the zone:
+# The zone switch (input_boolean.hvac_power_<zone>) is the CYD's power state for the zone:
 #   off: the controller sends the unit `off` and leaves it off, whatever the mode logic says;
 #   on:  the unit is *allowed* to run; the mode, off-grid window and vacant rules still apply.
 #
@@ -54,28 +54,28 @@ input_number:
     name: "HVAC target basement"
 
 input_boolean:
-  hvac_zone_on_upstairs_loft:
-    name: "HVAC zone on upstairs loft"
+  hvac_power_upstairs_loft:
+    name: "HVAC power upstairs loft"
     initial: true
     icon: mdi:power
-  hvac_zone_on_downstairs_kitchen:
-    name: "HVAC zone on downstairs kitchen"
+  hvac_power_downstairs_kitchen:
+    name: "HVAC power downstairs kitchen"
     initial: true
     icon: mdi:power
-  hvac_zone_on_upstairs_bedrooms:
-    name: "HVAC zone on upstairs bedrooms"
+  hvac_power_upstairs_bedrooms:
+    name: "HVAC power upstairs bedrooms"
     initial: true
     icon: mdi:power
-  hvac_zone_on_downstairs_bedrooms:
-    name: "HVAC zone on downstairs bedrooms"
+  hvac_power_downstairs_bedrooms:
+    name: "HVAC power downstairs bedrooms"
     initial: true
     icon: mdi:power
-  hvac_zone_on_a_frame:
-    name: "HVAC zone on A-frame"
+  hvac_power_a_frame:
+    name: "HVAC power A-frame"
     initial: true
     icon: mdi:power
-  hvac_zone_on_basement:
-    name: "HVAC zone on basement"
+  hvac_power_basement:
+    name: "HVAC power basement"
     initial: true
     icon: mdi:power
 
@@ -94,9 +94,9 @@ script:
       default_t: 70
       offgrid: "{{ is_state('binary_sensor.offgrid_active', 'on') }}"
       house_on: >-
-        {{ ['input_boolean.hvac_zone_on_upstairs_loft', 'input_boolean.hvac_zone_on_downstairs_kitchen',
-            'input_boolean.hvac_zone_on_upstairs_bedrooms', 'input_boolean.hvac_zone_on_downstairs_bedrooms'] }}
-      aux: "{{ ['input_boolean.hvac_zone_on_a_frame', 'input_boolean.hvac_zone_on_basement'] }}"
+        {{ ['input_boolean.hvac_power_upstairs_loft', 'input_boolean.hvac_power_downstairs_kitchen',
+            'input_boolean.hvac_power_upstairs_bedrooms', 'input_boolean.hvac_power_downstairs_bedrooms'] }}
+      aux: "{{ ['input_boolean.hvac_power_a_frame', 'input_boolean.hvac_power_basement'] }}"
       switches_on: "{{ house_on if offgrid else house_on + aux }}"
       switches_off: "{{ aux if offgrid else [] }}"
     sequence:
@@ -164,8 +164,8 @@ automation:
       - action: input_boolean.turn_on
         target:
           entity_id:
-            - input_boolean.hvac_zone_on_a_frame
-            - input_boolean.hvac_zone_on_basement
+            - input_boolean.hvac_power_a_frame
+            - input_boolean.hvac_power_basement
       - action: script.cdale_log
         data:
           controller: targets

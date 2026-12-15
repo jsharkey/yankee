@@ -1,21 +1,22 @@
 
 # Base for the CYD wall panels. A zone file (cyd-<zone>.yaml) sets `zone`,
 # dashed like the file name, the panel's layout, and for each of its two zones
-# the climate (`zone_*`), the zone's target T (`zone_*_t`,
-# input_number.hvac_target_<zone>) and its on/off switch (`zone_*_on`,
-# input_boolean.hvac_zone_on_<zone>), then includes this. A one-zone panel
+# the climate (`zone_*`), the zone's target T (`zone_*_target`,
+# input_number.hvac_target_<zone>) and its power switch (`zone_*_power`,
+# input_boolean.hvac_power_<zone>), then includes this. A one-zone panel
 # points the right zone at entities that don't exist and hides it.
 #
 # On-grid: warmer/cooler set T to the imported T +/- 1 (60-80F); Home
 # Assistant then picks the mode and the climate setpoint from T, and the panel
 # shows the climate's actual target. A long press on warmer or cooler turns
-# the zone's switch off; while it's off the panel shows the power icon in
-# place of the target, and a tap on it turns the switch back on. Nothing here
-# sets hvac_mode.
+# the zone's power switch off; while the unit is off the panel shows the power
+# icon in place of the target, and a tap on it turns the switch back on.
+# Nothing here sets hvac_mode.
 # Off-grid (binary_sensor.offgrid_active on): warmer, cooler and power are
-# hidden; the target is still shown, plain; showers of hot water left are
-# shown (sensor.hot_water_left, attribute showers), coloured red under 0.5,
-# yellow 0.5-1.5 and green from 1.5.
+# hidden; the target is still shown, plain (empty while the unit is off);
+# the showers of hot water left are shown (sensor.hot_water_left, attribute
+# showers) as a shower icon and the number, coloured red under 0.5, yellow
+# 0.5-1.5 and green from 1.5.
 # All show/hide is done by one script, panel_update, which every input calls.
 
 esphome:
@@ -61,6 +62,7 @@ font:
           "\U0000e002", # warning
           "\U0000e646", # power_off
           "\U0000f16f", # mode_off_on
+          "\U0000f061", # shower
           ]
   - file:
       type: gfonts
@@ -137,7 +139,7 @@ sensor:
             return buf;
   # The climate's actual target, shown on the panel (panel_update writes it).
   - platform: homeassistant
-    id: zone_left_target
+    id: zone_left_actual
     entity_id: ${zone_left}
     attribute: temperature
     internal: true
@@ -145,8 +147,8 @@ sensor:
       - script.execute: panel_update
   # The zone's T (Home Assistant derives the setpoint from it).
   - platform: homeassistant
-    id: zone_left_setting
-    entity_id: ${zone_left_t}
+    id: zone_left_target
+    entity_id: ${zone_left_target}
     internal: true
   - platform: homeassistant
     id: zone_right_current
@@ -162,7 +164,7 @@ sensor:
             return buf;
   # The climate's actual target, shown on the panel (panel_update writes it).
   - platform: homeassistant
-    id: zone_right_target
+    id: zone_right_actual
     entity_id: ${zone_right}
     attribute: temperature
     internal: true
@@ -170,8 +172,8 @@ sensor:
       - script.execute: panel_update
   # The zone's T (Home Assistant derives the setpoint from it).
   - platform: homeassistant
-    id: zone_right_setting
-    entity_id: ${zone_right_t}
+    id: zone_right_target
+    entity_id: ${zone_right_target}
     internal: true
   - platform: homeassistant
     id: pv_power
@@ -235,15 +237,15 @@ binary_sensor:
       then:
         - script.execute: panel_update
   - platform: homeassistant
-    id: zone_left_switch
-    entity_id: ${zone_left_on}
+    id: zone_left_power
+    entity_id: ${zone_left_power}
     trigger_on_initial_state: true
     on_state:
       then:
         - script.execute: panel_update
   - platform: homeassistant
-    id: zone_right_switch
-    entity_id: ${zone_right_on}
+    id: zone_right_power
+    entity_id: ${zone_right_power}
     trigger_on_initial_state: true
     on_state:
       then:
@@ -375,7 +377,7 @@ lvgl:
                           - homeassistant.action:
                               action: input_boolean.turn_on
                               data:
-                                entity_id: ${zone_left_on}
+                                entity_id: ${zone_left_power}
                     - label:
                         id: text_left_target
                         hidden: true
@@ -411,18 +413,18 @@ lvgl:
                   on_short_click:
                     - if:
                         condition:
-                          lambda: "return !std::isnan(id(zone_left_setting).state);"
+                          lambda: "return !std::isnan(id(zone_left_target).state);"
                         then:
                           - homeassistant.action:
                               action: input_number.set_value
                               data:
-                                entity_id: ${zone_left_t}
-                                value: !lambda "return std::min(80.0f, roundf(id(zone_left_setting).state) + 1);"
+                                entity_id: ${zone_left_target}
+                                value: !lambda "return std::min(80.0f, roundf(id(zone_left_target).state) + 1);"
                   on_long_press:
                     - homeassistant.action:
                         action: input_boolean.turn_off
                         data:
-                          entity_id: ${zone_left_on}
+                          entity_id: ${zone_left_power}
               - button:
                   id: button_left_cooler
                   grid_cell_column_pos: 0
@@ -443,18 +445,18 @@ lvgl:
                   on_short_click:
                     - if:
                         condition:
-                          lambda: "return !std::isnan(id(zone_left_setting).state);"
+                          lambda: "return !std::isnan(id(zone_left_target).state);"
                         then:
                           - homeassistant.action:
                               action: input_number.set_value
                               data:
-                                entity_id: ${zone_left_t}
-                                value: !lambda "return std::max(60.0f, roundf(id(zone_left_setting).state) - 1);"
+                                entity_id: ${zone_left_target}
+                                value: !lambda "return std::max(60.0f, roundf(id(zone_left_target).state) - 1);"
                   on_long_press:
                     - homeassistant.action:
                         action: input_boolean.turn_off
                         data:
-                          entity_id: ${zone_left_on}
+                          entity_id: ${zone_left_power}
               - label:
                   grid_cell_column_pos: 1
                   grid_cell_row_pos: 0
@@ -498,7 +500,7 @@ lvgl:
                           - homeassistant.action:
                               action: input_boolean.turn_on
                               data:
-                                entity_id: ${zone_right_on}
+                                entity_id: ${zone_right_power}
                     - label:
                         id: text_right_target
                         hidden: true
@@ -533,18 +535,18 @@ lvgl:
                   on_short_click:
                     - if:
                         condition:
-                          lambda: "return !std::isnan(id(zone_right_setting).state);"
+                          lambda: "return !std::isnan(id(zone_right_target).state);"
                         then:
                           - homeassistant.action:
                               action: input_number.set_value
                               data:
-                                entity_id: ${zone_right_t}
-                                value: !lambda "return std::min(80.0f, roundf(id(zone_right_setting).state) + 1);"
+                                entity_id: ${zone_right_target}
+                                value: !lambda "return std::min(80.0f, roundf(id(zone_right_target).state) + 1);"
                   on_long_press:
                     - homeassistant.action:
                         action: input_boolean.turn_off
                         data:
-                          entity_id: ${zone_right_on}
+                          entity_id: ${zone_right_power}
               - button:
                   id: button_right_cooler
                   grid_cell_column_pos: 1
@@ -564,18 +566,18 @@ lvgl:
                   on_short_click:
                     - if:
                         condition:
-                          lambda: "return !std::isnan(id(zone_right_setting).state);"
+                          lambda: "return !std::isnan(id(zone_right_target).state);"
                         then:
                           - homeassistant.action:
                               action: input_number.set_value
                               data:
-                                entity_id: ${zone_right_t}
-                                value: !lambda "return std::max(60.0f, roundf(id(zone_right_setting).state) - 1);"
+                                entity_id: ${zone_right_target}
+                                value: !lambda "return std::max(60.0f, roundf(id(zone_right_target).state) - 1);"
                   on_long_press:
                     - homeassistant.action:
                         action: input_boolean.turn_off
                         data:
-                          entity_id: ${zone_right_on}
+                          entity_id: ${zone_right_power}
               - obj:
                   grid_cell_column_pos: 2
                   grid_cell_row_pos: 0
@@ -686,9 +688,12 @@ script:
           const bool offgrid = id(offgrid_active).has_state() && id(offgrid_active).state;
           id(show_offgrid) = offgrid;
           id(show_showers) = offgrid && !std::isnan(id(showers_left).state);
-          // A zone counts as on until Home Assistant says its switch is off.
-          const bool left_off = id(zone_left_switch).has_state() && !id(zone_left_switch).state;
-          const bool right_off = id(zone_right_switch).has_state() && !id(zone_right_switch).state;
+          // A zone shows as off (the power icon) while its power switch is off or
+          // its unit is off; a switch with no state yet counts as on.
+          const bool left_off = (id(zone_left_power).has_state() && !id(zone_left_power).state)
+                                || id(zone_left_mode).state == "off";
+          const bool right_off = (id(zone_right_power).has_state() && !id(zone_right_power).state)
+                                 || id(zone_right_mode).state == "off";
           const bool right_zone = !${zone_right_hidden};
           id(show_left_power) = !offgrid && left_off;
           id(show_left_buttons) = !offgrid && !left_off;
@@ -704,22 +709,23 @@ script:
             lambda: "return id(house_awake).has_state() && !id(house_awake).state && !id(page_asleep).is_showing();"
           then:
             - lvgl.page.show: page_asleep
-      # The target: the climate's actual target, "Off" while the unit is off.
+      # The target: the climate's actual target; empty while the unit is off
+      # (on-grid the power icon takes its place).
       - lvgl.label.update:
           id: text_left_target
           text: !lambda |-
             static char buf[32];
-            if (id(zone_left_mode).state == "off") return "Off";
-            if (std::isnan(id(zone_left_target).state)) return "";
-            snprintf(buf, sizeof(buf), "%.0f°", id(zone_left_target).state);
+            if (id(zone_left_mode).state == "off") return "";
+            if (std::isnan(id(zone_left_actual).state)) return "";
+            snprintf(buf, sizeof(buf), "%.0f°", id(zone_left_actual).state);
             return buf;
       - lvgl.label.update:
           id: text_right_target
           text: !lambda |-
             static char buf[32];
-            if (id(zone_right_mode).state == "off") return "Off";
-            if (std::isnan(id(zone_right_target).state)) return "";
-            snprintf(buf, sizeof(buf), "%.0f°", id(zone_right_target).state);
+            if (id(zone_right_mode).state == "off") return "";
+            if (std::isnan(id(zone_right_actual).state)) return "";
+            snprintf(buf, sizeof(buf), "%.0f°", id(zone_right_actual).state);
             return buf;
       - if:
           condition:
@@ -771,7 +777,7 @@ script:
                 id: text_showers
                 text: !lambda |-
                   static char buf[32];
-                  snprintf(buf, sizeof(buf), "%.1f showers", id(showers_left).state);
+                  snprintf(buf, sizeof(buf), "\U0000f061 %.1f", id(showers_left).state);
                   return buf;
                 text_color: !lambda |-
                   const float n = id(showers_left).state;

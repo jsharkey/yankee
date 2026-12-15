@@ -1,7 +1,6 @@
 substitutions:
   zone: up-loft
   zone_friendly: "Upstairs Loft"
-  # HA lost while last known on-grid: auto20 or off (see midea-ir.yaml).
   fallback_mode: auto20
   vertical_vane_supported: "true"
   horizontal_vane_supported: "true"

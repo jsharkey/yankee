@@ -10,12 +10,12 @@ c.eq(pkg.script("cdale_log")["mode"], "queued")
 c.true(pkg.script("cdale_log")["max"] >= 50, "queue max")
 
 w = World({
-    "sensor.cdale_policy_version": "2026.12.15-1", "binary_sensor.offgrid_active": "off",
+    "sensor.cdale_policy_version": "2026.12.15-2", "binary_sensor.offgrid_active": "off",
     "input_boolean.house_awake": "on", "sensor.electrical_load_shed_stage": "0",
     "sensor.18kpv_battery_soc": "97.0", "sensor.18kpv_pv_power": "3210", "sensor.18kpv_pv1_voltage": "441.2",
     "sensor.offgrid_spare_power": "1500", "sensor.temp_outdoor": "28.4",
     "sensor.emporia_monitor_heat_pump_living_power": "850", "sensor.temp_up_loft": "68.26",
-    "input_number.hvac_target_upstairs_loft": "70.0", "input_boolean.hvac_zone_on_upstairs_loft": "on",
+    "input_number.hvac_target_upstairs_loft": "70.0", "input_boolean.hvac_power_upstairs_loft": "on",
     "climate.upstairs_loft_heat_pump_ir": "heat", "sensor.hvac_family_desired": "heat",
     "sensor.hot_water_left": "31.2", "input_number.offgrid_hot_water_share": "30.0",
     "sensor.water_heater_tank_top_temperature": "unavailable",
@@ -28,7 +28,7 @@ v = {"controller": "hvac", "rule": "ongrid_occupied_heat", "action": "set_mode",
      "zone": "upstairs_loft", "from": "cool", "to": "heat", "why": "mean room-T -2.4", "extra": {"draw": 850}}
 line = w.render(rec_tpl, variables=v)
 r = json.loads(line)
-c.eq(r["schema"], 1); c.eq(r["ver"], "2026.12.15-1"); c.eq(r["controller"], "hvac")
+c.eq(r["schema"], 1); c.eq(r["ver"], "2026.12.15-2"); c.eq(r["controller"], "hvac")
 c.eq(r["from"], "cool"); c.eq(r["to"], "heat"); c.eq(r["extra"], {"draw": 850})
 s = r["snap"]
 c.eq(s["bat"]["soc"], 97.0); c.eq(s["pv"]["w"], 3210.0); c.eq(s["pv"]["v"][0], 441.2); c.eq(s["pv"]["v"][1], None)

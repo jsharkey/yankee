@@ -62,7 +62,7 @@ template:
       - name: "cdale Policy Version"
         unique_id: cdale_policy_version
         icon: mdi:tag-text-outline
-        state: "2026.12.15-1"
+        state: "2026.12.15-2"
         attributes:
           schema: "1"
 
@@ -107,7 +107,7 @@ script:
               {%- set c = 'climate.' ~ z ~ '_heat_pump_ir' -%}
               {%- set n.zones = dict(n.zones, **{z: {'room': num('sensor.temp_' ~ s) | float(none),
                    't': num('input_number.hvac_target_' ~ z, 0) | float(none),
-                   'on': states('input_boolean.hvac_zone_on_' ~ z), 'mode': states(c),
+                   'on': states('input_boolean.hvac_power_' ~ z), 'mode': states(c),
                    'sp': state_attr(c, 'temperature')}}) -%}
             {%- endfor -%}
             {%- set sp = 'sensor.offgrid_spare_power' -%}
@@ -278,12 +278,12 @@ automation:
           - input_number.hvac_target_downstairs_bedrooms
           - input_number.hvac_target_a_frame
           - input_number.hvac_target_basement
-          - input_boolean.hvac_zone_on_upstairs_loft
-          - input_boolean.hvac_zone_on_downstairs_kitchen
-          - input_boolean.hvac_zone_on_upstairs_bedrooms
-          - input_boolean.hvac_zone_on_downstairs_bedrooms
-          - input_boolean.hvac_zone_on_a_frame
-          - input_boolean.hvac_zone_on_basement
+          - input_boolean.hvac_power_upstairs_loft
+          - input_boolean.hvac_power_downstairs_kitchen
+          - input_boolean.hvac_power_upstairs_bedrooms
+          - input_boolean.hvac_power_downstairs_bedrooms
+          - input_boolean.hvac_power_a_frame
+          - input_boolean.hvac_power_basement
           - input_boolean.house_awake
           - input_number.offgrid_hot_water_share
     conditions:
@@ -297,9 +297,9 @@ automation:
       - variables:
           oid: "{{ trigger.entity_id.split('.')[1] }}"
           kind: >-
-            {{ 'target' if oid.startswith('hvac_target_') else 'zone_switch' if oid.startswith('hvac_zone_on_')
+            {{ 'target' if oid.startswith('hvac_target_') else 'power' if oid.startswith('hvac_power_')
                else 'occupancy' if oid == 'house_awake' else 'share' }}
-          zone: "{{ oid | replace('hvac_target_', '') | replace('hvac_zone_on_', '') if kind in ('target', 'zone_switch') else '' }}"
+          zone: "{{ oid | replace('hvac_target_', '') | replace('hvac_power_', '') if kind in ('target', 'power') else '' }}"
           source: "{{ 'ui' if trigger.to_state.context.user_id else 'device' }}"
       - action: script.cdale_log
         data:

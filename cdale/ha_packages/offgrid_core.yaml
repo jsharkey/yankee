@@ -25,8 +25,8 @@
 #        V_throttle(d) = VT_MEAN + VT_AMP cos(2 pi (d - VT_DOY) / 365.25)  V   (d = day of year)
 #      while PV_clear >= GOOD_SUN_W and not within DUSK_DEG of the west horizon (near open circuit at
 #      dusk looks the same) means the inverter is throttling: attribute `throttled`.
-#   3. Push: off-grid, window open, throttled and the battery not discharging: every PUSH_S raise the
-#      budget by max(PUSH_MIN_W, PUSH_FRAC x (PV_clear - PV)). Not throttled: hold.
+#   3. Throttle step: off-grid, window open, throttled and the battery not discharging: every THROTTLE_S raise the
+#      budget by max(THROTTLE_MIN_W, THROTTLE_FRAC x (PV_clear - PV)). Not throttled: hold.
 #      Never above PV_clear - house load (`ceiling_w`), never below 0.
 #   4. Brake (the cloud rule): battery discharging more than DIS_ON_W (less the element's live
 #      draw while it's on: the battery covers its on-pulses by design)
@@ -34,7 +34,7 @@
 #        more than DIS_TOL_W: back off at once;
 #        back off = budget -> min(budget, PV - house - BACKOFF_W): the PV reading is the true maximum.
 #      The window's 90% SOC floor still ends a real overcast.
-# Phases (attribute `phase`): push / hold / brake. Attribute `rule`: push / hold / brake / cloud_ride.
+# Phases (attribute `phase`): throttle / hold / brake. Attribute `rule`: throttle / hold / brake / cloud_ride.
 #
 # Not modelled (on purpose): the draft's 10-min EMA on a measured surplus and the battery-curve setpoint.
 # Windup is known and only logged: with every load satisfied the inverter stays throttled and the budget
@@ -52,8 +52,8 @@
 # controllable_w = heat pumps + water heater. W or kW sensors are both accepted.
 #
 # Battery sign: attribute battery_w is + = DISCHARGING. The macro battery_w() in the spare-power
-# template is the only place that reads the battery sensor; flip BATT_SIGN there if the sensor reads +
-# while charging. Missing battery power = no pushing (the brake would be blind).
+# template is the only place that reads the battery sensor. The sensor itself reads + while discharging
+# to the load and - while charging (owner, confirmed), so BATT_SIGN is 1. Missing battery power = no stepping up (the brake would be blind).
 #
 # ---------------------------------------------------------------- the solar window (latch)
 #   opens:  off-grid, SOC >= OPEN_SOC and spare solar: throttled, or PV_clear - house > IDLE_W
@@ -71,7 +71,7 @@
 # one template and the tests render exactly that.
 #
 # Tunables (also published as the `tunables` attribute of each sensor, for the boot record)
-#   spare power:  PUSH_S 180, PUSH_MIN_W 500, PUSH_FRAC 0.20, DIS_ON_W 100, DIS_TOL_W 1500,
+#   spare power:  THROTTLE_S 180, THROTTLE_MIN_W 500, THROTTLE_FRAC 0.20, DIS_ON_W 100, DIS_TOL_W 1500,
 #                 DIS_TOL_S 600, BACKOFF_W 300, GOOD_SUN_W 1000, DUSK_DEG 8, TOUT_DEFAULT_F 40
 #   clear sky:    S_KW 14.14, TILT 28.9, AZ_ARRAY 181.5, HOR_E 1, HOR_W 3, GAMMA 0.0064,
 #                 PRESSURE 0.80, T_RISE 25 (C per kW/m2)
@@ -82,8 +82,8 @@
 # Entities read (PLACEHOLDER = guessed, owner to confirm)
 #   binary_sensor.electrical_grid_online                 power.yaml
 #   sensor.18kpv_pv_power, sensor.18kpv_eps_power, sensor.18kpv_battery_soc
-#   sensor.18kpv_battery_power                           PLACEHOLDER (and its sign)
-#   sensor.18kpv_pv1_voltage / pv2 / pv3                 PLACEHOLDER (names as in the owner's export)
+#   sensor.18kpv_battery_power                           confirmed: + discharging to the load, - charging
+#   sensor.18kpv_pv1_voltage / pv2 / pv3                 confirmed
 #   sensor.emporia_monitor_total_power                   grid import (+) / export (-), on-grid house load
 #   sensor.emporia_monitor_heat_pump_living_power, ..._heat_pump_bedrooms_power,
 #   sensor.emporia_monitor_heat_pump_basement_power, sensor.emporia_monitor_a_frame_power,
@@ -91,7 +91,7 @@
 #   sensor.temp_outdoor (°F, °C accepted), sun.sun (attributes elevation, azimuth)
 #
 # Logging (script.cdale_log, cdale_log.yaml):
-#   offgrid_spare_log   controller spare, rule push/hold/brake/cloud_ride, off-grid only, whenever a push
+#   offgrid_spare_log   controller spare, rule throttle/hold/brake/cloud_ride, off-grid only, whenever a throttle
 #                       or brake step changes the budget or the rule changes (attribute step_at).
 #   offgrid_window_log  controller window, rule window_open / window_close, with SOC and why.
 
@@ -117,9 +117,9 @@ template:
     actions:
       - variables:
           s: >-
-            {%- set PUSH_S = 180 %}
-            {%- set PUSH_MIN_W = 500 %}
-            {%- set PUSH_FRAC = 0.20 %}
+            {%- set THROTTLE_S = 180 %}
+            {%- set THROTTLE_MIN_W = 500 %}
+            {%- set THROTTLE_FRAC = 0.20 %}
             {%- set DIS_ON_W = 100 %}
             {%- set DIS_TOL_W = 1500 %}
             {%- set DIS_TOL_S = 600 %}
@@ -138,7 +138,7 @@ template:
             {%- set VT_MEAN = 428 %}
             {%- set VT_AMP = 14 %}
             {%- set VT_DOY = 15 %}
-            {%- set tunables = {'PUSH_S': PUSH_S, 'PUSH_MIN_W': PUSH_MIN_W, 'PUSH_FRAC': PUSH_FRAC,
+            {%- set tunables = {'THROTTLE_S': THROTTLE_S, 'THROTTLE_MIN_W': THROTTLE_MIN_W, 'THROTTLE_FRAC': THROTTLE_FRAC,
                  'DIS_ON_W': DIS_ON_W, 'DIS_TOL_W': DIS_TOL_W, 'DIS_TOL_S': DIS_TOL_S, 'BACKOFF_W': BACKOFF_W,
                  'GOOD_SUN_W': GOOD_SUN_W, 'DUSK_DEG': DUSK_DEG, 'TOUT_DEFAULT_F': TOUT_DEFAULT_F,
                  'S_KW': S_KW, 'TILT': TILT, 'AZ_ARRAY': AZ_ARRAY, 'HOR_E': HOR_E, 'HOR_W': HOR_W,
@@ -208,23 +208,23 @@ template:
             {%- set prev = states(me) | float(0) %}
             {%- set prev_rule = state_attr(me, 'rule') %}
             {%- set ns = namespace(b=prev, rule='hold', phase='hold', why='',
-                  last_push=state_attr(me, 'last_push'), dis=state_attr(me, 'discharge_since'),
-                  zero=state_attr(me, 'braked_to_zero') == true, pushed=false, braked=false) %}
+                  last_throttle=state_attr(me, 'last_throttle'), dis=state_attr(me, 'discharge_since'),
+                  zero=state_attr(me, 'braked_to_zero') == true, stepped=false, braked=false) %}
             {%- if fresh %}
               {%- set ns.b = measured if not offgrid else 0 %}
-              {%- set ns.last_push = none %}{%- set ns.dis = none %}{%- set ns.zero = false %}
+              {%- set ns.last_throttle = none %}{%- set ns.dis = none %}{%- set ns.zero = false %}
               {%- set ns.why = 'HA start: fresh budget' ~ (' (on-grid what-if)' if not offgrid else ' 0 W') %}
             {%- elif not offgrid %}
               {%- set ns.b = measured %}
-              {%- set ns.last_push = none %}{%- set ns.dis = none %}{%- set ns.zero = false %}
+              {%- set ns.last_throttle = none %}{%- set ns.dis = none %}{%- set ns.zero = false %}
               {%- set ns.why = 'on-grid what-if: PV ' ~ pv | round(0) ~ ' W - house ' ~ house | round(0)
                                ~ ' W - ' ~ BACKOFF_W ~ ' W' %}
             {%- elif not window %}
               {%- set ns.b = 0 %}
-              {%- set ns.last_push = none %}{%- set ns.dis = none %}{%- set ns.zero = false %}
+              {%- set ns.last_throttle = none %}{%- set ns.dis = none %}{%- set ns.zero = false %}
               {%- set ns.why = 'solar window closed: budget 0' %}
             {%- elif not batt_ok %}
-              {%- set ns.why = 'battery power unavailable: holding, no push' %}
+              {%- set ns.why = 'battery power unavailable: holding, no throttle step' %}
             {%- elif bd > DIS_ON_W %}
               {%- set ns.dis = ns.dis if ns.dis is number else t %}
               {%- set ns.phase = 'brake' %}
@@ -245,15 +245,15 @@ template:
             {%- else %}
               {%- set ns.dis = none %}
               {%- if throttled %}
-                {%- set ns.rule = 'push' %}{%- set ns.phase = 'push' %}
-                {%- if not (ns.last_push is number) or t - ns.last_push >= PUSH_S %}
-                  {%- set step = [PUSH_MIN_W, PUSH_FRAC * (pv_clear - pv)] | max %}
-                  {%- set ns.b = ns.b + step %}{%- set ns.last_push = t %}{%- set ns.pushed = true %}
-                  {%- set ns.why = 'throttled (V ' ~ vmed | round(1) ~ ' > ' ~ vthr | round(1) ~ '): push +'
+                {%- set ns.rule = 'throttle' %}{%- set ns.phase = 'throttle' %}
+                {%- if not (ns.last_throttle is number) or t - ns.last_throttle >= THROTTLE_S %}
+                  {%- set step = [THROTTLE_MIN_W, THROTTLE_FRAC * (pv_clear - pv)] | max %}
+                  {%- set ns.b = ns.b + step %}{%- set ns.last_throttle = t %}{%- set ns.stepped = true %}
+                  {%- set ns.why = 'throttled (V ' ~ vmed | round(1) ~ ' > ' ~ vthr | round(1) ~ '): throttle step +'
                        ~ step | round(0) ~ ' W (clear ' ~ pv_clear | round(0) ~ ', PV ' ~ pv | round(0)
                        ~ ', ceiling ' ~ ceil | round(0) ~ ' W)' %}
                 {%- else %}
-                  {%- set ns.why = 'throttled, waiting for the next push' %}
+                  {%- set ns.why = 'throttled, waiting for the next throttle step' %}
                 {%- endif %}
               {%- else %}
                 {%- set ns.why = 'not throttled, battery not discharging: hold' %}
@@ -262,13 +262,13 @@ template:
             {%- set b = [[ns.b, ceil] | min, 0] | max | round(0) %}
             {%- if ns.braked and b <= 0 %}{%- set ns.zero = true %}{%- elif b > 0 %}{%- set ns.zero = false %}{%- endif %}
             {%- set changed = fresh or ns.rule != prev_rule
-                              or (ns.pushed and b != prev) or (ns.braked and b < prev) %}
+                              or (ns.stepped and b != prev) or (ns.braked and b < prev) %}
             {{ {'budget': b, 'prev_budget': prev | round(0), 'phase': ns.phase, 'rule': ns.rule, 'why': ns.why,
                 'pv_clear': pv_clear | round(0), 'ceiling_w': ceil | round(0), 'throttled': throttled,
                 'v_median': none if vmed is none else vmed | round(1), 'v_throttle': vthr | round(1),
                 'pv_w': pv | round(0), 'battery_w': batt | round(0) if batt_ok else none,
                 'house_w': house | round(0), 'controllable_w': ctrl | round(0),
-                'last_push': ns.last_push, 'discharge_since': ns.dis, 'braked_to_zero': ns.zero,
+                'last_throttle': ns.last_throttle, 'discharge_since': ns.dis, 'braked_to_zero': ns.zero,
                 'step_at': now().isoformat() if changed else state_attr(me, 'step_at'),
                 'tunables': tunables} }}
     sensor:
@@ -294,7 +294,7 @@ template:
           rule: "{{ s.rule }}"
           why: "{{ s.why }}"
           prev_budget: "{{ s.prev_budget }}"
-          last_push: "{{ s.last_push }}"
+          last_throttle: "{{ s.last_throttle }}"
           discharge_since: "{{ s.discharge_since }}"
           braked_to_zero: "{{ s.braked_to_zero }}"
           step_at: "{{ s.step_at }}"
@@ -387,7 +387,7 @@ template:
           tunables: "{{ win.tunables }}"
 
 automation:
-  # Windup visibility: every push / brake step and every rule change, off-grid only (on-grid the
+  # Windup visibility: every throttle / brake step and every rule change, off-grid only (on-grid the
   # 10-min snapshot covers the what-if).
   - id: offgrid_spare_log
     alias: "Off-grid spare power: log budget steps"
@@ -410,7 +410,7 @@ automation:
           controller: spare
           rule: "{{ trigger.to_state.attributes.rule }}"
           action: >
-            {{ {'push': 'raise_budget', 'brake': 'lower_budget', 'cloud_ride': 'ride', 'hold': 'hold'}
+            {{ {'throttle': 'raise_budget', 'brake': 'lower_budget', 'cloud_ride': 'ride', 'hold': 'hold'}
                .get(trigger.to_state.attributes.rule, 'hold') }}
           from: "{{ trigger.to_state.attributes.prev_budget }}"
           to: "{{ trigger.to_state.state }}"

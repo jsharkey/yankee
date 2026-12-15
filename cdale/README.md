@@ -40,7 +40,7 @@ its value.
 ## Zones, areas and modes
 
 Six zones, each with its own target T (`input_number.hvac_target_<zone>`, default 70 °F) and switch
-(`input_boolean.hvac_zone_on_<zone>`). A multi-zone outdoor unit can only heat or cool at one time, so
+(`input_boolean.hvac_power_<zone>`). A multi-zone outdoor unit can only heat or cool at one time, so
 **the mode is decided per area** (per outdoor unit), and the setpoints per zone:
 
 | area | zones |
@@ -89,7 +89,7 @@ otherwise be wasted:
   1. **a clear-sky ceiling** from the sun's position (`sun.sun`) and the outdoor temperature;
   2. **a throttle detector:** string voltage above a seasonal threshold in good sun means the
      inverter is holding the panels back, so there's room;
-  3. **a push:** while throttled, raise the budget every 3 min, by at least 500 W or 20% of the gap to
+  3. **throttle:** while the inverter is throttling, raise the budget every 3 min, by at least 500 W or 20% of the gap to
      the ceiling, never above the ceiling minus the house load;
   4. **the battery as the brake:** a discharge of up to 1.5 kW is tolerated for 10 min (a passing
      cloud); more, or for longer, backs the budget off to the PV reading minus 0.3 kW. The water
@@ -127,7 +127,9 @@ draw is taken from the well's pumped water, and it re-anchors to full when the h
 ## When Home Assistant is lost (ESPHome)
 
 Each IR node and the water-heater node remember the last grid state HA told them
-(`binary_sensor.offgrid_active`, kept across reboots). After **15 min without HA:**
+(`binary_sensor.offgrid_active`, kept in flash; never heard counts as on-grid). **At boot** the IR
+nodes start in the fallback straight away, and HA re-applies its state when it connects. **After 15 min
+without HA:**
 
 - **last known on-grid:** the house units go to AUTO 20 °C on their own sensor; the A-frame and
   basement go off; the water heater is left as it is;
@@ -170,9 +172,9 @@ File integration). It's never purged, and it's included in backups.
 - **targets:** `reset_occupied`, `reset_startup`, `grid_return`;
 - **water heater:** `load_shed`, `vacant`, `grid_unknown`, `offgrid_no_window`, `offgrid_share`,
   `peak_block`, `probe_release`, `estimate_release`, `no_data_release`, `ongrid_normal`, `off_peak`;
-- **window and spare solar:** `window_open`, `window_close`, `push`, `hold`, `brake`, `cloud_ride`;
+- **window and spare solar:** `window_open`, `window_close`, `throttle`, `hold`, `brake`, `cloud_ride` (the spare-solar phases are throttle / hold / brake);
 - **watchdog:** `ir_uart_mismatch`, `ir_uart_agree`;
-- **people:** `human_target`, `human_zone_switch`, `human_occupancy`, `human_share`, `human_climate`;
+- **people:** `human_target`, `human_power`, `human_occupancy`, `human_share`, `human_climate`;
 - **bookkeeping:** `boot`, `reload`, `startup`, `snapshot`.
 
 **To summarise a season:**

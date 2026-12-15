@@ -13,7 +13,7 @@
 #   3. Standby loss: UA 1.25 W/°F to a 65 °F basement, split over the layers (matches the measured
 #      0.45 kWh reheat every 5-6 h).
 #   4. Draw: hot water used = 24% of the gallons the well pumped (40% from 4 to 9 PM, when showers
-#      dominate; 264 gal per well kWh), skipped while a sprinkler zone runs. That much 120 °F-equivalent
+#      dominate; 264 gal per well kWh), skipped while the sprinkler main valve is open. That much 120 °F-equivalent
 #      heat leaves the top and inlet water enters at the bottom (plug flow between the layers).
 #   5. Re-anchor: when the element had been heating and stops with the switch on, both thermostats are
 #      satisfied, so every layer is set back to 140 °F.
@@ -36,7 +36,8 @@
 # Accuracy: rough. The draw comes from the well (the hot share varies 18-42% day to day) and the well
 # pumps in pressure-tank batches. The tank-top probe (aosmith.yaml) is what the peak block trusts first.
 #
-# Tunables (in the template): TSET 140 °F, DIFF 4 °F, UA 1.25 W/°F, TAMB 65 °F, HOT_SHARE 0.24 / 0.40,
+# Tunables (in the template): TSET 140 °F, DIFF 4 °F, UA 1.25 W/°F, TAMB the room around the tank (the ambient sensor below, °F or °C;
+# 55 °F, the measured average, while it has no plausible value), HOT_SHARE 0.24 / 0.40,
 # GAL_PER_KWH 264, the monthly inlet table (°F, Jan-Dec: 45 44 45 47 50 53 56 57 56 53 49 46),
 # CALIB 0.75, SHOWER_GAL 11.5.
 #
@@ -47,7 +48,8 @@
 #   switch.water_heater                                PLACEHOLDER: the aosmith.yaml template switch has
 #                                                      `name: None`, so its entity ID comes from the
 #                                                      device name ("Water Heater" -> switch.water_heater)
-#   switch.sprinkler_controller_zone_{1..4}_*          PLACEHOLDER: sprinkler.yaml zone relays
+#   valve.sprinkler_main_valve                         PLACEHOLDER: the sprinkler main valve (open = irrigating)
+#   sensor.tze200_a8sdabtg_ts0601_9_bunkrm_temperature PLACEHOLDER: air temperature around the tank
 
 template:
   - triggers:
@@ -67,7 +69,11 @@ template:
           # The whole model runs here once per tick: the previous layers and readings from `this` in,
           # the new layers out.
           layers_next: >
-            {%- set TSET = 140.0 -%}{%- set DIFF = 4.0 -%}{%- set UA = 1.25 -%}{%- set TAMB = 65.0 -%}
+            {%- set TSET = 140.0 -%}{%- set DIFF = 4.0 -%}{%- set UA = 1.25 -%}{%- set TAMB_DEFAULT = 55.0 -%}
+            {%- set AMB = 'sensor.tze200_a8sdabtg_ts0601_9_bunkrm_temperature' -%}
+            {%- set ta = states(AMB) | float(none) if has_value(AMB) else none -%}
+            {%- if ta is not none and state_attr(AMB, 'unit_of_measurement') in ['°C', 'C'] %}{% set ta = ta * 9 / 5 + 32 %}{% endif -%}
+            {%- set TAMB = ta if ta is not none and 20 <= ta <= 100 else TAMB_DEFAULT -%}
             {%- set M = 46.0 * 8.34 / 4 -%}{%- set BTU = 3412.14 -%}
             {%- set HOT_SHARE = 0.40 if 16 <= now().hour < 21 else 0.24 -%}{%- set GAL_PER_KWH = 264 -%}
             {%- set tin = [45, 44, 45, 47, 50, 53, 56, 57, 56, 53, 49, 46][now().month - 1] -%}
@@ -85,11 +91,7 @@ template:
             {%- set dh = 0 if (h < 0 or ph < 0) else (h - ph if h >= ph else h) -%}
             {%- set ts = as_timestamp(now()) -%}
             {%- set dt = 0 if pts <= 0 else [[(ts - pts) / 3600, 0] | max, 1] | min -%}
-            {%- set irr = ['switch.sprinkler_controller_zone_1_lower_front_yard',
-                           'switch.sprinkler_controller_zone_2_upper_front_yard',
-                           'switch.sprinkler_controller_zone_3_lower_east_yard',
-                           'switch.sprinkler_controller_zone_4_upper_east_yard']
-                          | select('is_state', 'on') | list | count > 0 -%}
+            {%- set irr = is_state('valve.sprinkler_main_valve', 'open') -%}
             {%- set draw_gal = 0 if irr else dw * GAL_PER_KWH * HOT_SHARE -%}
             {%- set prev = this.attributes.layers_next | default([TSET, TSET, TSET, TSET]) -%}
             {%- set ns = namespace(T=prev | map('float', TSET) | list) -%}

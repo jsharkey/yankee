@@ -141,7 +141,7 @@ c.eq(a["battery_w"], -800, "battery: + = discharging (charging reads -)")
 w = base_world(**{"sensor.18kpv_battery_power": "unavailable"})
 c.eq(spare(w, write=False)[1]["battery_w"], None, "battery missing")
 
-# ---------------------------------------------------------------- 4. push / hold / brake
+# ---------------------------------------------------------------- 4. throttle / hold / brake
 # off-grid, window open, December noon (pv_clear 10242 W at 20 °F), house 3000 - 1500 = 1500 W
 w = base_world()
 w.s[SPARE] = "0"
@@ -150,17 +150,17 @@ ceiling = a["ceiling_w"]
 c.eq(a["house_w"], 1500, "house")
 c.near(ceiling, 10241.8 - 1500, 1, "ceiling")
 step1 = max(500, 0.2 * (a["pv_clear"] - 3000))
-c.eq((a["phase"], a["rule"]), ("push", "push"), "first tick pushes")
-c.near(st, step1, 1, "push size = max(500, 20% of clear - PV)")
+c.eq((a["phase"], a["rule"]), ("throttle", "throttle"), "first tick throttles")
+c.near(st, step1, 1, "throttle step size = max(500, 20% of clear - PV)")
 t_step = a["step_at"]
 advance(w, 30)
 st2, a = spare(w)
-c.eq(st2, st, "no push within 3 min")
-c.eq(a["step_at"], t_step, "no log between pushes")
+c.eq(st2, st, "no throttle step within 3 min")
+c.eq(a["step_at"], t_step, "no log between throttle steps")
 advance(w, 150)
 st3, a = spare(w)
-c.near(st3, st + step1, 1, "second push after 180 s")
-c.true(a["step_at"] != t_step, "push is logged")
+c.near(st3, st + step1, 1, "second throttle step after 180 s")
+c.true(a["step_at"] != t_step, "throttle step is logged")
 # PV follows the load (throttled): small gap -> the 500 W minimum
 w.s["sensor.18kpv_pv_power"] = "9500"
 advance(w, 180)
@@ -196,12 +196,12 @@ advance(w, 30)
 st9, a = spare(w)
 c.eq(a["rule"], "brake", "brake at 10 min")
 c.eq(st9, 6000 - 1500 - 300, "backed off to PV - house - 300")
-# discharge ends: timer cleared, pushing resumes
+# discharge ends: timer cleared, throttling resumes
 w.s["sensor.18kpv_battery_power"] = "-200"
 advance(w, 30)
 st10, a = spare(w)
-c.eq((a["rule"], a["discharge_since"]), ("push", None), "discharge over")
-c.true(st10 > st9, "pushes again")
+c.eq((a["rule"], a["discharge_since"]), ("throttle", None), "discharge over")
+c.true(st10 > st9, "throttles again")
 
 # more than 1.5 kW: back off at once
 w.s["sensor.18kpv_battery_power"] = "2000"
@@ -224,7 +224,7 @@ w.s["sensor.18kpv_pv1_voltage"] = w.s["sensor.18kpv_pv2_voltage"] = "400"
 advance(w, 30)
 st14, a = spare(w)
 c.eq((st14, a["rule"], a["braked_to_zero"]), (0, "hold", True), "zero flag sticks while held")
-# battery sensor missing: no push
+# battery sensor missing: no throttle step
 w = base_world(**{"sensor.18kpv_battery_power": "unavailable"})
 w.s[SPARE] = "1000"
 st, a = spare(w)
@@ -251,16 +251,16 @@ c.eq((st, a["phase"]), (9800 - 1300 - 300, "hold"), "on-grid what-if budget")
 # start fresh: restored state ignored
 w = base_world()
 w.s[SPARE] = "6500"
-for k, v in {"rule": "push", "last_push": w.now.timestamp(), "discharge_since": w.now.timestamp() - 500,
+for k, v in {"rule": "throttle", "last_throttle": w.now.timestamp(), "discharge_since": w.now.timestamp() - 500,
              "braked_to_zero": True, "step_at": "x"}.items():
     w.a[(SPARE, k)] = v
 st, a = spare(w, trig="start")
-c.eq((st, a["phase"], a["last_push"], a["discharge_since"], a["braked_to_zero"]), (0, "hold", None, None, False),
+c.eq((st, a["phase"], a["last_throttle"], a["discharge_since"], a["braked_to_zero"]), (0, "hold", None, None, False),
      "start: fresh budget and timers")
 c.true(a["step_at"] != "x", "start record")
 advance(w, 30)
 st, a = spare(w)
-c.eq(a["rule"], "push", "pushes right after the start")
+c.eq(a["rule"], "throttle", "throttles right after the start")
 w = base_world(**{"binary_sensor.offgrid_active": "off"})
 w.s[SPARE] = "6500"
 st, a = spare(w, trig="start")
@@ -354,7 +354,7 @@ class S:
 
 trig = {"to_state": S(str(st), a), "from_state": S("0", {}), "id": "open"}
 data = pkg.automation("offgrid_spare_log")["actions"][0]["data"]
-c.eq(w.value(data["rule"], variables={"trigger": trig}), "push", "log rule")
+c.eq(w.value(data["rule"], variables={"trigger": trig}), "throttle", "log rule")
 c.eq(w.value(data["action"], variables={"trigger": trig}), "raise_budget", "log action")
 ex = w.value(data["extra"], variables={"trigger": trig})
 c.eq(sorted(ex), sorted(["budget", "controllable_w", "pv_clear", "pv", "battery_w", "v_median", "house_w",

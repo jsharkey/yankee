@@ -75,12 +75,12 @@ wifi:
   reboot_timeout: 60min
 
 globals:
-  # Last state of binary_sensor.offgrid_active heard from HA (true = off-grid). Starts off-grid, the
-  # safe side, until HA has said otherwise.
+  # Last state of binary_sensor.offgrid_active heard from HA (true = off-grid). Never heard counts
+  # as on-grid (the same rule as the IR nodes), so the water heater is left as it is.
   - id: last_offgrid
     type: bool
     restore_value: true
-    initial_value: "true"
+    initial_value: "false"
 
 binary_sensor:
   - platform: homeassistant

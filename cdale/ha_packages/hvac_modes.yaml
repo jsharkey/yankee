@@ -20,7 +20,7 @@
 # PER AREA
 #   - The area's temperature is the mean over its switched-on zones that have a room reading:
 #     on-grid occupied compares mean(room - T) with -2 / +4; the other rows compare mean(room).
-#   - A switched-off zone (input_boolean.hvac_zone_on_<zone> off) is left out of the mean and sent
+#   - A switched-off zone (input_boolean.hvac_power_<zone> off) is left out of the mean and sent
 #     `off` (rule zone_off). Each switched-on zone gets the area's mode and its own setpoint.
 #   - HEAT <-> COOL needs the opposite trigger held SWITCH_HOLD_MIN (30 min, `pending` attribute)
 #     and SWITCH_GAP_MIN (2 h) since the last switch (`since`). After HA starts, `since` = the start,
@@ -151,12 +151,12 @@ template:
           - input_number.hvac_target_downstairs_bedrooms
           - input_number.hvac_target_a_frame
           - input_number.hvac_target_basement
-          - input_boolean.hvac_zone_on_upstairs_loft
-          - input_boolean.hvac_zone_on_downstairs_kitchen
-          - input_boolean.hvac_zone_on_upstairs_bedrooms
-          - input_boolean.hvac_zone_on_downstairs_bedrooms
-          - input_boolean.hvac_zone_on_a_frame
-          - input_boolean.hvac_zone_on_basement
+          - input_boolean.hvac_power_upstairs_loft
+          - input_boolean.hvac_power_downstairs_kitchen
+          - input_boolean.hvac_power_upstairs_bedrooms
+          - input_boolean.hvac_power_downstairs_bedrooms
+          - input_boolean.hvac_power_a_frame
+          - input_boolean.hvac_power_basement
     action:
       - variables:
           k: *tunables
@@ -201,7 +201,7 @@ template:
             {%- for z in cfg.zones -%}
               {%- set T = states('input_number.hvac_target_' ~ z.zone) | float(K.default_target_f) -%}
               {%- set ns.t = dict(ns.t, **{z.zone: T}) -%}
-              {%- if not is_state('input_boolean.hvac_zone_on_' ~ z.zone, 'off') -%}
+              {%- if not is_state('input_boolean.hvac_power_' ~ z.zone, 'off') -%}
                 {%- set ns.on = ns.on + [z.zone] -%}
                 {%- set r = states(z.room) | float(none) -%}
                 {%- if r is not none -%}

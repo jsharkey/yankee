@@ -52,7 +52,7 @@ class Sim:
         for z, r in ROOMS.items():
             s(r, str(temp), unit_of_measurement="°F")
             s(f"input_number.hvac_target_{z}", "70")
-            s(f"input_boolean.hvac_zone_on_{z}", "on")
+            s(f"input_boolean.hvac_power_{z}", "on")
 
     def tick(self, area, trig="tick"):
         block, ent = B[f"hvac_{area}_desired"]
@@ -147,7 +147,7 @@ c.eq(st, "heat", "after 2 h (and held 30 min) back to heat")
 # Zone switch off: excluded from the mean and sent off
 sim = Sim(temp=69.0)
 sim.w.set(ROOMS["upstairs_loft"], "60")  # would drag the mean below the trigger
-sim.w.set("input_boolean.hvac_zone_on_upstairs_loft", "off")
+sim.w.set("input_boolean.hvac_power_upstairs_loft", "off")
 sim.w.set("binary_sensor.heat_pump_heating_mode", "off")  # outdoors warmer -> starting cool
 st, a = sim.tick("family", "start")
 c.eq(a["zones"]["upstairs_loft"], {"hvac_mode": "off", "setpoint": None, "rule": "zone_off"}, "zone off")
@@ -158,7 +158,7 @@ c.eq(a["zones"]["downstairs_kitchen"]["hvac_mode"], "cool", "kitchen cool")
 st, a = sim.run("family", 1)
 c.eq(a["rule"], "ongrid_occupied_cool", "steady rule after the start")
 # Both zones off -> area off
-sim.w.set("input_boolean.hvac_zone_on_downstairs_kitchen", "off")
+sim.w.set("input_boolean.hvac_power_downstairs_kitchen", "off")
 st, a = sim.tick("family", "input")
 c.eq(st, "off", "both zones off -> area off")
 c.eq(a["mode"], "cool", "mode remembered")
@@ -307,14 +307,14 @@ for r, (k_, l_) in table.items():
     c.eq(zs["upstairs_loft"], l_, f"rung {r} loft")
 
 # Kitchen switched off: the loft becomes the only head, 3-rung ladder, clamp
-sim.w.set("input_boolean.hvac_zone_on_downstairs_kitchen", "off")
+sim.w.set("input_boolean.hvac_power_downstairs_kitchen", "off")
 rr, zs = at_rung(sim, "family", 6)
 c.eq(rr, 3, "clamped to 3 with one head")
 c.eq(zs["upstairs_loft"], ("heat", 72), "loft at S")
 c.eq(zs["downstairs_kitchen"], ("off", None), "kitchen off")
 rr, zs = at_rung(sim, "family", 1)
 c.eq(zs["upstairs_loft"], ("heat", 68), "loft is the first head now")
-sim.w.set("input_boolean.hvac_zone_on_downstairs_kitchen", "on")
+sim.w.set("input_boolean.hvac_power_downstairs_kitchen", "on")
 
 # Cool offsets are +: S=71
 sim2 = Sim(offgrid=True, window=True, temp=75.0)

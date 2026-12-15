@@ -5,14 +5,14 @@ substitutions:
 
   zone_left: climate.downstairs_bedrooms_heat_pump_ir
   zone_left_title: "Downstairs\nBedrooms"
-  zone_left_t: input_number.hvac_target_downstairs_bedrooms
-  zone_left_on: input_boolean.hvac_zone_on_downstairs_bedrooms
+  zone_left_target: input_number.hvac_target_downstairs_bedrooms
+  zone_left_power: input_boolean.hvac_power_downstairs_bedrooms
   zone_left_span: 1
   zone_left_hidden: false
 
   zone_right: climate.downstairs_kitchen_heat_pump_ir
-  zone_right_t: input_number.hvac_target_downstairs_kitchen
-  zone_right_on: input_boolean.hvac_zone_on_downstairs_kitchen
+  zone_right_target: input_number.hvac_target_downstairs_kitchen
+  zone_right_power: input_boolean.hvac_power_downstairs_kitchen
   zone_right_title: "Downstairs\nKitchen"
   zone_right_hidden: false
 

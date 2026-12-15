@@ -31,15 +31,12 @@ units or sign), or give the right one.
 
 - [ ] `switch.water_heater`: the AO Smith node's switch (`aosmith.yaml`, `name: None`, so its ID follows
       the device name).
-- [ ] `sensor.18kpv_battery_power`: battery power, **and its sign** (charging positive or negative?).
-      The sign lives in one place in `offgrid_core.yaml` (`BATT_SIGN` in the `battery_w()` macro).
 - [ ] `sensor.emporia_monitor_total_power` is measured at the grid service (import +, export −), and
       `sensor.18kpv_eps_power` reads 0 on-grid. The on-grid house load is worked out from them.
-- [ ] The sprinkler zone switches `hot_water.yaml` uses to tell irrigation from household
-      well water: `switch.sprinkler_controller_zone_1_lower_front_yard`, `..._zone_2_upper_front_yard`,
-      `..._zone_3_lower_east_yard`, `..._zone_4_upper_east_yard` (worked out from `sprinkler.yaml`).
-- [ ] `sensor.18kpv_pv1_voltage`, `sensor.18kpv_pv2_voltage`, `sensor.18kpv_pv3_voltage`: the per-string PV
-      voltages.
+- [ ] `valve.sprinkler_main_valve` (open while irrigating): `hot_water.yaml` ignores well water pumped
+      while it's open.
+- [ ] `sensor.tze200_a8sdabtg_ts0601_9_bunkrm_temperature`: the air around the tank, for the tank's
+      standby loss (`hot_water.yaml`; 55 °F while it has no value).
 - [ ] The room temperature sensors the IR nodes use for Follow Me: `sensor.temp_up_loft`,
       `sensor.temp_down_kitchen`, `sensor.temp_up_beds`, `sensor.temp_down_beds`, `sensor.temp_aframe`,
       `sensor.temp_bsmt` (°F; °C is converted).
@@ -53,8 +50,8 @@ units or sign), or give the right one.
       water-heater node (`cdale/aosmith.yaml`).
 - [ ] After flashing, check each node's grid memory: it should report `binary_sensor.offgrid_active` and
       keep the last value across a reboot. It starts as off-grid (the safe side) until HA reports.
-- [ ] First flash of the IR nodes: `restore_from_flash` is now on (so the grid memory survives a power
-      cut), so the climate state and vane settings may come back at their defaults once.
+- [ ] First flash of the IR nodes: the grid memory (`last_grid`) starts as "never heard", treated as
+      on-grid, until HA reports. Only that value is kept in flash; setpoints and modes are not.
 - [ ] Note the new reboot timeouts on the IR and water-heater nodes: no reboot on a lost API (the
       fallback handles it), and Wi-Fi reboots after 60 min instead of 15, so the 15-min fallback can run.
 - [ ] Once nothing else uses it, retire the panels' old `input_boolean.electrical_grid_online` mirror:
@@ -78,9 +75,6 @@ units or sign), or give the right one.
 
 ## Questions for the owner (from the first pass)
 
-- **CYD:** a zone that's switched on but whose unit is off (for example off-grid, outside the window)
-  shows "Off" as the target. Before, an off unit showed the power icon; now only an off zone switch
-  does. OK?
 - **CYD:** the basement panel keeps its dummy right zone (as before). OK?
 - **Spare solar:** no throttle detection within 8° of the western horizon, a stand-in for "the last
   hour before the terrain cuts the sun" (less than an hour in summer). Tune after the throttle

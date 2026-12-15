@@ -5,15 +5,15 @@ substitutions:
 
   zone_left: climate.basement_heat_pump_ir
   zone_left_title: "Basement\nBunkroom"
-  zone_left_t: input_number.hvac_target_basement
-  zone_left_on: input_boolean.hvac_zone_on_basement
+  zone_left_target: input_number.hvac_target_basement
+  zone_left_power: input_boolean.hvac_power_basement
   zone_left_span: 2
   zone_left_hidden: false
 
   zone_right: climate.does_not_exist
   # No right zone on this panel: dummies that never get a state.
-  zone_right_t: input_number.does_not_exist
-  zone_right_on: input_boolean.does_not_exist
+  zone_right_target: input_number.does_not_exist
+  zone_right_power: input_boolean.does_not_exist
   zone_right_title: ""
   zone_right_hidden: true
 

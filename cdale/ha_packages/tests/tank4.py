@@ -9,7 +9,7 @@ each as its 120 °F-equivalent volume.
 VOL_GAL = 46.0          # usable tank volume (nominal 50 gal)
 LB = 8.34               # lb per gal
 T_SET, DIFF = 140.0, 4.0
-T_AMB = 65.0            # basement air, °F
+T_AMB = 55.0            # air around the tank, °F (the measured average)
 UA_W = 1.25             # W/°F standby loss
 T_DELIV, T_SHOWER = 120.0, 105.0
 BTU_KWH = 3412.14
