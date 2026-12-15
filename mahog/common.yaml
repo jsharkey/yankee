@@ -5,7 +5,7 @@ api:
 
 ota:
   - platform: esphome
-    password: !secret ota_password
+    encryption: {}   # uses the api key above; no OTA password
 
 wifi:
   fast_connect: true
