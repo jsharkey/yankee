@@ -1,7 +1,7 @@
 # Zone targets (T) and zone on/off switches for the six heat-pump zones.
 #
 # T (input_number.hvac_target_<zone>, °F, 60-80, step 1) is the zone's target. The mode
-# controller (hvac_modes.yaml) derives the setpoints from it on-grid while occupied: HEAT holds
+# controller (hvac_control.yaml) derives the setpoints from it on-grid while occupied: HEAT holds
 # T - 2, COOL holds T + 4. The CYD warmer/cooler buttons nudge it while occupied.
 #
 # The zone switch (input_boolean.hvac_power_<zone>) is the CYD's power state for the zone:

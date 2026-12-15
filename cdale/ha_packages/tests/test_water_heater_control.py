@@ -1,7 +1,7 @@
-"""water_heater.yaml: the off-grid credit / run signal, the on-grid 4-9 PM peak block, and the
+"""water_heater_control.yaml: the off-grid credit / run signal, the on-grid 4-9 PM peak block, and the
 decision precedence and dwell of sensor.water_heater_desired.
 
-Run:  python3 -I cdale/ha_packages/tests/test_water_heater.py
+Run:  python3 -I cdale/ha_packages/tests/test_water_heater_control.py
 """
 import datetime as dt
 import os
@@ -11,8 +11,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import Package, World, Checker, This, truthy  # noqa: E402
 
-c = Checker("water_heater")
-pkg = Package("water_heater.yaml")
+c = Checker("water_heater_control")
+pkg = Package("water_heater_control.yaml")
 UTC = dt.timezone.utc
 credit_e = pkg.entity("offgrid_water_heater_credit")
 run_e = pkg.entity("offgrid_water_heater_run")

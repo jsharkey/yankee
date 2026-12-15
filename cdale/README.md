@@ -15,12 +15,12 @@ The owner's deployment checklist is [`ha_packages/HUMAN_TASKS.md`](ha_packages/H
 | file | what it does |
 |---|---|
 | `power.yaml` | grid import/export power and energy (existing) |
-| `heatpumps.yaml` | heat-pump COP/BTU estimates, defrost detection and `binary_sensor.heat_pump_heating_mode` (existing) |
+| `hvac_cop.yaml` | heat-pump COP/BTU estimates, defrost detection and `binary_sensor.heat_pump_heating_mode` (existing) |
 | `offgrid_core.yaml` | the off-grid gate (read from the inverter), the off-grid load shed, the solar window, the spare-solar estimate |
-| `hot_water.yaml` | the hot water left in the tank, in gallons and showers |
-| `water_heater.yaml` | the off-grid hot-water share, the on-grid 4-9 PM block, and the one switch decision |
-| `hvac_targets.yaml` | each zone's target T and its on/off switch |
-| `hvac_modes.yaml` | HEAT / COOL per area, setpoints per zone, the off-grid ladders, apply and reassert |
+| `water_heater_model.yaml` | the hot water left in the tank, in gallons and showers |
+| `water_heater_control.yaml` | the off-grid hot-water share, the on-grid 4-9 PM block, and the one switch decision |
+| `hvac_settings.yaml` | each zone's target T and its on/off switch |
+| `hvac_control.yaml` | HEAT / COOL per area, setpoints per zone, the off-grid ladders, apply and reassert |
 | `hvac_probes.yaml` | the room temperature per zone (`sensor.temp_<zone>`): the mean of its probes, with stale, stuck and outlying probes dropped |
 | `hvac_watchdog.yaml` | alerts when a unit's real mode (UART) disagrees with what HA sent (IR) |
 | `alerts.yaml` | Pushover alerts for states that need a person (below) |

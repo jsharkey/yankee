@@ -28,8 +28,8 @@
 # On-grid by the RAW inverter test the stage is 0 at once (no hold): the grid carries the load.
 # The raw test, not the debounced gate, on purpose: the first minute of an outage (gate still off,
 # everything that was running on the grid now on the inverter) is when the shed is needed most.
-# Applied by: water_heater.yaml (sensor.water_heater_desired rule load_shed, off at once) and
-# hvac_modes.yaml (the A-frame and basement areas, rule load_shed). Tunables (the `tunables`
+# Applied by: water_heater_control.yaml (sensor.water_heater_desired rule load_shed, off at once) and
+# hvac_control.yaml (the A-frame and basement areas, rule load_shed). Tunables (the `tunables`
 # attribute): LIMIT_W 10000, BAND_W 500, HOLD_S 120, the loads and their worst cases.
 #
 # ---------------------------------------------------------------- why an estimate

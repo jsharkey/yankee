@@ -41,7 +41,7 @@
 #   - the tank-top probe (sensor.water_heater_tank_top_temperature, aosmith.yaml) whenever it has a
 #     plausible value (40-200 °F): release below RELEASE_F, block again at RESUME_F or above;
 #   - otherwise (not wired yet, or dropped out; never read as 0 °F) the estimate
-#     (sensor.hot_water_left, hot_water.yaml): release below MARGIN_GAL, block again at RESUME_GAL;
+#     (sensor.hot_water_left, water_heater_model.yaml): release below MARGIN_GAL, block again at RESUME_GAL;
 #   - neither: released.
 # The probe is always treated as calibrated (no flag). binary_sensor.ongrid_water_heater_peak_block
 # (on = keep the element off); attributes released, rule (peak_block, probe_release,
@@ -63,13 +63,13 @@
 #                                                     offgrid_core.yaml
 #   input_boolean.house_awake                         occupied
 #   sensor.emporia_monitor_water_heater_power         W (kW handled)
-#   sensor.hot_water_left                             hot_water.yaml
+#   sensor.hot_water_left                             water_heater_model.yaml
 #   sensor.water_heater_tank_top_temperature          aosmith.yaml (°F)
 #   switch.water_heater                               PLACEHOLDER: aosmith.yaml's template switch has
 #                                                     `name: None`, so its entity ID comes from the
 #                                                     device's friendly name ("Water Heater"); check it.
 # The peak block and the desired sensor repeat one core block in their state and each attribute (HA
-# renders each on its own); edit every copy alike. test_water_heater.py checks they are identical.
+# renders each on its own); edit every copy alike. test_water_heater_control.py checks they are identical.
 
 input_number:
   offgrid_hot_water_share:
@@ -177,7 +177,7 @@ template:
         unique_id: ongrid_water_heater_peak_block
         icon: mdi:water-boiler-off
         # The same core block is repeated in the state and each attribute (HA renders each one on
-        # its own against the same `this`); test_water_heater.py checks the copies are identical.
+        # its own against the same `this`); test_water_heater_control.py checks the copies are identical.
         state: >
           {%- set RELEASE_F, RESUME_F = 125, 135 -%}
           {%- set MARGIN_GAL, RESUME_GAL = 15, 25 -%}

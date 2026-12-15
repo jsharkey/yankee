@@ -39,7 +39,7 @@
 # version, the HA version and every tunable. Automations and templates fire their own reload
 # events; scripts and input_* helpers don't, so a call_service trigger catches `reload`.
 # Startup pass (ground rule: after a restart, start fresh): after the boot record,
-# script.hvac_targets_reset (hvac_targets.yaml) resets targets and zone switches; every controller
+# script.hvac_targets_reset (hvac_settings.yaml) resets targets and zone switches; every controller
 # sensor resets itself on its own start trigger; a minute later every zone is applied once
 # (script.hvac_apply_zone) and the water heater too (event cdale_startup_apply); then a `startup`
 # record is written.
@@ -48,7 +48,7 @@
 # climate changes are logged as controller `human`. Our own controllers' writes are told apart by
 # context: they run from state/event-triggered automations, so their writes carry a parent_id. A
 # write with no parent is a person (user_id set: the HA UI/app; none: a device such as a CYD). A
-# climate entity coming back from unavailable is a node reconnecting, not a person (hvac_modes.yaml
+# climate entity coming back from unavailable is a node reconnecting, not a person (hvac_control.yaml
 # logs that as `reassert`).
 #
 # Tunables: LOG_NOTIFY (the File notify entity, PLACEHOLDER), POLICY_VERSION (bump on every change

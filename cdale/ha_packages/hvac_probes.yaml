@@ -1,7 +1,7 @@
 # HVAC room probes: the one room temperature per zone, sensor.temp_<zone>, that everything reads.
 #
 # Who reads them: the IR nodes send them to the units as Follow Me (midea-ir.yaml:
-# sensor.temp_${zone} with - as _); hvac_modes.yaml (the area temperatures), alerts.yaml (house_cold,
+# sensor.temp_${zone} with - as _); hvac_control.yaml (the area temperatures), alerts.yaml (house_cold,
 # boiler_firing) and the decision log's snapshot.
 #
 #   sensor.temp_up_loft       midea-ir-up-loft.yaml
@@ -26,7 +26,7 @@
 # With every source dropped the sensor is UNAVAILABLE. The IR node then gets no temperature (NaN),
 # keeps sending the last good reading for its 5-min ride-through (follow_me_ride_through, also what
 # covers an HA reboot), then stops Follow Me, and the unit regulates on its own return-air
-# thermistor. hvac_modes.yaml already handles a missing room temperature.
+# thermistor. hvac_control.yaml already handles a missing room temperature.
 #
 # The sensors re-evaluate on every source change and every minute (staleness is about time passing).
 # Attributes: sources ({entity: {f, status}}), used (the entities in the mean), dropped ({entity:

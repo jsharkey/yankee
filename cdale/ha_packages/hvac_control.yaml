@@ -6,7 +6,7 @@
 #   a_frame   a_frame                                   sensor.emporia_monitor_a_frame_power
 #   basement  basement                                  sensor.emporia_monitor_heat_pump_basement_power
 #
-# THE MODE TABLE (T = the zone's target, hvac_targets.yaml, default 70 °F)
+# THE MODE TABLE (T = the zone's target, hvac_settings.yaml, default 70 °F)
 #   grid      occupancy  enter HEAT below  HEAT sp  enter COOL above  COOL sp  between      window closed
 #   on-grid   occupied   T - 2             T - 2    T + 4             T + 4    stays        -
 #   on-grid   vacant     (always HEAT)     55       never             -        HEAT         -
@@ -29,7 +29,7 @@
 #     so the 2 h counts from the startup pass.
 #   - Starting mode: with no remembered mode (after every HA start) and the area between the
 #     triggers: HEAT if outdoors is colder than indoors (binary_sensor.heat_pump_heating_mode,
-#     heatpumps.yaml; falls back to comparing sensor.temp_outdoor with sensor.temp_avg, then HEAT).
+#     hvac_cop.yaml; falls back to comparing sensor.temp_outdoor with sensor.temp_avg, then HEAT).
 #
 # OFF-GRID (the house areas; A-frame and basement off)
 #   Units run only while binary_sensor.offgrid_solar_window is on; window closed -> off, mode kept.

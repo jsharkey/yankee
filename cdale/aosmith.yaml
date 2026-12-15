@@ -19,7 +19,7 @@
 # Tank-top probe (sensor.water_heater_tank_top_temperature): one DS18B20 on the tank wall under the
 # upper thermostat cover, insulated (breaker off first: 240 V). 1-wire bus on GPIO14 with a 4.7 kOhm
 # pull-up to 3.3 V (GPIO15 is a boot-strap pin: a pull-up there can stop the board booting). One sensor
-# on the bus needs no address. Published in °F. HA's peak block (ha_packages/water_heater.yaml) uses it
+# on the bus needs no address. Published in °F. HA's peak block (ha_packages/water_heater_control.yaml) uses it
 # whenever it has a value, and the hot-water estimate otherwise.
 # Calibration (to do, with the owner; record the results here as probe.yaml does):
 #   1. ice water against a reference thermometer: the raw reading (°C) that should be 0 °C;
@@ -27,7 +27,7 @@
 #      should be the hot-water temperature, as the second calibrate_linear point;
 #   3. sanity check only: the reading right after the tank is satisfied (the thermostat isn't exactly
 #      140 °F, and the wall lags the water);
-#   4. then set RELEASE_F / RESUME_F (about 125 / 135 °F) in ha_packages/water_heater.yaml.
+#   4. then set RELEASE_F / RESUME_F (about 125 / 135 °F) in ha_packages/water_heater_control.yaml.
 #
 # HA-lost fallback (same rule as the IR nodes, midea/midea-ir.yaml): the node remembers the last
 # binary_sensor.offgrid_active it heard from HA (`last_offgrid`, kept across reboots). When it has had
@@ -36,7 +36,7 @@
 #     unattended;
 #   - last known on-grid: left as it is.
 # The timer also runs from every boot, so a node that boots without HA ends in the same fallback.
-# When HA comes back, water_heater.yaml re-applies the desired state (logged as `reassert`).
+# When HA comes back, water_heater_control.yaml re-applies the desired state (logged as `reassert`).
 
 substitutions:
   # How long without Home Assistant before the fallback. Must stay shorter than wifi's

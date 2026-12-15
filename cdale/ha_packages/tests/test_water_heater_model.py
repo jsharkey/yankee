@@ -1,6 +1,6 @@
-"""hot_water.yaml: the 4-layer tank estimate, checked tick by tick against tests/tank4.py.
+"""water_heater_model.yaml: the 4-layer tank estimate, checked tick by tick against tests/tank4.py.
 
-Run:  python3 -I cdale/ha_packages/tests/test_hot_water.py
+Run:  python3 -I cdale/ha_packages/tests/test_water_heater_model.py
 """
 import datetime as dt
 import os
@@ -10,8 +10,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import Package, World, Checker, This  # noqa: E402
 from tank4 import Tank4  # noqa: E402
 
-c = Checker("hot_water")
-pkg = Package("hot_water.yaml")
+c = Checker("water_heater_model")
+pkg = Package("water_heater_model.yaml")
 ent = pkg.entity("hot_water_left")
 WE, HE = "sensor.emporia_monitor_well_daily_energy", "sensor.emporia_monitor_water_heater_daily_energy"
 PWR, SW = "sensor.emporia_monitor_water_heater_power", "switch.water_heater"

@@ -1,10 +1,10 @@
-"""Tests for hvac_targets.yaml (helpers, the reset script's choices).  python3 -I test_hvac_targets.py"""
+"""Tests for hvac_settings.yaml (helpers, the reset script's choices).  python3 -I test_hvac_settings.py"""
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import Checker, Package, World  # noqa: E402
 
-pkg = Package("hvac_targets.yaml")
-c = Checker("hvac_targets")
+pkg = Package("hvac_settings.yaml")
+c = Checker("hvac_settings")
 ZONES = ["upstairs_loft", "downstairs_kitchen", "upstairs_bedrooms", "downstairs_bedrooms", "a_frame", "basement"]
 for z in ZONES:
     n = pkg.doc["input_number"][f"hvac_target_{z}"]

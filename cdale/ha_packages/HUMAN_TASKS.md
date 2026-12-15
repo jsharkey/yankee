@@ -60,10 +60,10 @@ units or sign), or give the right one.
       the device name).
 - [ ] `sensor.emporia_monitor_total_power` is measured at the grid service (import +, export −), and
       `sensor.18kpv_eps_power` reads 0 on-grid. The on-grid house load is worked out from them.
-- [ ] `valve.sprinkler_main_valve` (open while irrigating): `hot_water.yaml` ignores well water pumped
+- [ ] `valve.sprinkler_main_valve` (open while irrigating): `water_heater_model.yaml` ignores well water pumped
       while it's open.
 - [ ] `sensor.tze200_a8sdabtg_ts0601_9_bunkrm_temperature`: the air around the tank, for the tank's
-      standby loss (`hot_water.yaml`; 55 °F while it has no value).
+      standby loss (`water_heater_model.yaml`; 55 °F while it has no value).
 - [ ] `sensor.18kpv_grid_frequency` keeps a value (e.g. 0 Hz) during an outage. If it goes
       unavailable, so does the off-grid gate: the water heater then goes off (`grid_unknown`) and the
       house heat pumps hold their last state.
@@ -73,6 +73,10 @@ units or sign), or give the right one.
 
 ## Deploy
 
+- [ ] **Renamed packages:** if HA's packages folder still has `heatpumps.yaml`, `hvac_modes.yaml`,
+      `hvac_targets.yaml`, `water_heater.yaml` or `hot_water.yaml`, delete them: they're now
+      `hvac_cop.yaml`, `hvac_control.yaml`, `hvac_settings.yaml`, `water_heater_control.yaml` and
+      `water_heater_model.yaml`. Leaving both would load every entity twice. Entity IDs don't change.
 - [ ] Copy the packages in `cdale/ha_packages/` into HA's packages folder and **restart** (a new policy
       version needs a restart; the boot record names it).
 - [ ] Flash the IR nodes (`cdale/midea/midea-ir-*.yaml`), the CYD panels (`cdale/cyd/cyd-*.yaml`) and the
@@ -98,12 +102,12 @@ units or sign), or give the right one.
 - [ ] **Calibrate it** (with the agent): ice water against a reference thermometer; a draw test at a
       known flow, logging the probe against a hot tap; as a sanity check only, the reading right
       after the tank is satisfied. Record the results in `aosmith.yaml` as `probe.yaml` does, and set
-      the release / resume thresholds (about 125 / 135 °F) in `water_heater.yaml`.
+      the release / resume thresholds (about 125 / 135 °F) in `water_heater_control.yaml`.
 
 ## Experiments (pass 2)
 
 - [ ] The throttle experiment (private notes): tunes the spare-solar estimate (`offgrid_core.yaml`).
-- [ ] The heat-pump step-response experiment (private notes): tunes the ladders (`hvac_modes.yaml`).
+- [ ] The heat-pump step-response experiment (private notes): tunes the ladders (`hvac_control.yaml`).
 - [ ] A deliberate off-grid day: the solar window, the spare-solar estimate, the share and the cloud
       ride-through.
 - [ ] **Room sensor check.** Put a calibrated DS18B20 right next to the Zigbee room sensors that feed

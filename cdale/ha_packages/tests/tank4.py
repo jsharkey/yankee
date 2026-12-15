@@ -1,4 +1,4 @@
-"""A 4-layer stratified water-heater tank, the Python reference for hot_water.yaml.
+"""A 4-layer stratified water-heater tank, the Python reference for water_heater_model.yaml.
 
 Layers top to bottom. The upper element heats layer 1 while it is below the thermostat's cut-in
 (140 - 4 °F), otherwise the lower element heats layer 3; warmer layers rise (pairwise mixing); standby

@@ -1,6 +1,6 @@
-"""Tests for hvac_modes.yaml: walk the per-area desired-state sensors through time.
+"""Tests for hvac_control.yaml: walk the per-area desired-state sensors through time.
 
-python3 -I cdale/ha_packages/tests/test_hvac_modes.py
+python3 -I cdale/ha_packages/tests/test_hvac_control.py
 """
 import datetime as dt
 import os
@@ -10,8 +10,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import Checker, Package, World, native  # noqa: E402
 
 UTC = dt.timezone.utc
-pkg = Package("hvac_modes.yaml")
-c = Checker("hvac_modes")
+pkg = Package("hvac_control.yaml")
+c = Checker("hvac_control")
 
 ROOMS = {"upstairs_loft": "sensor.temp_up_loft", "downstairs_kitchen": "sensor.temp_down_kitchen",
          "upstairs_bedrooms": "sensor.temp_up_beds", "downstairs_bedrooms": "sensor.temp_down_beds",
