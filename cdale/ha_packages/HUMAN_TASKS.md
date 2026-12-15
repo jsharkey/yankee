@@ -111,20 +111,8 @@ units or sign), or give the right one.
   only upward moves wait for the ladder's 5-min slot. Is that the intent?
 - **Ladders/apply:** a setpoint within 1 °F of the unit's reported setpoint counts as equal, because
   the units round to whole °C (this only prevents re-sending IR; nothing is rounded).
-- **Water heater:** the 10-min minimum between toggles is skipped for load shed, off-grid outside
-  the window and an unknown grid. Should going vacant off-grid also skip it?
 
 ## Questions for the owner (second pass)
 
-- **Alerts:** is any room (the A-frame?) not heated by the boiler? If it sits below 38 °F all winter,
-  drop it from `house_cold`.
-- **Alerts:** does the boiler also heat domestic hot water or run a summer purge? Then
-  `boiler_firing` fires without the house being cold.
-- **Alerts:** off-grid outside the solar window the heat pumps are off by design, so the boiler firing
-  is expected. Suppress `boiler_firing` off-grid?
 - **Alerts:** should clearing also send a Pushover ("house warm again")? Today it's only logged.
 - **Alerts:** is 2 h the right quiet time before `boiler_firing` clears?
-- **Water heater:** during the gate's first minute off-grid the water heater still follows on-grid
-  rules, protected only by the load shed (as before). Switch it to the undebounced inverter test?
-- **Load shed:** the worst-case loads (water heater 5.7 kW, A-frame + basement 4 kW) are carried over;
-  the element is 5.35 kW. Keep them?

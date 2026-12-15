@@ -70,7 +70,8 @@ outdoors than indoors, else COOL.
 - The A-frame and basement run only on-grid and occupied, and the off-grid load shed's second stage
   turns them off.
 - **Off-grid, the units run only inside the solar window**; outside it they're off and the mode is
-  remembered. A propane boiler at 40 °F (by hand, no HA control) is the freeze backstop.
+  remembered. A propane boiler at 40 °F (by hand, no HA control) is the freeze backstop for every room but the
+  A-frame, which isn't on it.
 
 **The CYD panels:**
 - **On-grid:** warmer and cooler change the zone's T. A long press turns the zone's switch off; tapping
@@ -82,7 +83,8 @@ outdoors than indoors, else COOL.
 
 - **The gate** (`binary_sensor.offgrid_active`) reads the inverter directly: on-grid means grid
   frequency at least 50 Hz and no EPS (backup) output. It turns on after 1 min off-grid and off after
-  5 min back on-grid, and is unavailable without both readings. (It replaces the old
+  5 min back on-grid, and is unavailable without both readings. The water heater and heat pumps follow
+  the gate, so they ride out short outages instead of bouncing; only the load shed reacts at once. (It replaces the old
   `electrical_grid_online` and `electrical_battery_saver` sensors.)
 - **The load shed** (`sensor.offgrid_load_shed_stage`) only exists off-grid: it is 0 as soon as the
   inverter sees the grid (undebounced, so it already covers the gate's first minute). Off-grid it
@@ -170,8 +172,8 @@ room or node joining an alert that's already on sends one more. Thresholds are i
 
 | alert | when |
 |---|---|
-| `boiler_firing` | the boiler draws over 60 W for 5 min: the heat pumps aren't keeping the house above 40 °F (clears after 2 h without a burn) |
-| `house_cold` | a room below 38 °F for 15 min: colder than the boiler should allow (boiler or propane failed?) |
+| `boiler_firing` | the boiler draws over 60 W for 5 min: the heat pumps aren't keeping the house above 40 °F (clears after 2 h without a burn). The boiler is hydronic heating only, so a burn means a cold room; not muted off-grid |
+| `house_cold` | a boiler-heated room (all but the A-frame) below 38 °F for 15 min: colder than the boiler should allow (boiler or propane failed?) |
 | `battery_low` | off-grid with the battery under 25% for 2 min (clears at 30%) |
 | `battery_heating` | off-grid, outside the solar window, the heat pumps over 500 W for 10 min or the element over 1 kW for 2 min |
 | `well_running` | the well pump running 20 min with the sprinkler valve not open (leak or burst pipe?) |

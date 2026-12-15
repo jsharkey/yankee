@@ -80,7 +80,7 @@ bh_block = pkg.block_of("alert_battery_heating")
 TRIG = {t["id"]: t for t in bh_block["triggers"]}
 for tid, t in (("hp", "HP_BATTERY_MIN"), ("element", "ELEMENT_BATTERY_MIN"), ("clear", "BATTERY_HEATING_CLEAR_MIN")):
     c.eq(minutes(TRIG[tid]["for"]), tun[t], f"battery_heating {tid} for")
-c.eq(tun["COLD_ROOMS"], list(ROOMS.values()), "COLD_ROOMS")
+c.eq(tun["COLD_ROOMS"], [v for v in ROOMS.values() if v != "A-frame"], "COLD_ROOMS: not the A-frame (not on the boiler)")
 c.eq(World({"binary_sensor.alert_house_cold": "on", "binary_sensor.alert_node_offline": "on"})
      .value(pkg.entity("alert_tunables")["state"]), 2, "count of alerts on")
 c.true("climate.set" not in TXT and "switch.turn" not in TXT and "valve." not in TXT.split("automation:")[1],
@@ -102,15 +102,16 @@ s["binary_sensor.offgrid_solar_window"] = "off"
 w = World(s, attrs=a)
 at = attrs(w, "boiler_firing")
 c.eq(at["boiler_w"], 140, "boiler_w in W")
-c.eq(at["coldest_room"], "A-frame", "coldest room")
-c.eq(at["coldest_f"], 39.5, "coldest °F")
+c.eq(at["coldest_room"], "kitchen", "coldest room (the A-frame at 39.5 isn't on the boiler)")
+c.eq(at["coldest_f"], 41.0, "coldest °F")
 c.eq(at["temps"]["kitchen"], 41.0, "temps")
 c.eq(len(at["temps"]), 6, "all rooms")
 w.s["sensor.temp_bsmt"] = "unavailable"
 c.eq(len(attrs(w, "boiler_firing")["temps"]), 5, "unavailable room left out")
-s, a = rooms([5, 5, 5, 5, 3, 5], unit="°C")
+s, a = rooms([5, 5, 5, 5, 1, 3], unit="°C")
 at = attrs(World(s, attrs=a), "boiler_firing")
-c.eq((at["coldest_room"], at["coldest_f"]), ("A-frame", 37.4), "°C converted")
+c.eq((at["coldest_room"], at["coldest_f"]), ("basement", 37.4), "°C converted, A-frame left out")
+c.eq(at["temps"]["A-frame"], 33.8, "temps still shows the A-frame")
 c.eq(attrs(World({BOILER: "100"}), "boiler_firing")["coldest_f"], None, "no rooms")
 
 # ---------------------------------------------------------------- house_cold
@@ -118,8 +119,10 @@ s, _ = rooms([45, 37.5, 44, 46, 36, 48])
 w = World(s)
 c.true(avail(w, "house_cold"), "rooms available")
 c.true(state(w, "house_cold"), "cold")
-c.eq(attrs(w, "house_cold")["names"], ["kitchen", "A-frame"], "names the cold rooms")
-c.eq(attrs(w, "house_cold")["coldest_f"], 36.0, "coldest")
+c.eq(attrs(w, "house_cold")["names"], ["kitchen"], "names the cold rooms (not the A-frame)")
+c.eq(attrs(w, "house_cold")["coldest_f"], 37.5, "coldest of the boiler rooms")
+s, _ = rooms([45, 45, 44, 46, 20, 48])
+c.eq(state(World(s), "house_cold"), False, "A-frame alone at 20 °F: no alert")
 s, _ = rooms([45, 38, 44, 46, 38.5, 48])
 c.eq(state(World(s), "house_cold"), False, "38 is not below 38")
 # hysteresis: a room already cold stays cold until 39

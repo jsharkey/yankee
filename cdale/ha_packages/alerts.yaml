@@ -11,7 +11,10 @@
 #   boiler_firing    the propane boiler (set to 40 °F by hand, no HA control) draws > BOILER_FIRING_W for
 #                    BOILER_FIRING_MIN: the house fell to 40 °F somewhere, the heat pumps aren't keeping up
 #                    (off-grid at night, with the units off outside the solar window, this is the design
-#                    working, but still worth knowing). Off after BOILER_CLEAR_MIN without firing: the
+#                    working, but still worth knowing; not muted off-grid, by choice). The boiler is
+#                    hydronic heating only (no domestic hot water), so a burn means a cold room. The
+#                    A-frame isn't on the boiler: coldest_room / coldest_f leave it out (temps keeps it).
+#                    Off after BOILER_CLEAR_MIN without firing: the
 #                    boiler cycles, so a short delay_off would alert on every burn.
 #                    Attributes: boiler_w, coldest_room, coldest_f, temps, offgrid, window.
 #   house_cold       any room in COLD_ROOMS below COLD_F for COLD_MIN: under where the boiler should hold
@@ -48,7 +51,7 @@
 # Tunables (named constants in the templates and delays below; test_alerts.py checks they agree with
 # sensor.alert_tunables):
 #   BOILER_FIRING_W 60 W, BOILER_FIRING_MIN 5, BOILER_CLEAR_MIN 120
-#   COLD_F 38 °F, COLD_CLEAR_F 39 °F, COLD_MIN 15, COLD_CLEAR_MIN 15, COLD_ROOMS (all six rooms)
+#   COLD_F 38 °F, COLD_CLEAR_F 39 °F, COLD_MIN 15, COLD_CLEAR_MIN 15, COLD_ROOMS (the boiler-heated rooms: all but the A-frame)
 #   SOC_LOW_PCT 25 %, SOC_CLEAR_PCT 30 %, SOC_LOW_MIN 2, SOC_CLEAR_MIN 10
 #   HP_BATTERY_W 500 W, HP_BATTERY_MIN 10, ELEMENT_BATTERY_W 1000 W, ELEMENT_BATTERY_MIN 2,
 #   BATTERY_HEATING_CLEAR_MIN 5
@@ -76,7 +79,7 @@ template:
             {{ {'BOILER_FIRING_W': 60, 'BOILER_FIRING_MIN': 5, 'BOILER_CLEAR_MIN': 120,
                 'COLD_F': 38, 'COLD_CLEAR_F': 39, 'COLD_MIN': 15, 'COLD_CLEAR_MIN': 15,
                 'COLD_ROOMS': ['upstairs loft', 'kitchen', 'upstairs bedrooms', 'downstairs bedrooms',
-                               'A-frame', 'basement'],
+                               'basement'],
                 'SOC_LOW_PCT': 25, 'SOC_CLEAR_PCT': 30, 'SOC_LOW_MIN': 2, 'SOC_CLEAR_MIN': 10,
                 'HP_BATTERY_W': 500, 'HP_BATTERY_MIN': 10, 'ELEMENT_BATTERY_W': 1000,
                 'ELEMENT_BATTERY_MIN': 2, 'BATTERY_HEATING_CLEAR_MIN': 5,
@@ -114,7 +117,7 @@ template:
           coldest_room: >-
             {%- set ROOMS = {'sensor.temp_up_loft': 'upstairs loft', 'sensor.temp_down_kitchen': 'kitchen',
                              'sensor.temp_up_beds': 'upstairs bedrooms', 'sensor.temp_down_beds': 'downstairs bedrooms',
-                             'sensor.temp_aframe': 'A-frame', 'sensor.temp_bsmt': 'basement'} -%}
+                             'sensor.temp_bsmt': 'basement'} -%}
             {%- set n = namespace(room=none, t=none) -%}
             {%- for e, label in ROOMS.items() if is_number(states(e)) -%}
               {%- set v = states(e) | float -%}
@@ -124,7 +127,7 @@ template:
             {{ n.room }}
           coldest_f: &coldest_f >-
             {%- set ROOMS = ['sensor.temp_up_loft', 'sensor.temp_down_kitchen', 'sensor.temp_up_beds',
-                             'sensor.temp_down_beds', 'sensor.temp_aframe', 'sensor.temp_bsmt'] -%}
+                             'sensor.temp_down_beds', 'sensor.temp_bsmt'] -%}
             {%- set n = namespace(t=none) -%}
             {%- for e in ROOMS if is_number(states(e)) -%}
               {%- set v = states(e) | float -%}
@@ -148,7 +151,7 @@ template:
           {%- set COLD_F = 38 -%}
           {%- set COLD_CLEAR_F = 39 -%}
           {%- set COLD_ROOMS = ['upstairs loft', 'kitchen', 'upstairs bedrooms', 'downstairs bedrooms',
-                                'A-frame', 'basement'] -%}
+                                'basement'] -%}
           {%- set ROOMS = {'sensor.temp_up_loft': 'upstairs loft', 'sensor.temp_down_kitchen': 'kitchen',
                            'sensor.temp_up_beds': 'upstairs bedrooms', 'sensor.temp_down_beds': 'downstairs bedrooms',
                            'sensor.temp_aframe': 'A-frame', 'sensor.temp_bsmt': 'basement'} -%}
@@ -165,7 +168,7 @@ template:
             {%- set COLD_F = 38 -%}
             {%- set COLD_CLEAR_F = 39 -%}
             {%- set COLD_ROOMS = ['upstairs loft', 'kitchen', 'upstairs bedrooms', 'downstairs bedrooms',
-                                  'A-frame', 'basement'] -%}
+                                  'basement'] -%}
             {%- set ROOMS = {'sensor.temp_up_loft': 'upstairs loft', 'sensor.temp_down_kitchen': 'kitchen',
                              'sensor.temp_up_beds': 'upstairs bedrooms', 'sensor.temp_down_beds': 'downstairs bedrooms',
                              'sensor.temp_aframe': 'A-frame', 'sensor.temp_bsmt': 'basement'} -%}
