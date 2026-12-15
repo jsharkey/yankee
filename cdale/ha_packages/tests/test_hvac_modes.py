@@ -341,7 +341,7 @@ def prime(sim, rung, last_move_ago, draw, allowance, other=0, area="family"):
 # Down: 300 W over for 5 min (no slot or gap needed)
 prime(sim, 4, 1, draw=2000, allowance=1650)
 rungs = [sim.run("family", 1)[1]["rung"] for _ in range(6)]
-c.eq(rungs, [4, 4, 4, 4, 3, 3], "down after 5 min over (timer restarts after the move)")
+c.eq(rungs, [4, 4, 4, 4, 4, 3], "down once over for 5 min (first seen at tick 1)")
 # Not over enough: 250 W over -> no move
 prime(sim, 4, 1, draw=2000, allowance=1750)
 c.eq(sim.run("family", 10)[1]["rung"], 4, "250 W over: hold")
@@ -366,7 +366,9 @@ prime(sim, 5, 2, draw=100, allowance=500)
 st, a = sim.run("family", 1)
 c.eq(a["rung"], 1, "floor via rung 1 inside the gap")
 st, a = sim.run("family", 9)
-c.eq(a["rung"], 0, "then 0 once the gap passes")
+c.eq(a["rung"], 1, "rung 1 for 10 min after that move")
+st, a = sim.run("family", 1)
+c.eq((a["rung"], a["rule"]), (0, "ladder_floor"), "then 0 once the gap passes")
 # No climbing below the floor even if 'under'
 prime(sim, 0, 30, draw=0, allowance=550)
 c.eq(sim.run("family", 30)[1]["rung"], 0, "no up while allowance < floor")

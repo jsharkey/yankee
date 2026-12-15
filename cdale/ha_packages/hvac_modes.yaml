@@ -307,6 +307,8 @@ template:
             {%- elif row in ['og_occ', 'og_vac'] -%}
               {%- set rule = ('ongrid_occupied_' ~ m.mode) if row == 'og_occ' else 'vacant_heat' -%}
               {%- if m.event == 'starting' -%}{%- set rule = 'starting_mode' -%}{%- endif -%}
+              {%- set m.why = m.why ~ 'mode ' ~ m.mode ~ (' at ' ~ K.vacant_heat_setpoint_f ~ ' °F' if row == 'og_vac'
+                   else ' at T' ~ ('-' ~ K.ongrid_heat_offset_f if m.mode == 'heat' else '+' ~ K.ongrid_cool_offset_f)) -%}
               {%- for z in cfg.zones -%}
                 {%- if z.zone in ns.on -%}
                   {%- set T = ns.t[z.zone] -%}
