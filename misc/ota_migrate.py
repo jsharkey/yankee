@@ -348,20 +348,6 @@ def check_identity(name: str, ip: str, api_port: int, key: str):
     return info
 
 
-def check_mdns(name: str, ip: str) -> None:
-    try:
-        found = {a[4][0] for a in socket.getaddrinfo(f"{name}.local", None)}
-    except OSError:
-        say(f"  {name}.local doesn't resolve here (fine if mDNS isn't set up)")
-        return
-    if ip in found:
-        say(f"  {name}.local resolves to {ip}: matches")
-    elif not confirm_shady(
-        f"{name}.local resolves to {', '.join(sorted(found))}, not {ip}.", name
-    ):
-        raise Stop("stopped before changing anything")
-
-
 def run_esphome(*args: str) -> int:
     cmd = [sys.executable, "-m", "esphome", *args]
     say(f"$ {' '.join(cmd[2:])}")
@@ -401,7 +387,6 @@ def migrate(yaml_path: Path, ip: str) -> int:
     say("  " + ota.block.rstrip().replace("\n", "\n  "))
 
     step("2. Is this the right device?")
-    check_mdns(name, ip)
     before = check_identity(name, ip, api_port, key)
 
     step("3. What will its OTA accept?")
