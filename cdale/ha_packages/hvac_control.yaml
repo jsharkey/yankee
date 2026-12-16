@@ -50,6 +50,8 @@
 #     rung  0  1  2  3  4  5  6  7  8  9  10      (LADDER_RUNGS, head levels [head1, head2])
 #     head1 0  1  2  3  3  3  4  4  4  5  5
 #     head2 0  0  0  0  1  2  2  3  4  4  5
+#   All four ladder heads are 18K (weight 1.5 each), so a level is worth the same on either head and
+#   the order is about comfort, not step size. (A-frame and basement: 12K, not on a ladder.)
 #   One head switched on: its level is the rung (0-5). A head switched on or off costs one IR frame;
 #   a rung that only moves caps changes Follow Me, which is silent.
 #   budget    = (1 - share) x sensor.offgrid_spare_power; share = input_number.offgrid_hot_water_share

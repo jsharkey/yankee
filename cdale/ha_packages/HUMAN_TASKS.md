@@ -121,9 +121,6 @@ units or sign), or give the right one.
       `ladder_cool_caps_c` until each level is a distinct, rising step, and size
       `ladder_up_margin_w` to about one step. Watch for a level-1 head that asks for nothing (the
       compressor stops).
-- [ ] **Confirm each indoor head's size** (9K / 12K / 18K / 24K, on its label) for both outdoor units.
-      The outdoor unit weights each head's request by its size (9K 1.0, 12K 1.2, 18K 1.5, 24K 2.5),
-      so a bigger head moves more watts per level; the rung order may want the bigger head second.
 - [ ] A deliberate off-grid day: the solar window, the spare-solar estimate, the share and the cloud
       ride-through.
 - [ ] **Room sensor check.** Put a calibrated DS18B20 right next to the Zigbee room sensors that feed
