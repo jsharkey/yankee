@@ -329,6 +329,19 @@ void YankeeMideaIR::request_follow_me_() {
   }
 }
 
+void YankeeMideaIR::set_demand_cap(float cap_c) {
+  const bool same = (std::isnan(cap_c) && std::isnan(this->demand_cap_)) || cap_c == this->demand_cap_;
+  if (same)
+    return;
+  if (std::isnan(cap_c)) {
+    ESP_LOGI(TAG, "Demand cap cleared");
+  } else {
+    ESP_LOGI(TAG, "Demand cap %+.0fC", cap_c);
+  }
+  this->demand_cap_ = cap_c;
+  this->request_follow_me_();
+}
+
 void YankeeMideaIR::send_follow_me_() {
   if (!this->follow_me_ready_()) {
     if (this->follow_me_active_) {
@@ -343,14 +356,27 @@ void YankeeMideaIR::send_follow_me_() {
   const float room = this->room_c_;
   const float offset = this->follow_me_offset();
   // FollowMeData carries whole degrees C, 0-37.
-  const int temp = static_cast<int>(esphome::clamp<long>(lroundf(room + offset), 0, 37));
+  long t = lroundf(room + offset);
+  // Demand cap: report the room no colder (HEAT) / no warmer (COOL) than the
+  // setpoint the unit holds plus the cap, so the head's capacity request
+  // stays in that band or below.
+  const float cap = this->demand_cap_;
+  bool capped = false;
+  if (!std::isnan(cap) && (this->mode == climate::CLIMATE_MODE_HEAT || this->mode == climate::CLIMATE_MODE_COOL)) {
+    const long bound = lroundf(this->transmitted_target()) + lroundf(cap);
+    if (this->mode == climate::CLIMATE_MODE_HEAT ? t < bound : t > bound) {
+      t = bound;
+      capped = true;
+    }
+  }
+  const int temp = static_cast<int>(esphome::clamp<long>(t, 0, 37));
   FollowMeData data(static_cast<uint8_t>(temp));
   this->transmit_(data);
   this->sent_follow_me_ = true;
   this->last_follow_me_ms_ = millis();
   if (!this->follow_me_active_ || temp != this->last_follow_me_temp_) {
-    ESP_LOGD(TAG, "Follow Me %dC (room %.1fC %+.1fC offset; target %.1fC, unit told %.1fC)", temp, room, offset,
-             this->target_temperature, this->transmitted_target());
+    ESP_LOGD(TAG, "Follow Me %dC (room %.1fC %+.1fC offset%s; target %.1fC, unit told %.1fC)", temp, room, offset,
+             capped ? ", demand cap" : "", this->target_temperature, this->transmitted_target());
   } else {
     ESP_LOGV(TAG, "Follow Me %dC (keepalive)", temp);
   }

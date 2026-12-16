@@ -15,6 +15,9 @@
 # temperature or a lost API, sending the last good reading (an HA reboot),
 # then stops (yankee_midea_ir.h), so the unit holds the fallback on its own
 # thermistor. When HA comes back it re-applies every area's desired state.
+# Off-grid, HA may also cap the head's demand (sensor.hvac_cap_<zone>, see the
+# demand cap in yankee_midea_ir.h); the cap only shapes Follow Me, so it goes
+# when Follow Me does.
 
 substitutions:
   vertical_vane_supported: "false"
@@ -188,3 +191,13 @@ sensor:
     # for follow_me_timeout.
     filters:
       - lambda: return (x - 32.0) * (5.0/9.0);
+  - platform: homeassistant
+    id: demand_cap_from_ha
+    # Off-grid power ladder (hvac_control.yaml): whole degrees C the head's
+    # Follow Me temperature is held above (HEAT) / below (COOL) the setpoint,
+    # which caps the capacity it asks the outdoor unit for. Unavailable (NaN,
+    # the usual state: on-grid, or the head uncapped) means no cap.
+    entity_id: sensor.hvac_cap_${ zone | replace('-', '_') }
+    internal: true
+    on_value:
+      - lambda: id(midea_climate).set_demand_cap(x);

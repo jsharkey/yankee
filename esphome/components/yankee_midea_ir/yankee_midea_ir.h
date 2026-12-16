@@ -19,6 +19,17 @@
 // (5 min: an HA reboot rides through). The unit then falls back to its own
 // thermistor and holds the setpoint it was actually sent.
 //
+// Also different: a demand cap (set_demand_cap), for power control. The unit
+// is multi-zone: each head asks the outdoor unit for capacity from its own
+// T1 - Ts (Follow Me temperature minus setpoint) in 1C bands, and the outdoor
+// unit sums the heads' requests into a compressor frequency. A cap of c holds
+// the Follow Me temperature at no less than Ts + c in HEAT (no more than
+// Ts + c in COOL), so the head never asks for more than that band's capacity,
+// while a room already past the bound is reported as it really is (the unit's
+// own regulation near the setpoint is untouched). NaN (the default, and what
+// an unavailable HA sensor gives): no cap. Only HEAT and COOL are capped, and
+// only while Follow Me is being sent.
+//
 // Also different: optional vane selects (vertical_vane_supported /
 // horizontal_vane_supported), for units whose remote sends standalone Coolix
 // vane commands (B9 F5 xx). These move only the vanes, without resending
@@ -94,6 +105,9 @@ class YankeeMideaIR final : public climate_ir::ClimateIR {
   void set_follow_me_min_interval(uint32_t ms) { this->follow_me_min_interval_ = ms; }
   void set_follow_me_timeout(uint32_t ms) { this->follow_me_timeout_ = ms; }
   void set_follow_me_ride_through(uint32_t ms) { this->follow_me_ride_through_ = ms; }
+  /// Demand cap (C, relative to the setpoint the unit is sent); NaN for none.
+  void set_demand_cap(float cap_c);
+  float demand_cap() const { return this->demand_cap_; }
 
   void set_vertical_vane(VaneSelect *vane) {
     this->vertical_vane_ = vane;
@@ -152,6 +166,7 @@ class YankeeMideaIR final : public climate_ir::ClimateIR {
   uint32_t last_room_ms_{0};      // when it arrived
   uint32_t last_healthy_ms_{0};   // last time the sensor had a value with HA connected
   bool riding_through_{false};    // for logging
+  float demand_cap_{NAN};         // C above (HEAT) / below (COOL) the setpoint; NaN: none
   bool sent_follow_me_{false};
   bool follow_me_active_{false};  // for logging when Follow Me starts/stops
   uint32_t last_follow_me_ms_{0};

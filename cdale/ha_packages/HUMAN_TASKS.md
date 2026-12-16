@@ -89,6 +89,10 @@ units or sign), or give the right one.
       fallback handles it), and Wi-Fi reboots after 60 min instead of 15, so the 15-min fallback can run.
 - [ ] Once nothing else uses it, retire the panels' old `input_boolean.electrical_grid_online` mirror:
       the CYDs now read `binary_sensor.offgrid_active`.
+- [ ] The IR nodes now take a demand cap from `sensor.hvac_cap_<zone>` (the off-grid ladder). Check
+      on one node: the sensor is unknown on-grid (the node logs nothing); set off-grid in the ladder,
+      the node logs `Demand cap +3C` and its Follow Me lines say `demand cap` while the room is
+      colder than the bound.
 - [ ] Flash the well node (`cdale/well.yaml`): it now keeps the pump as it is when HA is lost.
 - [ ] Check a CYD's offline page: stop HA (or unplug the panel's network) for 5 min; it should show
       the offline text bouncing, and return to the right page when HA is back.
@@ -108,6 +112,18 @@ units or sign), or give the right one.
 
 - [ ] The throttle experiment (private notes): tunes the spare-solar estimate (`offgrid_core.yaml`).
 - [ ] The heat-pump step-response experiment (private notes): tunes the ladders (`hvac_control.yaml`).
+      **Now also the ladder step test:** on a cold sunny day (or on-grid, with the area forced into
+      the ladder), hold each rung for 20 min and log the outdoor unit's watts, the outdoor temperature
+      and the caps (and, for the bedroom heads, the XYE coil and room readings). One head alone
+      (its levels 1-5) and then both. That maps each head level to watts
+      and checks the guess behind the caps: the unit's band edges are whole degrees and so are the
+      caps, so a cap can land on either side of an edge. Adjust `ladder_heat_caps_c` /
+      `ladder_cool_caps_c` until each level is a distinct, rising step, and size
+      `ladder_up_margin_w` to about one step. Watch for a level-1 head that asks for nothing (the
+      compressor stops).
+- [ ] **Confirm each indoor head's size** (9K / 12K / 18K / 24K, on its label) for both outdoor units.
+      The outdoor unit weights each head's request by its size (9K 1.0, 12K 1.2, 18K 1.5, 24K 2.5),
+      so a bigger head moves more watts per level; the rung order may want the bigger head second.
 - [ ] A deliberate off-grid day: the solar window, the spare-solar estimate, the share and the cloud
       ride-through.
 - [ ] **Room sensor check.** Put a calibrated DS18B20 right next to the Zigbee room sensors that feed

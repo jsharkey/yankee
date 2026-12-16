@@ -33,12 +33,25 @@
 #
 # OFF-GRID (the house areas; A-frame and basement off)
 #   Units run only while binary_sensor.offgrid_solar_window is on; window closed -> off, mode kept.
-#   Inside the window each outdoor unit (family, bedrooms) follows the spare-power budget on a ladder
-#   (S = 72 °F HEAT / 71 °F COOL; in COOL the offsets are + instead of -):
-#     rung  0    1      2      3   4      5      6
-#     head1 off  S-4    S-2    S   S      S      S
-#     head2 off  off    off    off S-4    S-2    S
-#   A switched-off head is skipped (a 3-rung ladder, 0-3).
+#   Inside the window each outdoor unit (family, bedrooms) follows the spare-power budget on a ladder.
+#   Every running head holds S (72 °F HEAT / 71 °F COOL); the rung sets how much each head may ask for.
+#   Why (the units are multi-zone, ACIQ-27Z-HH-M3B): each head asks the outdoor unit for capacity
+#   from its own T1 - Ts (Follow Me minus setpoint) in 1 °C bands, N = 0 / 0.5 / 1 / 1.5 / 2 / 3,
+#   weighted by head size; the outdoor unit turns the sum into a compressor frequency (then caps it
+#   for outdoor temperature, current, discharge temperature, defrost). A head below its setpoint asks
+#   for N = 3 however far the setpoint is lowered, so setpoint offsets barely limit power. Instead the
+#   IR node holds the head's Follow Me at no less than Ts + cap in HEAT (no more than Ts + cap in
+#   COOL; sensor.hvac_cap_<zone>, yankee_midea_ir.h), which keeps the head in that band or lower,
+#   while a room already past the bound reports as it is (the unit's own regulation near S stays).
+#   Head levels: 0 off; 1-4 capped at LADDER_HEAT_CAPS_C (3, 2, 1, 0 °C) / LADDER_COOL_CAPS_C
+#   (0, 1, 2, 3 °C), roughly N 0.5 / 1 / 1.5-2 / 2-3; 5 uncapped (plain thermostat at S).
+#   The band edges are whole degrees and the caps land on them, so the watts per level are to be
+#   measured (HUMAN_TASKS.md, the ladder step test) and the caps retuned.
+#     rung  0  1  2  3  4  5  6  7  8  9  10      (LADDER_RUNGS, head levels [head1, head2])
+#     head1 0  1  2  3  3  3  4  4  4  5  5
+#     head2 0  0  0  0  1  2  2  3  4  4  5
+#   One head switched on: its level is the rung (0-5). A head switched on or off costs one IR frame;
+#   a rung that only moves caps changes Follow Me, which is silent.
 #   budget    = (1 - share) x sensor.offgrid_spare_power; share = input_number.offgrid_hot_water_share
 #               while occupied, 0 while vacant. The element's live draw is never subtracted.
 #   allowance = budget - the other outdoor unit's measured draw.
@@ -112,8 +125,10 @@ template:
             offgrid_cool_setpoint_f: 71     # off-grid COOL (pre-cool)
             switch_hold_min: 30             # opposite trigger held this long ...
             switch_gap_min: 120             # ... and this long since the last switch
-            ladder_offset_1_f: 4            # rung 1/4: S -/+ 4
-            ladder_offset_2_f: 2            # rung 2/5: S -/+ 2
+            # head levels per rung, [first head, second head]: 0 off, 1-4 capped, 5 uncapped
+            ladder_rungs: [[0, 0], [1, 0], [2, 0], [3, 0], [3, 1], [3, 2], [4, 2], [4, 3], [4, 4], [5, 4], [5, 5]]
+            ladder_heat_caps_c: [3, 2, 1, 0]   # levels 1-4 in HEAT: Follow Me >= Ts + cap (°C)
+            ladder_cool_caps_c: [0, 1, 2, 3]   # levels 1-4 in COOL: Follow Me <= Ts + cap (°C)
             ladder_up_margin_w: 700         # up: this far under the allowance ...
             ladder_up_hold_min: 10          # ... for this long
             ladder_gap_min: 10              # min time between a ladder's moves (and before rung 0)
@@ -318,7 +333,7 @@ template:
                   {%- set T = ns.t[z.zone] -%}
                   {%- set sp = K.vacant_heat_setpoint_f if row == 'og_vac'
                        else (T - K.ongrid_heat_offset_f) if m.mode == 'heat' else (T + K.ongrid_cool_offset_f) -%}
-                  {%- set L.zones = dict(L.zones, **{z.zone: {'hvac_mode': m.mode, 'setpoint': sp | round(1), 'rule': rule}}) -%}
+                  {%- set L.zones = dict(L.zones, **{z.zone: {'hvac_mode': m.mode, 'setpoint': sp | round(1), 'cap': none, 'rule': rule}}) -%}
                 {%- endif -%}
               {%- endfor -%}
             {%- elif not window -%}
@@ -329,7 +344,9 @@ template:
               {%- set rule = ('offgrid_window_' ~ m.mode) if row == 'off_occ' else 'offgrid_vacant_heat' -%}
               {%- if m.event == 'starting' -%}{%- set rule = 'starting_mode' -%}{%- endif -%}
               {%- set L.active = true -%}
-              {%- set nmax = 3 * (ns.on | length) -%}
+              {%- set heads = ns.on | length -%}
+              {%- set caps = K.ladder_heat_caps_c if m.mode == 'heat' else K.ladder_cool_caps_c -%}
+              {%- set nmax = 0 if heads == 0 else (caps | length + 1) if heads == 1 else (K.ladder_rungs | length - 1) -%}
               {%- if p_ladder -%}
                 {%- set L.rung = [p_rung, nmax] | min -%}
                 {%- set L.last_move = p_last_move -%}
@@ -381,17 +398,16 @@ template:
                 {%- set L.over = none -%}
               {%- endif -%}
               {%- set S = K.offgrid_heat_setpoint_f if m.mode == 'heat' else K.offgrid_cool_setpoint_f -%}
-              {%- set sign = -1 if m.mode == 'heat' else 1 -%}
               {%- set h = namespace(i=0) -%}
               {%- for z in cfg.zones -%}
                 {%- if z.zone in ns.on -%}
-                  {%- set lvl = [[L.rung - 3 * h.i, 0] | max, 3] | min -%}
+                  {%- set lvl = L.rung if heads == 1 else K.ladder_rungs[L.rung][h.i] if h.i < 2 else 0 -%}
                   {%- set h.i = h.i + 1 -%}
                   {%- if lvl == 0 -%}
-                    {%- set L.zones = dict(L.zones, **{z.zone: {'hvac_mode': 'off', 'setpoint': none, 'rule': rule}}) -%}
+                    {%- set L.zones = dict(L.zones, **{z.zone: {'hvac_mode': 'off', 'setpoint': none, 'cap': none, 'rule': rule}}) -%}
                   {%- else -%}
-                    {%- set sp = S + sign * (K.ladder_offset_1_f if lvl == 1 else K.ladder_offset_2_f if lvl == 2 else 0) -%}
-                    {%- set L.zones = dict(L.zones, **{z.zone: {'hvac_mode': m.mode, 'setpoint': sp, 'rule': rule}}) -%}
+                    {%- set cap = caps[lvl - 1] if lvl <= caps | length else none -%}
+                    {%- set L.zones = dict(L.zones, **{z.zone: {'hvac_mode': m.mode, 'setpoint': S, 'cap': cap, 'rule': rule}}) -%}
                   {%- endif -%}
                 {%- endif -%}
               {%- endfor -%}
@@ -405,7 +421,7 @@ template:
               {%- for z in cfg.zones -%}
                 {%- if z.zone not in L.zones -%}
                   {%- set zr = 'zone_off' if z.zone not in ns.on else rule -%}
-                  {%- set L.zones = dict(L.zones, **{z.zone: {'hvac_mode': 'off', 'setpoint': none, 'rule': zr}}) -%}
+                  {%- set L.zones = dict(L.zones, **{z.zone: {'hvac_mode': 'off', 'setpoint': none, 'cap': none, 'rule': zr}}) -%}
                 {%- endif -%}
               {%- endfor -%}
             {%- endif -%}
@@ -516,6 +532,45 @@ template:
         state: *desired_state
         attributes: *desired_attrs
 
+  # ---------------------------------------------------------------- demand caps, for the IR nodes
+  # sensor.hvac_cap_<zone> (the node's zone name, as sensor.temp_<zone>): the running head's cap from
+  # its area's `zones`, in whole °C relative to the setpoint the unit is sent (midea-ir.yaml reads
+  # it). Unknown when the head has no cap (on-grid, uncapped, or off): the node reads that as NaN
+  # and sends Follow Me as the room really is.
+  - sensor:
+      - name: "hvac_cap_up_loft"
+        unique_id: hvac_cap_up_loft
+        icon: mdi:speedometer-medium
+        state: &cap_state >-
+          {%- set M = {'up_loft': ['family', 'upstairs_loft'], 'down_kitchen': ['family', 'downstairs_kitchen'],
+                        'up_beds': ['bedrooms', 'upstairs_bedrooms'], 'down_beds': ['bedrooms', 'downstairs_bedrooms'],
+                        'aframe': ['a_frame', 'a_frame'], 'bsmt': ['basement', 'basement']} -%}
+          {%- set m = M[this.entity_id | replace('sensor.hvac_cap_', '')] -%}
+          {%- set zs = state_attr('sensor.hvac_' ~ m[0] ~ '_desired', 'zones') -%}
+          {%- set z = zs[m[1]] if (zs is mapping and m[1] in zs) else none -%}
+          {%- set cap = z.cap if (z is mapping and z.hvac_mode in ['heat', 'cool']) else none -%}
+          {{ cap if cap is number else none }}
+      - name: "hvac_cap_down_kitchen"
+        unique_id: hvac_cap_down_kitchen
+        icon: mdi:speedometer-medium
+        state: *cap_state
+      - name: "hvac_cap_up_beds"
+        unique_id: hvac_cap_up_beds
+        icon: mdi:speedometer-medium
+        state: *cap_state
+      - name: "hvac_cap_down_beds"
+        unique_id: hvac_cap_down_beds
+        icon: mdi:speedometer-medium
+        state: *cap_state
+      - name: "hvac_cap_aframe"
+        unique_id: hvac_cap_aframe
+        icon: mdi:speedometer-medium
+        state: *cap_state
+      - name: "hvac_cap_bsmt"
+        unique_id: hvac_cap_bsmt
+        icon: mdi:speedometer-medium
+        state: *cap_state
+
 script:
   hvac_apply_zone:
     alias: "HVAC: apply one zone's desired mode and setpoint"
@@ -526,6 +581,7 @@ script:
       area: {description: "family, bedrooms, a_frame, basement", required: true}
       zone: {description: "upstairs_loft, ...", required: true}
       reason: {description: "change (desired state changed) or reassert (node reconnected)", required: true}
+      prev_cap: {description: "the zone's cap before this change (logged when only the cap moved)", required: false}
     variables:
       sensor_id: "{{ 'sensor.hvac_' ~ area ~ '_desired' }}"
       ent: "{{ 'climate.' ~ zone ~ '_heat_pump_ir' }}"
@@ -537,47 +593,56 @@ script:
         {{ zs[zone] if (zs is mapping and zone in zs) else none }}
       want_mode: "{{ des.hvac_mode if des is mapping else none }}"
       want_sp: "{{ des.setpoint if des is mapping else none }}"
+      want_cap: "{{ des.cap if (des is mapping and des.cap is number) else none }}"
+      old_cap: "{{ prev_cap if prev_cap is number else none }}"
       cur_mode: "{{ states(ent) }}"
       cur_sp: "{{ state_attr(ent, 'temperature') }}"
       mode_differs: "{{ want_mode is not none and want_mode != cur_mode }}"
       sp_differs: >-
         {{ want_mode not in [none, 'off'] and is_number(want_sp)
            and (not is_number(cur_sp) or (cur_sp | float - want_sp | float) | abs >= tol | float) }}
+      cap_differs: "{{ reason == 'change' and want_cap != old_cap }}"
       rule: >-
         {{ 'reassert' if reason == 'reassert' else (des.rule if des is mapping and des.rule else state_attr(sensor_id, 'rule')) }}
     sequence:
       - condition: template
-        value_template: "{{ des is mapping and has_value(ent) and (mode_differs or sp_differs) }}"
+        value_template: "{{ des is mapping and has_value(ent) and (mode_differs or sp_differs or cap_differs) }}"
+      # A cap alone needs nothing sent from here: sensor.hvac_cap_<zone> carries it to the node.
       - if:
           - condition: template
-            value_template: "{{ want_mode == 'off' }}"
+            value_template: "{{ mode_differs or sp_differs }}"
         then:
-          - action: climate.set_hvac_mode
-            target:
-              entity_id: "{{ ent }}"
-            data:
-              hvac_mode: "off"
-        else:
-          # One call with both, so ESPHome sends one IR frame (one beep).
-          - action: climate.set_temperature
-            target:
-              entity_id: "{{ ent }}"
-            data:
-              hvac_mode: "{{ want_mode }}"
-              temperature: "{{ want_sp | float }}"
+          - if:
+              - condition: template
+                value_template: "{{ want_mode == 'off' }}"
+            then:
+              - action: climate.set_hvac_mode
+                target:
+                  entity_id: "{{ ent }}"
+                data:
+                  hvac_mode: "off"
+            else:
+              # One call with both, so ESPHome sends one IR frame (one beep).
+              - action: climate.set_temperature
+                target:
+                  entity_id: "{{ ent }}"
+                data:
+                  hvac_mode: "{{ want_mode }}"
+                  temperature: "{{ want_sp | float }}"
       - action: script.cdale_log
         data:
           controller: hvac
           rule: "{{ rule }}"
-          action: "{{ 'set_mode' if mode_differs else 'set_setpoint' }}"
+          action: "{{ 'set_mode' if mode_differs else 'set_setpoint' if sp_differs else 'set_cap' }}"
           area: "{{ area }}"
           zone: "{{ zone }}"
-          from: "{{ cur_mode }}{{ (' ' ~ cur_sp) if is_number(cur_sp) else '' }}"
-          to: "{{ want_mode }}{{ (' ' ~ want_sp) if is_number(want_sp) else '' }}"
+          from: "{{ cur_mode }}{{ (' ' ~ cur_sp) if is_number(cur_sp) else '' }}{{ (' cap ' ~ old_cap) if cap_differs and old_cap is number else '' }}"
+          to: "{{ want_mode }}{{ (' ' ~ want_sp) if is_number(want_sp) else '' }}{{ (' cap ' ~ want_cap) if want_cap is number else '' }}"
           why: >-
             {{ ('node reconnected in ' ~ cur_mode ~ '; re-applying. ' if reason == 'reassert' else '') ~ (state_attr(sensor_id, 'why') or '') }}
           extra:
             setpoint: "{{ want_sp }}"
+            cap: "{{ want_cap }}"
             rung: "{{ state_attr(sensor_id, 'rung') }}"
             draw: "{{ state_attr(sensor_id, 'draw') }}"
             allowance: "{{ state_attr(sensor_id, 'allowance') }}"
@@ -614,6 +679,10 @@ automation:
                 area: "{{ trigger.id }}"
                 zone: "{{ repeat.item }}"
                 reason: change
+                prev_cap: >-
+                  {%- set pz = trigger.from_state.attributes.zones if (trigger.from_state and trigger.from_state.attributes.zones is mapping) else {} -%}
+                  {%- set p = pz[repeat.item] if repeat.item in pz else none -%}
+                  {{ p.cap if (p is mapping and p.cap is number) else none }}
 
   - id: hvac_reassert
     alias: "HVAC: re-apply a zone when its IR node reconnects"

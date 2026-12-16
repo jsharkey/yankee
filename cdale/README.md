@@ -116,9 +116,20 @@ otherwise be wasted:
   to its share, with no more than about 6 toggles an hour.
 - **The heat pumps** get the rest, `(1 − share) × budget`, never minus the element's live draw. That
   would stop and restart the compressors every time the element switched.
-  - **They follow the budget through a ladder per outdoor unit:** rung 0 is both heads off; then the
-    first head comes on 4 °F, then 2 °F, short of the setpoint S, then reaches S; then the second head
-    does the same. One rung at a time, alternating between the two units every 5 min.
+  - **They follow the budget through a ladder per outdoor unit.** The units are multi-zone: each
+    head asks the outdoor unit for capacity from its own room-minus-setpoint, in 1 °C bands, and the
+    outdoor unit sums the heads' requests into a compressor speed. A head below its setpoint asks for
+    full capacity however far the setpoint is lowered, so the ladder doesn't move setpoints. Every
+    running head holds S (72 °F heat, 71 °F cool), and the rung sets a **demand cap** per head
+    (`sensor.hvac_cap_<zone>`). The IR node then reports the room in Follow Me as no colder than
+    the setpoint plus the cap (heat), or no warmer (cool), which holds the head's request to that band.
+    A room already past the cap is reported as it is, so the unit still regulates near S.
+    - Head levels: 0 off; 1-4 capped at +3, +2, +1, 0 °C in heat (0, 1, 2, 3 in cool); 5 uncapped.
+    - The 11 rungs raise one head one level at a time: the first head to level 3, then both heads
+      alternately, up to both uncapped (`ladder_rungs` in the tunables). With one head switched on,
+      its level is the rung.
+    - Only turning a head on or off sends an IR command (a beep); moving a cap changes Follow Me,
+      which is silent. One rung at a time, alternating between the two units every 5 min.
   - **Moving:** up after 10 min at least 700 W under the allowance, down after 5 min at least 300 W
     over (at once if more than 1.5 kW over), and rung 0 if the allowance is under 0.6 kW.
   - **Head order:** the kitchen before the loft, and the downstairs bedrooms before the upstairs.

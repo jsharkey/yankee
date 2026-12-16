@@ -94,14 +94,15 @@ blk, ent = B["hvac_tunables"]
 tun = World().value(ent["attributes"]["tunables"], variables={"k": blk["action"][0]["variables"]["k"]})
 c.eq(tun["ladder_up_margin_w"], 700, "tunables dict")
 c.eq(tun["switch_gap_min"], 120, "tunables gap")
-c.eq(len(tun), 23, "tunables count")
+c.eq(len(tun), 24, "tunables count")
+c.eq(tun["ladder_rungs"][4], [3, 1], "rung table is data")
 
 # ---------------------------------------------------------------- on-grid occupied
 sim = Sim(temp=67.0)  # mean room-T = -3 < -2 -> heat
 st, a = sim.tick("family", "start")
 c.eq(st, "heat", "og occ cold -> heat")
 c.eq(a["rule"], "ongrid_occupied_heat", "rule")
-c.eq(a["zones"]["upstairs_loft"], {"hvac_mode": "heat", "setpoint": 68.0, "rule": "ongrid_occupied_heat"}, "loft T-2")
+c.eq(a["zones"]["upstairs_loft"], {"hvac_mode": "heat", "setpoint": 68.0, "cap": None, "rule": "ongrid_occupied_heat"}, "loft T-2")
 c.eq(a["since"], sim.w.now.isoformat(), "since = start")
 c.eq(a["rung"], 0, "rung 0 on-grid")
 # per-zone T
@@ -150,7 +151,7 @@ sim.w.set(ROOMS["upstairs_loft"], "60")  # would drag the mean below the trigger
 sim.w.set("input_boolean.hvac_power_upstairs_loft", "off")
 sim.w.set("binary_sensor.heat_pump_heating_mode", "off")  # outdoors warmer -> starting cool
 st, a = sim.tick("family", "start")
-c.eq(a["zones"]["upstairs_loft"], {"hvac_mode": "off", "setpoint": None, "rule": "zone_off"}, "zone off")
+c.eq(a["zones"]["upstairs_loft"], {"hvac_mode": "off", "setpoint": None, "cap": None, "rule": "zone_off"}, "zone off")
 c.near(a["mean"], -1.0, 0.01, "mean excludes the off zone")
 c.eq(a["mode"], "cool", "starting mode from heating_mode off -> cool")
 c.eq(a["rule"], "starting_mode", "starting_mode rule")
@@ -295,7 +296,7 @@ for a1, a2 in zip(moves, moves[1:]):
     c.true(a2[0] - a1[0] >= 10, "10 min between moves")
 c.eq(moves[0][1], 1, "first rung 1")
 
-# Rung -> zone setpoints (heat, S=72): kitchen is the first head
+# Rung -> zone (mode, setpoint, cap) (heat, S=72): kitchen is the first head
 def at_rung(sim, area, r, on=None):
     eid = f"sensor.hvac_{area}_desired"
     sim.w.a[(eid, "rung")] = r
@@ -307,37 +308,47 @@ def at_rung(sim, area, r, on=None):
     sim.w.set(theirs, "0")
     sim.w.set("sensor.offgrid_spare_power", str(1500 / 0.7))  # allowance 1500: inside the band
     st, a = sim.tick(area)
-    return a["rung"], {z: (v["hvac_mode"], v["setpoint"]) for z, v in a["zones"].items()}
+    return a["rung"], {z: (v["hvac_mode"], v["setpoint"], v["cap"]) for z, v in a["zones"].items()}
 
-table = {
-    0: (("off", None), ("off", None)), 1: (("heat", 68), ("off", None)), 2: (("heat", 70), ("off", None)),
-    3: (("heat", 72), ("off", None)), 4: (("heat", 72), ("heat", 68)), 5: (("heat", 72), ("heat", 70)),
-    6: (("heat", 72), ("heat", 72)),
-}
-for r, (k_, l_) in table.items():
+
+def lvl(mode, S, caps, n):
+    return ("off", None, None) if n == 0 else (mode, S, caps[n - 1] if n <= len(caps) else None)
+
+
+RUNGS = tun["ladder_rungs"]
+c.eq(len(RUNGS), 11, "11 rungs, 0-10")
+c.eq(RUNGS[0], [0, 0], "rung 0 all off")
+c.eq(RUNGS[-1], [5, 5], "top rung both uncapped")
+for r0, r1 in zip(RUNGS, RUNGS[1:]):
+    c.eq(sum(r1) - sum(r0), 1, f"one head moves one level per rung: {r0} -> {r1}")
+for r, (k_, l_) in enumerate(RUNGS):
     rr, zs = at_rung(sim, "family", r)
     c.eq(rr, r, f"rung {r} held")
-    c.eq(zs["downstairs_kitchen"], k_, f"rung {r} kitchen")
-    c.eq(zs["upstairs_loft"], l_, f"rung {r} loft")
-
-# Kitchen switched off: the loft becomes the only head, 3-rung ladder, clamp
-sim.w.set("input_boolean.hvac_power_downstairs_kitchen", "off")
-rr, zs = at_rung(sim, "family", 6)
-c.eq(rr, 3, "clamped to 3 with one head")
-c.eq(zs["upstairs_loft"], ("heat", 72), "loft at S")
-c.eq(zs["downstairs_kitchen"], ("off", None), "kitchen off")
+    c.eq(zs["downstairs_kitchen"], lvl("heat", 72, [3, 2, 1, 0], k_), f"rung {r} kitchen")
+    c.eq(zs["upstairs_loft"], lvl("heat", 72, [3, 2, 1, 0], l_), f"rung {r} loft")
 rr, zs = at_rung(sim, "family", 1)
-c.eq(zs["upstairs_loft"], ("heat", 68), "loft is the first head now")
+c.eq(zs["downstairs_kitchen"], ("heat", 72, 3), "rung 1: kitchen at S, capped Ts+3")
+
+# Kitchen switched off: the loft becomes the only head, its level is the rung (0-5), clamp
+sim.w.set("input_boolean.hvac_power_downstairs_kitchen", "off")
+rr, zs = at_rung(sim, "family", 10)
+c.eq(rr, 5, "clamped to 5 with one head")
+c.eq(zs["upstairs_loft"], ("heat", 72, None), "loft uncapped at S")
+c.eq(zs["downstairs_kitchen"], ("off", None, None), "kitchen off")
+rr, zs = at_rung(sim, "family", 1)
+c.eq(zs["upstairs_loft"], ("heat", 72, 3), "loft is the first head now")
+rr, zs = at_rung(sim, "family", 4)
+c.eq(zs["upstairs_loft"], ("heat", 72, 0), "single head level 4: cap 0")
 sim.w.set("input_boolean.hvac_power_downstairs_kitchen", "on")
 
-# Cool offsets are +: S=71
+# Cool caps are the cool list: S=71
 sim2 = Sim(offgrid=True, window=True, temp=75.0)
 sim2.tick("bedrooms", "start")
 rr, zs = at_rung(sim2, "bedrooms", 4)
-c.eq(zs["downstairs_bedrooms"], ("cool", 71), "cool rung 4 first head S")
-c.eq(zs["upstairs_bedrooms"], ("cool", 75), "cool rung 4 second head S+4")
-rr, zs = at_rung(sim2, "bedrooms", 2)
-c.eq(zs["downstairs_bedrooms"], ("cool", 73), "cool rung 2 S+2")
+c.eq(zs["downstairs_bedrooms"], ("cool", 71, 2), "cool rung 4 first head level 3: cap 2")
+c.eq(zs["upstairs_bedrooms"], ("cool", 71, 0), "cool rung 4 second head level 1: cap 0")
+rr, zs = at_rung(sim2, "bedrooms", 10)
+c.eq(zs["downstairs_bedrooms"], ("cool", 71, None), "cool top rung uncapped")
 
 
 def prime(sim, rung, last_move_ago, draw, allowance, other=0, area="family"):
@@ -417,7 +428,7 @@ c.eq(a["allowance"], 2000, "vacant: share 0")
 c.eq(a["mode"], "heat", "off-grid vacant heat")
 c.eq(a["rule"], "offgrid_vacant_heat", "offgrid vacant rule")
 rr, zs = at_rung(sim3, "family", 3)
-c.eq(zs["downstairs_kitchen"], ("heat", 72), "off-grid vacant S=72")
+c.eq(zs["downstairs_kitchen"], ("heat", 72, 1), "off-grid vacant S=72, level 3 cap 1")
 # Window closes -> rung 0 and off, mode remembered; reopening starts at 0
 sim.w.set("binary_sensor.offgrid_solar_window", "off")
 prime(sim, 5, 30, draw=1000, allowance=3000)
@@ -438,8 +449,8 @@ c.eq(a["row"], "og_occ", "on-grid occupied row")
 scr = pkg.script("hvac_apply_zone")
 
 
-def apply_vars(w, area, zone, reason="change"):
-    v = {"area": area, "zone": zone, "reason": reason}
+def apply_vars(w, area, zone, reason="change", prev_cap=None):
+    v = {"area": area, "zone": zone, "reason": reason, "prev_cap": prev_cap}
     for name, tpl in scr["variables"].items():
         v[name] = w.value(tpl, variables=v)
     return v
@@ -467,6 +478,44 @@ c.eq((v["mode_differs"], v["sp_differs"], v["rule"]), (False, False, "zone_off")
 w.set("climate.downstairs_kitchen_heat_pump_ir", "cool")
 v = apply_vars(w, "family", "downstairs_kitchen")
 c.eq((v["mode_differs"], v["sp_differs"]), (True, False), "send off only")
+c.eq(v["cap_differs"], False, "no cap, none before: no cap change")
+# A cap move alone: logged as set_cap, nothing sent to the climate
+w.a[("sensor.hvac_family_desired", "zones")]["upstairs_loft"]["cap"] = 2
+w.set("climate.upstairs_loft_heat_pump_ir", "heat", temperature=68.0)
+v = apply_vars(w, "family", "upstairs_loft", prev_cap=3)
+c.eq((v["mode_differs"], v["sp_differs"], v["cap_differs"]), (False, False, True), "cap 3 -> 2 only")
+v = apply_vars(w, "family", "upstairs_loft", prev_cap=2)
+c.eq(v["cap_differs"], False, "same cap: nothing")
+v = apply_vars(w, "family", "upstairs_loft", "reassert", prev_cap=None)
+c.eq(v["cap_differs"], False, "reassert never logs a cap change")
+seq = scr["sequence"]
+c.true("cap_differs" in seq[0]["value_template"], "the gate includes cap changes")
+c.eq(seq[1]["if"][0]["value_template"], "{{ mode_differs or sp_differs }}", "the climate is touched only for mode/setpoint")
+
+# ---------------------------------------------------------------- the demand-cap sensors
+caps = {}
+for block in pkg.doc["template"]:
+    for e in block.get("sensor", []):
+        if e["unique_id"].startswith("hvac_cap_"):
+            caps[e["unique_id"]] = e
+c.eq(sorted(caps), sorted("hvac_cap_" + z for z in ["up_loft", "down_kitchen", "up_beds", "down_beds", "aframe", "bsmt"]),
+     "one cap sensor per IR node, named like sensor.temp_<zone>")
+cw = World()
+cw.set("sensor.hvac_family_desired", "heat")
+cw.a[("sensor.hvac_family_desired", "zones")] = {
+    "downstairs_kitchen": {"hvac_mode": "heat", "setpoint": 72, "cap": 1, "rule": "ladder_up"},
+    "upstairs_loft": {"hvac_mode": "heat", "setpoint": 72, "cap": None, "rule": "ladder_up"}}
+cw.set("sensor.hvac_bedrooms_desired", "off")
+cw.a[("sensor.hvac_bedrooms_desired", "zones")] = {
+    "downstairs_bedrooms": {"hvac_mode": "off", "setpoint": None, "cap": 2, "rule": "x"},
+    "upstairs_bedrooms": {"hvac_mode": "cool", "setpoint": 71, "cap": 0, "rule": "x"}}
+cw.set("sensor.hvac_a_frame_desired", "heat")
+cw.a[("sensor.hvac_a_frame_desired", "zones")] = {"a_frame": {"hvac_mode": "heat", "setpoint": 68, "rule": "old"}}
+want = {"down_kitchen": 1, "up_loft": None, "down_beds": None, "up_beds": 0, "aframe": None, "bsmt": None}
+for z, exp in want.items():
+    e = caps["hvac_cap_" + z]
+    got = native(cw.render(e["state"], variables={"this": {"entity_id": "sensor.hvac_cap_" + z}}))
+    c.eq(got, exp, f"cap sensor {z}")
 
 # No time_pattern triggers in any automation (context parent_id rule)
 for aut in pkg.doc["automation"]:
