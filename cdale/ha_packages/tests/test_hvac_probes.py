@@ -192,4 +192,19 @@ TR = {t["id"]: t for t in auto["triggers"]}
 c.eq((TR["dropped"].get("for"), TR["all_lost"].get("for")), ("00:02:00", "00:10:00"), "log debounce")
 c.eq(run("all_lost", S("unknown"), S("unavailable")), None, "startup unknown ignored")
 c.true("notify.pushover" in str(auto["actions"][1]["choose"][0]["sequence"]), "all lost sends Pushover")
+# the 2-h repeat while a zone has no good probe
+from harness import repeat_hours  # noqa: E402
+rp = pkg.automation("hvac_probes_lost_repeat")
+due = rp["actions"][0]["variables"]["due"]
+start = dt.datetime(2026, 12, 17, 3, 0, 0, tzinfo=dt.timezone.utc)
+for z in ("up_loft", "down_kitchen", "up_beds", "down_beds", "aframe", "bsmt"):
+    c.eq([round(h) for h in repeat_hours(due, "sensor.temp_" + z, "unavailable", start)], [2, 4, 6, 8], f"{z} repeats")
+    c.eq(repeat_hours(due, "sensor.temp_" + z, "68.2", start), [], f"{z} no repeat with a probe")
+seq = rp["actions"][1]["repeat"]["sequence"]
+w = World({"sensor.temp_bsmt": "unavailable"}, now=start + dt.timedelta(hours=4), changed={"sensor.temp_bsmt": start})
+v = {"repeat": {"item": "sensor.temp_bsmt"}}
+v.update({k: w.value(t, variables=v) for k, t in seq[0]["variables"].items()})
+c.eq((v["zone"], v["hours"]), ("bsmt", 4), "repeat variables")
+c.true(w.render(seq[1]["data"]["message"], variables=v).startswith("Still on after 4 h. bsmt:"), "repeat message")
+c.eq(seq[2]["data"]["action"], "repeat", "repeat logged")
 c.done()

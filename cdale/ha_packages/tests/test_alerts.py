@@ -11,7 +11,8 @@ from harness import Package, World, Checker, This, native, truthy  # noqa: E402
 c = Checker("alerts")
 pkg = Package("alerts.yaml")
 TXT = open(pkg.path).read()
-NAMES = ["boiler_firing", "house_cold", "battery_low", "battery_heating", "well_running", "node_offline"]
+NAMES = ["boiler_firing", "house_cold", "battery_low", "battery_heating", "well_running", "node_offline",
+         "grid_unknown", "grid_disagree"]
 ROOMS = {"sensor.temp_up_loft": "upstairs loft", "sensor.temp_down_kitchen": "kitchen",
          "sensor.temp_up_beds": "upstairs bedrooms", "sensor.temp_down_beds": "downstairs bedrooms",
          "sensor.temp_aframe": "A-frame", "sensor.temp_bsmt": "basement"}
@@ -56,6 +57,7 @@ for a in ("alerts_notify", "alerts_cleared", "alerts_more", "alerts_grid_change"
 tun = World().value(pkg.entity("alert_tunables")["attributes"]["tunables"])
 # every `set NAME = number` in the file agrees with the tunables attribute
 consts = re.findall(r"set ([A-Z][A-Z_]+) = (\d+(?:\.\d+)?)", TXT)
+c.true("ALERT_REPEAT_MIN" in dict(consts), "repeat period is a named constant")
 c.true(len(consts) > 15, "constants found")
 for k, v in consts:
     c.eq(tun.get(k), float(v) if "." in v else int(v), f"tunable {k}")
@@ -73,7 +75,9 @@ DELAYS = {("boiler_firing", "delay_on"): "BOILER_FIRING_MIN", ("boiler_firing", 
           ("house_cold", "delay_on"): "COLD_MIN", ("house_cold", "delay_off"): "COLD_CLEAR_MIN",
           ("battery_low", "delay_on"): "SOC_LOW_MIN", ("battery_low", "delay_off"): "SOC_CLEAR_MIN",
           ("well_running", "delay_on"): "WELL_MIN", ("well_running", "delay_off"): "WELL_CLEAR_MIN",
-          ("node_offline", "delay_off"): "NODE_CLEAR_MIN"}
+          ("node_offline", "delay_off"): "NODE_CLEAR_MIN",
+          ("grid_unknown", "delay_on"): "GRID_UNKNOWN_MIN", ("grid_unknown", "delay_off"): "GRID_UNKNOWN_CLEAR_MIN",
+          ("grid_disagree", "delay_on"): "GRID_DISAGREE_MIN", ("grid_disagree", "delay_off"): "GRID_DISAGREE_CLEAR_MIN"}
 for (n, k), t in DELAYS.items():
     c.eq(minutes(ent(n)[k]), tun[t], f"{n} {k}")
 bh_block = pkg.block_of("alert_battery_heating")
@@ -223,8 +227,13 @@ c.eq(attrs(w, "node_offline")["names"], ["water heater switch", "Emporia monitor
 
 # ---------------------------------------------------------------- the automations render
 notify = pkg.automation("alerts_notify")
-nv = notify["actions"][0]["variables"]
+DUE = notify["actions"][0]["variables"]["due"]
+SEQ = notify["actions"][1]["repeat"]["sequence"]
+nv = SEQ[0]["variables"]
 c.eq(sorted(notify["triggers"][0]["entity_id"]), sorted("binary_sensor.alert_" + n for n in NAMES), "notify triggers")
+c.eq((notify["triggers"][1]["trigger"], notify["triggers"][1]["minutes"]), ("time_pattern", "/10"), "repeat tick")
+for n in NAMES:
+    c.true("binary_sensor.alert_" + n in DUE, f"{n} repeats")
 c.eq(sorted(pkg.automation("alerts_cleared")["triggers"][0]["entity_id"]), sorted(notify["triggers"][0]["entity_id"]),
      "cleared triggers")
 EX = {
@@ -235,38 +244,96 @@ EX = {
     "battery_heating": {"hp_w": 900, "element_w": 0, "cause": "hp", "soc": 55.0},
     "well_running": {"well_w": 800, "valve": "closed"},
     "node_offline": {"names": ["A-frame heat pump", "water heater switch"]},
+    "grid_unknown": {"missing": ["the 18kPV inverter", "the Emporia grid CTs"]},
+    "grid_disagree": {"grid_hz": 0.0, "eps_w": 2400.0, "emporia_w": 1.2},
 }
 WANT = {"boiler_firing": ["135 W", "kitchen 40.2 °F", "off-grid, solar window closed"],
         "house_cold": ["kitchen 37.5 °F, A-frame 36.0 °F.", "propane"],
         "battery_low": ["22.0 %", "15 %"], "battery_heating": ["heat pumps draw 900 W", "SOC 55.0 %"],
-        "well_running": ["800 W", "valve closed"], "node_offline": ["A-frame heat pump, water heater switch"]}
+        "well_running": ["800 W", "valve closed"], "node_offline": ["A-frame heat pump, water heater switch"],
+        "grid_unknown": ["the 18kPV inverter or the Emporia grid CTs", "water heater is off"],
+        "grid_disagree": ["0.0 Hz, EPS 2400.0 W", "1.2 W on the mains", "fuse or breaker"]}
 for n, at in EX.items():
     eid = "binary_sensor.alert_" + n
     w = World({eid: "on", "binary_sensor.offgrid_active": "on", "binary_sensor.offgrid_solar_window": "off"},
               attrs={(eid, k): v for k, v in at.items()})
-    tr = {"entity_id": eid}
-    name = w.render(nv["name"], variables={"trigger": tr})
+    tr = {"entity_id": eid, "id": "alert"}
+    c.eq(w.value(DUE, variables={"trigger": tr}), [eid], "due: the alert that turned on")
+    name = w.render(nv["name"], variables={"alert": eid})
     c.eq(name, n, "name")
-    v = {"trigger": tr, "name": name}
+    v = {"trigger": tr, "alert": eid, "name": name, "again": False, "hours": 0}
     title, msg, extra = (w.render(nv[k], variables=v) for k in ("title", "message", "extra"))
     c.true(title and title != n, f"{n} title")
     for frag in WANT[n]:
         c.true(frag in msg, f"{n} message has {frag!r}: {msg!r}")
     c.true("{" not in msg and "None" not in msg, f"{n} message clean: {msg!r}")
     c.true(isinstance(native(extra), dict), f"{n} extra is a dict")
-    log = notify["actions"][2]["data"]
+    log = SEQ[2]["data"]
     c.eq(w.render(log["rule"], variables=v), "alert_" + n, "log rule")
+    c.eq(w.render(log["action"], variables=v), "alert", "log action")
     c.eq(log["controller"], "alert", "controller")
     w.render(log["to"], variables=v)
-    for out in (notify["actions"][1]["data"]["message"], log["why"]):
+    for out in (SEQ[1]["data"]["message"], log["why"]):
         one = w.render(out, variables=dict(v, message=msg))
         c.true("\n" not in one and "  " not in one, f"{n}: one line: {one!r}")
-    c.eq(notify["actions"][1]["action"], "notify.pushover", "pushover")
+    c.eq(SEQ[1]["action"], "notify.pushover", "pushover")
+    # the repeat says so
+    v2 = dict(v, again=True, hours=4, message=msg)
+    c.true(w.render(SEQ[1]["data"]["message"], variables=v2).startswith("Still on after 4 h. "), f"{n} repeat message")
+    c.true(w.render(SEQ[1]["data"]["title"], variables=v2).endswith("(still on)"), f"{n} repeat title")
+    c.eq(w.render(log["action"], variables=v2), "repeat", "repeat log action")
 w = World({"binary_sensor.alert_battery_heating": "on"},
           attrs={("binary_sensor.alert_battery_heating", k): v for k, v in
                  {"hp_w": 0, "element_w": 5300, "cause": "element", "soc": 40.0}.items()})
-msg = w.render(nv["message"], variables={"trigger": {"entity_id": "binary_sensor.alert_battery_heating"},
-                                         "name": "battery_heating"})
+msg = w.render(nv["message"], variables={"alert": "binary_sensor.alert_battery_heating", "name": "battery_heating"})
+
+# the 2-h repeat: due at each whole 2 h on, in exactly one 10-min tick, from any start minute
+t0 = dt.datetime(2026, 12, 17, 3, 7, 41, tzinfo=dt.timezone.utc)   # the alert turned on
+for start in (t0, t0.replace(minute=0, second=0), t0.replace(minute=9, second=59)):
+    hits = []
+    tick = start.replace(minute=start.minute - start.minute % 10, second=0) + dt.timedelta(minutes=10)
+    while tick < start + dt.timedelta(hours=9):
+        for jitter in (dt.timedelta(milliseconds=3),):   # time_pattern fires just after the mark
+            w = World({"binary_sensor.alert_house_cold": "on", "binary_sensor.alert_well_running": "off"},
+                      now=tick + jitter, changed={"binary_sensor.alert_house_cold": start,
+                                                  "binary_sensor.alert_well_running": start})
+            if w.value(DUE, variables={"trigger": {"id": "repeat"}}):
+                hits.append((tick - start).total_seconds() / 3600)
+        tick += dt.timedelta(minutes=10)
+    c.eq([round(h) for h in hits], [2, 4, 6, 8], f"repeats at 2, 4, 6, 8 h (start {start.time()})")
+    c.true(all(2 * round(h) <= 2 * h < 2 * round(h) + 1 / 3 for h in hits), f"within 10 min of each mark: {hits}")
+w = World({"binary_sensor.alert_house_cold": "on"}, now=t0 + dt.timedelta(hours=4),
+          changed={"binary_sensor.alert_house_cold": t0})
+c.eq(w.value(nv["hours"], variables={"alert": "binary_sensor.alert_house_cold"}), 4, "hours on")
+
+# grid_unknown: neither the inverter nor the Emporia
+HZ, EPS = "sensor.18kpv_grid_frequency", "sensor.18kpv_eps_power"
+PA, PB = "sensor.emporia_monitor_phase_a_power", "sensor.emporia_monitor_phase_b_power"
+for st, want, missing in (({HZ: "60", EPS: "0", PA: "1", PB: "0"}, False, []),
+                          ({HZ: "unavailable", EPS: "0", PA: "1", PB: "0"}, False, ["the 18kPV inverter"]),
+                          ({HZ: "60", EPS: "0"}, False, ["the Emporia grid CTs"]),
+                          ({HZ: "60", EPS: "unknown", PA: "unavailable", PB: "unavailable"}, True,
+                           ["the 18kPV inverter", "the Emporia grid CTs"]),
+                          ({}, True, ["the 18kPV inverter", "the Emporia grid CTs"])):
+    w = World(st)
+    c.eq(state(w, "grid_unknown"), want, f"grid_unknown {st}")
+    c.eq(attrs(w, "grid_unknown")["missing"], missing, f"missing {st}")
+# grid_disagree: the inverter off-grid while the mains carry current
+for hz, eps, a, b, unit, want in (("0", "2400", "1.1", "0", None, True),       # fuse tripped: EV display on the mains
+                                  ("60", "2400", "0.4", "0", None, True),
+                                  ("0", "2400", "0", "0", None, False),       # a real outage
+                                  ("0", "2400", "0.1", "0.15", None, False),  # noise
+                                  ("0", "2400", "0.0011", "0", "kW", True),
+                                  ("60", "0", "800", "-200", None, False)):   # on-grid, both agree
+    w = World({HZ: hz, EPS: eps, PA: a, PB: b}, attrs={(PA, "unit_of_measurement"): unit} if unit else {})
+    c.true(avail(w, "grid_disagree"), "grid_disagree available")
+    c.eq(state(w, "grid_disagree"), want, f"grid_disagree at {hz} Hz, EPS {eps}, CTs {a} + {b} {unit or 'W'}")
+w = World({HZ: "0", EPS: "2400", PA: "1.1", PB: "-0.2"})
+c.eq(attrs(w, "grid_disagree")["emporia_w"], 1.3, "emporia_w")
+for st in ({HZ: "0", EPS: "2400"}, {HZ: "unavailable", EPS: "2400", PA: "1"}):
+    c.eq(avail(World(st), "grid_disagree"), False, f"grid_disagree needs both: {st}")
+core = open(os.path.join(os.path.dirname(pkg.path), "offgrid_core.yaml")).read()
+c.true("set EMPORIA_GRID_MIN_W = 0.3" in core and tun["EMPORIA_GRID_MIN_W"] == 0.3, "same threshold as the gate")
 c.true("element draws 5300 W" in msg, msg)
 
 # cleared
@@ -302,10 +369,22 @@ c.eq(sorted((t["from"], t["to"]) for t in g["triggers"]), [("off", "on"), ("on",
 gv = g["actions"][0]["variables"]
 for tid, soc, frag in (("grid_lost", "87.0", "Grid lost"), ("grid_back", "unavailable", "Grid back")):
     tr = {"id": tid, "from_state": This("off"), "to_state": This("on")}
-    w = World({"sensor.18kpv_battery_soc": soc})
+    G = "binary_sensor.offgrid_active"
+    ga = {"source": "inverter", "grid_hz": 0.0, "grid_v": 0.4, "emporia_w": 0.0, "emporia_v": [119.84, 120.3]}
+    if tid == "grid_back":
+        ga = {"source": "emporia", "grid_hz": None, "grid_v": None, "emporia_w": 812.4, "emporia_v": [None, None]}
+    w = World({"sensor.18kpv_battery_soc": soc, G: "on"}, attrs={(G, k): x for k, x in ga.items()})
     sv = w.value(gv["soc"], variables={"trigger": tr})
-    msg = w.render(gv["message"], variables={"trigger": tr, "soc": sv})
+    grid = w.value(gv["grid"], variables={"trigger": tr})
+    c.eq(grid, ga, "grid readings from the gate's attributes")
+    msg = w.render(gv["message"], variables={"trigger": tr, "soc": sv, "grid": grid})
     c.true(msg.startswith(frag), msg)
     c.true(("87.0 %" in msg) if soc != "unavailable" else ("battery unknown" in msg), msg)
+    want = (["Inverter grid 0.0 Hz, 0.4 V", "Emporia mains 0.0 W, legs 119.8 / 120.3 V", "(gate from inverter)"]
+            if tid == "grid_lost" else ["Inverter grid n/a, n/a", "Emporia mains 812.4 W (gate", "from emporia)"])
+    one = " ".join(msg.split())
+    for f in want:
+        c.true(f in one, f"grid message has {f!r}: {one!r}")
+    c.true("None" not in msg, msg)
 c.eq(g["actions"][2]["data"]["rule"], "alert_grid_change", "grid rule")
 c.done()

@@ -1,4 +1,5 @@
 """Render cdale_log.yaml's record template and the human-input filters.  python3 -I test_cdale_log.py"""
+import datetime as dt
 import json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import Package, World, Checker, native  # noqa: E402
@@ -79,6 +80,48 @@ c.eq(native(w.render(ccond, variables=trig(St("unavailable"), St("heat_cool", te
 c.eq(native(w.render(ccond, variables=trig(St("heat", temp=68), St("heat", temp=72)))), True, "manual setpoint")
 c.eq(native(w.render(ccond, variables=trig(St("heat", temp=68), St("heat", temp=68)))), False, "no change")
 c.eq(native(w.render(ccond, variables=trig(St("heat", temp=68), St("cool", parent="x", temp=74)))), False)
+
+# the startup pass: boot record, wait for the grid state, then reset and the sweep
+st = pkg.automation("cdale_startup")
+acts = st["actions"]
+kinds = [next(k for k in a if k in ("delay", "action", "wait_template", "variables", "if")) for a in acts]
+iw = kinds.index("wait_template")
+c.eq(acts[iw]["timeout"], "00:15:00", "waits up to 15 min for the grid")
+c.eq(acts[iw]["continue_on_timeout"], True, "sweeps anyway after the wait")
+c.true("binary_sensor.offgrid_active" in acts[iw]["wait_template"], "waits for the gate")
+order = [a.get("action") for a in acts]
+c.true(order.index("script.hvac_targets_reset") > iw, "targets reset after the grid is known")
+c.true(order.index("script.cdale_apply_all") > order.index("script.hvac_targets_reset"), "apply after the reset")
+c.true(acts[1]["data"]["rule"] == "boot" and iw > 1, "boot record first")
+vv = acts[iw + 1]["variables"]
+t0 = w.now
+for gate, known in (("on", True), ("off", True), ("unknown", False), ("unavailable", False)):
+    w.s["binary_sensor.offgrid_active"] = gate
+    c.eq(native(w.render(vv["grid_known"])), known, f"grid known: {gate}")
+w2 = World({"binary_sensor.offgrid_active": "off", "input_boolean.house_awake": "on"}, now=t0)
+c.eq(w2.value(vv["waited_s"], variables={"wait_from": (t0 - dt.timedelta(seconds=312)).isoformat()}), 312, "waited_s")
+rec = next(a for a in acts if a.get("action") == "script.cdale_log" and a["data"]["rule"] == "startup")
+why = " ".join(w2.render(rec["data"]["why"], variables={"waited_s": 312}).split())
+c.true(why.startswith("fresh start (on-grid, occupied; grid state after 312 s)"), why)
+w2.s["binary_sensor.offgrid_active"], w2.s["input_boolean.house_awake"] = "on", "off"
+why = " ".join(w2.render(rec["data"]["why"], variables={"waited_s": 70}).split())
+c.true("(off-grid, vacant;" in why and "A-frame and basement off" in why, why)
+late = acts[-1]
+c.true("not grid_known" in late["if"][0]["value_template"], "late grid: a second sweep")
+c.eq([a.get("action") for a in late["then"] if "action" in a], ["script.cdale_apply_all", "script.cdale_log"],
+     "late sweep")
+c.eq(late["then"][-1]["data"]["rule"], "startup_grid_known", "late sweep logged")
+unk = next(a for a in acts if "if" in a and a["then"][0]["data"]["rule"] == "startup_grid_unknown")
+c.true(unk["if"][0]["value_template"].strip() == "{{ not grid_known }}", "logs a grid that never came")
+# the sweep script: every zone, then the water heater
+aa = pkg.script("cdale_apply_all")["sequence"]
+zs = aa[0]["repeat"]["for_each"]
+c.eq(sorted(z["zone"] for z in zs), sorted(["upstairs_loft", "downstairs_kitchen", "upstairs_bedrooms",
+                                            "downstairs_bedrooms", "a_frame", "basement"]), "every zone")
+c.eq(aa[0]["repeat"]["sequence"][0]["action"], "script.hvac_apply_zone", "via hvac_apply_zone")
+c.eq(aa[1]["event"], "cdale_startup_apply", "then the water heater")
+c.true("cdale_startup_apply" in open(os.path.join(os.path.dirname(pkg.path), "water_heater_control.yaml")).read(),
+       "the water heater listens for it")
 
 # unique ids
 ids = pkg.unique_ids()

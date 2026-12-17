@@ -63,8 +63,18 @@ units or sign), or give the right one.
 - [ ] `valve.sprinkler_main_valve` (open while irrigating): `water_heater_model.yaml` ignores well water pumped
       while it's open.
 - [ ] `sensor.18kpv_grid_frequency` keeps a value (e.g. 0 Hz) during an outage. If it goes
-      unavailable, so does the off-grid gate: the water heater then goes off (`grid_unknown`) and the
-      house heat pumps hold their last state.
+      unavailable, the off-grid gate falls back on the Emporia grid CTs (below); only with both gone
+      is the gate unavailable (alert `grid_unknown`): the water heater then goes off (`grid_unknown`)
+      and the house heat pumps hold their last state.
+- [ ] `sensor.18kpv_grid_voltage`: the inverter's grid voltage, shown in the grid lost / back Pushover
+      (`offgrid_core.yaml`, the gate's `grid_v` attribute; "n/a" until it's right).
+- [ ] **Emporia grid CTs** (`sensor.emporia_monitor_phase_a_power` / `_phase_b_power`, and
+      `_phase_a_voltage` / `_phase_b_voltage`): the gate's fallback and the `grid_disagree` alert. Check
+      they stay available in an outage (the Vue is powered through it) and read under 0.3 W off-grid
+      (`EMPORIA_GRID_MIN_W`), while on-grid their sum never dips below it (about 1 W, 0.5-2.4 W, from the
+      EV charger's display, even with the inverter disconnected). If either is off, tell the agent.
+- [ ] **The inverter's reconnect wait** after the grid returns (about 5 min): `grid_disagree` waits 15 min
+      so a real outage's return doesn't trip it. If the 18kPV waits longer, raise `GRID_DISAGREE_MIN`.
 - [ ] `sensor.emporia_monitor_boiler_power` and `sensor.emporia_monitor_well_power` (`alerts.yaml`): the
       unit (W or kW), and that the boiler reads about 135 W firing and near 0 W idle.
 - [ ] `notify.cdale_decisions`, `notify.pushover`, `sensor.home_assistant_version` (above).
@@ -100,7 +110,10 @@ units or sign), or give the right one.
 - [ ] Check a CYD's offline page: stop HA (or unplug the panel's network) for 10 min; it should show
       the offline text bouncing, and return to the right page when HA is back.
 - [ ] After deploying, test-fire each alert (e.g. set a state in Developer Tools → States) and check
-      the Pushover arrives and the log gets an `alert` record.
+      the Pushover arrives and the log gets an `alert` record. Alerts now repeat every 2 h while on
+      (`repeat` records); the grid lost / back messages don't.
+- [ ] After a restart, check the log: a `startup` record a few minutes after `boot` (it waits for the
+      grid state, about 5 min on-grid) naming the grid and occupancy, then the zones applied.
 
 ## Hardware
 

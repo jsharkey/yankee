@@ -36,9 +36,12 @@
 # probe_dropped / probe_restored), and a zone losing every source for 10 min (probe_all_lost, plus one
 # Pushover: past the IR nodes' ride-through, the unit is on its own thermistor) or getting one back
 # after such a loss (probe_back). Seconds-long unavailable blips (ZHA restarts) are not logged.
+# hvac_probes_lost_repeat repeats that Pushover every REPEAT_MIN (2 h, as alerts.yaml) while the zone
+# still has no good probe (action `repeat`).
 #
 # Tunables (named constants in the template; test_hvac_probes.py checks the sensors agree):
 #   STALE_MIN 120, STUCK_MIN 45, STUCK_F 1.0 °F, OUTLIER_F 5 °F, MIN_F 20 °F, MAX_F 110 °F
+#   REPEAT_MIN 120 (hvac_probes_lost_repeat)
 #
 # PLACEHOLDER: every sensor.placeholder_*_temperature below: the real Zigbee probes for each zone,
 # one or more per zone (HUMAN_TASKS.md). notify.pushover.
@@ -333,3 +336,49 @@ automation:
                     {%- for e in restored %} {{ e }} back;{% endfor %}
                     averaging {{ used | count }} source(s).
                   extra: "{{ {'dropped': after, 'used': used} }}"
+
+  - id: hvac_probes_lost_repeat
+    alias: "HVAC probes: repeat the lost-probe Pushover every 2 h"
+    description: "While a zone still has no good room probe: a Pushover every 2 h from when it went unavailable."
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: time_pattern
+        minutes: "/10"
+    actions:
+      - variables:
+          # zones unavailable for a whole number of REPEAT_MIN (the tick snapped to the 10-min grid, as
+          # alerts.yaml), so each 2-h mark falls in exactly one tick
+          due: >-
+            {%- set REPEAT_MIN = 120 -%}
+            {%- set t = (as_timestamp(now()) / 600) | round(0) * 600 -%}
+            {%- set p = REPEAT_MIN * 60 -%}
+            {%- set n = namespace(d=[]) -%}
+            {%- for s in expand(['sensor.temp_up_loft', 'sensor.temp_down_kitchen', 'sensor.temp_up_beds',
+                                 'sensor.temp_down_beds', 'sensor.temp_aframe', 'sensor.temp_bsmt'])
+                  if s.state == 'unavailable' -%}
+              {%- set age = t - as_timestamp(s.last_changed) -%}
+              {%- if age >= p and age % p < 600 -%}{%- set n.d = n.d + [s.entity_id] -%}{%- endif -%}
+            {%- endfor -%}
+            {{ n.d }}
+      - repeat:
+          for_each: "{{ due }}"
+          sequence:
+            - variables:
+                zone: "{{ repeat.item | replace('sensor.temp_', '') }}"
+                hours: >-
+                  {{ ((as_timestamp(now()) - as_timestamp((expand(repeat.item) | first).last_changed)) / 3600) | round(0) | int }}
+            - action: notify.pushover   # PLACEHOLDER: the Pushover notify service
+              data:
+                title: "Room probe lost (still on)"
+                message: >-
+                  Still on after {{ hours }} h. {{ zone | replace('_', ' ') }}: no working temperature probe. The
+                  heat pump is on its own sensor until one comes back (check the probe's battery).
+              continue_on_error: true
+            - action: script.cdale_log
+              data:
+                controller: probes
+                rule: probe_all_lost
+                action: repeat
+                zone: "{{ zone }}"
+                why: "{{ zone | replace('_', ' ') }}: still no good room probe after {{ hours }} h"

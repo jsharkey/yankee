@@ -398,3 +398,18 @@ class Checker:
 
     def done(self):
         print(f"{self.name}: ok, {self.n} checks")
+
+
+def repeat_hours(due_template, entity, on_state, start, variables=None, hours=9, others=None):
+    """Run a 2-h repeat's `due` template on every 10-min time_pattern tick (fired a few ms late) for
+    `hours` after `entity` went to `on_state` at `start`; return the hours-on at each tick it was due."""
+    hits = []
+    tick = start.replace(minute=start.minute - start.minute % 10, second=0, microsecond=0) + dt.timedelta(minutes=10)
+    while tick < start + dt.timedelta(hours=hours):
+        states = dict(others or {}, **{entity: on_state})
+        w = World(states, now=tick + dt.timedelta(milliseconds=3),
+                  changed={e: start for e in states})
+        if entity in (w.value(due_template, variables=variables) or []):
+            hits.append((tick - start).total_seconds() / 3600)
+        tick += dt.timedelta(minutes=10)
+    return hits

@@ -345,6 +345,27 @@ for missing in (HZ, EPS):
     w = World({HZ: "60", EPS: "0"})
     w.s[missing] = "unavailable"
     c.eq(native(w.render(gate["availability"])), False, f"unavailable without {missing}")
+# the Emporia grid CTs: the fallback only while the inverter doesn't report
+PA, PB = "sensor.emporia_monitor_phase_a_power", "sensor.emporia_monitor_phase_b_power"
+c.true("set EMPORIA_GRID_MIN_W = 0.3" in gate["state"], "fallback threshold")
+c.eq(World().value(gate["attributes"]["tunables"]), {"EMPORIA_GRID_MIN_W": 0.3}, "gate tunables")
+for a, b, want in (("0.6", "0.4", False), ("1.1", "0", False), ("-0.8", "0", False), ("0", "0", True),
+                   ("0.1", "0.1", True), ("0.2", "-0.15", False), ("0.0012", "unavailable", False)):
+    w = World({HZ: "unavailable", EPS: "unavailable", PA: a, PB: b},
+              attrs={(PA, "unit_of_measurement"): "kW"} if a == "0.0012" else {})
+    c.eq(native(w.render(gate["availability"])), True, f"available on the Emporia ({a}, {b})")
+    c.eq(truthy(w.render(gate["state"])), want, f"Emporia fallback at {a} + {b} W")
+    c.eq(w.render(gate["attributes"]["source"]), "emporia", "source emporia")
+w = World({HZ: "60", EPS: "3000", PA: "1.0", PB: "0.5"})
+c.eq((truthy(w.render(gate["state"])), w.render(gate["attributes"]["source"])), (True, "inverter"),
+     "the inverter is trusted over the CTs when it reports")
+c.eq(w.value(gate["attributes"]["emporia_w"]), 1.5, "emporia_w")
+w = World({HZ: "unavailable", EPS: "0", PA: "unavailable", PB: "unknown"})
+c.eq((native(w.render(gate["availability"])), w.render(gate["attributes"]["source"])), (False, "none"),
+     "unavailable without the inverter or the Emporia")
+c.eq(w.value(gate["attributes"]["emporia_w"]), None, "no emporia_w")
+w = World({HZ: "59.98", EPS: "0", "sensor.18kpv_grid_voltage": "241.5"})
+c.eq((w.value(gate["attributes"]["grid_hz"]), w.value(gate["attributes"]["grid_v"])), (59.98, 241.5), "grid_hz, grid_v")
 c.true("electrical_grid_online" not in open(pkg.path).read().split("template:", 1)[1], "no electrical_grid_online")
 
 # ---------------------------------------------------------------- 6b. the load shed

@@ -1,8 +1,8 @@
 # Off-grid core: the grid gate, the load shed, the spare-solar estimate and the solar window.
 #
 # Everything off-grid hangs off these entities:
-#   binary_sensor.offgrid_active          on = off-grid, straight from the inverter, debounced 1 min on /
-#                                         5 min off (below).
+#   binary_sensor.offgrid_active          on = off-grid, from the inverter (the Emporia grid CTs as a
+#                                         fallback), debounced 1 min on / 5 min off (below).
 #   sensor.offgrid_load_shed_stage        0 / 1 / 2: keeps the inverter under its capacity (below), with
 #   binary_sensor.offgrid_load_shed_water_heater     stage >= 1: the water heater off
 #   binary_sensor.offgrid_load_shed_aux_heat_pumps   stage >= 2: the A-frame and basement heat pumps off
@@ -15,8 +15,18 @@
 # repeat it, test_offgrid_core.py checks the copies agree):
 #   on-grid  <=>  sensor.18kpv_grid_frequency >= 50 Hz  and  sensor.18kpv_eps_power <= 0 W
 # (on-grid the inverter's EPS output reads 0; off-grid it carries the house). binary_sensor.offgrid_active
-# is that test inverted, on after 1 min off-grid, off after 5 min back on-grid; unavailable while either
-# inverter sensor has no value. Every controller and node uses the debounced gate.
+# is that test inverted, on after 1 min off-grid, off after 5 min back on-grid. Every controller and node
+# uses the debounced gate.
+#
+# Fallback (only while either inverter sensor has no value: the 18kPV's ESPHome link is down): the
+# Emporia grid CTs (sensor.emporia_monitor_phase_a_power / _phase_b_power, on the service mains).
+#   on-grid  <=>  |phase A| + |phase B| > EMPORIA_GRID_MIN_W (0.3 W)
+# On-grid the mains always carry at least the EV charger's display, about 1 W (0.5-2.4 W) even with the
+# inverter disconnected; in an outage they read 0. The inverter is always trusted when it reports.
+# Unavailable only when neither the inverter nor the Emporia reports (alerts.yaml: grid_unknown).
+# Attributes: source (inverter / emporia), grid_hz, grid_v (the inverter's), emporia_w (the CTs' sum),
+# emporia_v (legs A, B), for the grid alerts and the log. alerts.yaml also flags the two disagreeing
+# (grid_disagree: the inverter off-grid while the CTs still see current = its grid fuse or breaker).
 #
 # ---------------------------------------------------------------- the load shed
 # The inverter's EPS output must stay under LIMIT_W (10 kW of its 12 kW). Sheddable loads, shed in
@@ -107,6 +117,9 @@
 #
 # Entities read (PLACEHOLDER = guessed, owner to confirm)
 #   sensor.18kpv_grid_frequency (Hz), sensor.18kpv_eps_power (W)   the grid gate and the load shed
+#   sensor.18kpv_grid_voltage (V)                        PLACEHOLDER: the inverter's grid voltage (attribute only)
+#   sensor.emporia_monitor_phase_a_power / _phase_b_power (W)       the gate's fallback (emporia.yaml)
+#   sensor.emporia_monitor_phase_a_voltage / _phase_b_voltage (V)   attributes only
 #   sensor.18kpv_pv_power, sensor.18kpv_battery_soc
 #   sensor.18kpv_battery_power                           confirmed: + discharging to the load, - charging
 #   sensor.18kpv_pv1_voltage / pv2 / pv3                 confirmed
@@ -129,12 +142,45 @@ template:
         icon: mdi:transmission-tower-off
         delay_on: "00:01:00"
         delay_off: "00:05:00"
+        # the inverter, else the Emporia grid CTs (see the header)
         availability: >
-          {{ has_value('sensor.18kpv_grid_frequency') and has_value('sensor.18kpv_eps_power') }}
-        # the inverter test, inverted (see the header; repeated in the load shed and cdale_log.yaml)
+          {{ (has_value('sensor.18kpv_grid_frequency') and has_value('sensor.18kpv_eps_power'))
+             or ['sensor.emporia_monitor_phase_a_power', 'sensor.emporia_monitor_phase_b_power']
+                | select('has_value') | list | count > 0 }}
         state: >
-          {{ not (states('sensor.18kpv_grid_frequency') | float(0) >= 50
-                  and states('sensor.18kpv_eps_power') | float(0) <= 0) }}
+          {%- set EMPORIA_GRID_MIN_W = 0.3 -%}
+          {%- if has_value('sensor.18kpv_grid_frequency') and has_value('sensor.18kpv_eps_power') -%}
+            {#- the inverter test, inverted (see the header; repeated in the load shed and cdale_log.yaml) -#}
+            {{ not (states('sensor.18kpv_grid_frequency') | float(0) >= 50
+                    and states('sensor.18kpv_eps_power') | float(0) <= 0) }}
+          {%- else -%}
+            {#- the fallback: no current on the mains = off-grid -#}
+            {%- set n = namespace(w=0) -%}
+            {%- for e in ['sensor.emporia_monitor_phase_a_power', 'sensor.emporia_monitor_phase_b_power'] -%}
+              {%- set n.w = n.w + (states(e) | float(0) * (1000 if state_attr(e, 'unit_of_measurement') == 'kW' else 1)) | abs -%}
+            {%- endfor -%}
+            {{ n.w <= EMPORIA_GRID_MIN_W }}
+          {%- endif -%}
+        attributes:
+          source: >-
+            {{ 'inverter' if has_value('sensor.18kpv_grid_frequency') and has_value('sensor.18kpv_eps_power')
+               else 'emporia' if ['sensor.emporia_monitor_phase_a_power', 'sensor.emporia_monitor_phase_b_power']
+                                   | select('has_value') | list | count > 0
+               else 'none' }}
+          grid_hz: "{{ states('sensor.18kpv_grid_frequency') | float(none) }}"
+          grid_v: "{{ states('sensor.18kpv_grid_voltage') | float(none) }}"   # PLACEHOLDER
+          emporia_w: >-
+            {%- set es = ['sensor.emporia_monitor_phase_a_power', 'sensor.emporia_monitor_phase_b_power']
+                         | select('has_value') | list -%}
+            {%- set n = namespace(w=0) -%}
+            {%- for e in es -%}
+              {%- set n.w = n.w + (states(e) | float(0) * (1000 if state_attr(e, 'unit_of_measurement') == 'kW' else 1)) | abs -%}
+            {%- endfor -%}
+            {{ n.w | round(1) if es | count > 0 else none }}
+          emporia_v: >-
+            {{ [states('sensor.emporia_monitor_phase_a_voltage') | float(none),
+                states('sensor.emporia_monitor_phase_b_voltage') | float(none)] }}
+          tunables: "{{ {'EMPORIA_GRID_MIN_W': 0.3} }}"
 
   # ---------------------------------------------------------------- the load shed
   - sensor:

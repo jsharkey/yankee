@@ -33,10 +33,13 @@ a timer (each frame makes the unit beep). The decision templates are tested with
 
     python3 -I cdale/ha_packages/tests/run_all.py
 
-**After a restart nothing is remembered.** On every HA start (`cdale_startup`): zone targets go back
-to 70 °F, zone switches on (the A-frame and basement off while off-grid), each area's mode is picked
-afresh, the off-grid ladders start at rung 0 and the water-heater credit at 0. Then every zone and the
-water heater are applied once. The hot-water estimate is a tank model, not control state, so it keeps
+**After a restart nothing is remembered.** On every HA start (`cdale_startup`) each area's mode is picked
+afresh, the off-grid ladders start at rung 0 and the water-heater credit at 0. The pass then waits for
+the grid state (the gate is unknown until the inverter, or the Emporia, reports, then debounces: about
+5 min on-grid, up to 15 min), and sweeps: zone targets back to 70 °F, zone switches on (the A-frame and
+basement off while off-grid), then every zone and the water heater applied from the fresh decisions for
+that grid state and occupancy. If the grid is still unknown after 15 min, it sweeps anyway and again as
+soon as the grid is known. The hot-water estimate is a tank model, not control state, so it keeps
 its value.
 
 ## Zones, areas and modes
@@ -84,7 +87,10 @@ outdoors than indoors, else COOL.
 
 - **The gate** (`binary_sensor.offgrid_active`) reads the inverter directly: on-grid means grid
   frequency at least 50 Hz and no EPS (backup) output. It turns on after 1 min off-grid and off after
-  5 min back on-grid, and is unavailable without both readings. The water heater and heat pumps follow
+  5 min back on-grid. **If the inverter's ESPHome link is down** (no frequency or EPS reading), it
+  falls back on the Emporia grid CTs: any current on the mains (over 0.3 W; on-grid the EV charger's
+  display alone pulls about 1 W) means on-grid, none means off-grid. The inverter is always trusted when
+  it reports. It's unavailable only when neither reports (alert `grid_unknown`). The water heater and heat pumps follow
   the gate, so they ride out short outages instead of bouncing; only the load shed reacts at once. (It replaces the old
   `electrical_grid_online` and `electrical_battery_saver` sensors.)
 - **The load shed** (`sensor.offgrid_load_shed_stage`) only exists off-grid: it is 0 as soon as the
@@ -195,9 +201,11 @@ UART entity.
 
 ## Alerts (Pushover)
 
-`alerts.yaml` sends one Pushover when an alert turns on (and logs it; clearing is only logged). A new
-room or node joining an alert that's already on sends one more. Thresholds are in
-`sensor.alert_tunables`.
+`alerts.yaml` sends a Pushover when an alert turns on (and logs it; clearing is only logged), then
+**again every 2 h while it stays on** ("still on after N h"). A new room or node joining an alert
+that's already on sends one more at once. The IR/UART watchdog and a lost room probe repeat the same
+way. The grid itself doesn't: off-grid for days sends only "grid lost" and "grid back". Thresholds are
+in `sensor.alert_tunables`.
 
 | alert | when |
 |---|---|
@@ -207,7 +215,9 @@ room or node joining an alert that's already on sends one more. Thresholds are i
 | `battery_heating` | off-grid, outside the solar window, the heat pumps over 500 W for 10 min or the element over 1 kW for 2 min |
 | `well_running` | the well pump running 20 min with the sprinkler valve not open (leak or burst pipe?) |
 | `node_offline` | an IR node, the water heater, the inverter link or the Emporia monitor unavailable for 30 min |
-| `grid_change` | grid lost and grid back (with the battery level) |
+| `grid_unknown` | neither the inverter nor the Emporia grid CTs report for 10 min: nothing can tell on-grid from off-grid |
+| `grid_disagree` | the inverter says off-grid but the Emporia grid CTs still see current (over 0.3 W) for 15 min: the 18kPV's grid fuse or breaker has likely tripped (15 min outlasts the inverter's ~5 min reconnect wait after a real outage) |
+| `grid_change` | grid lost and grid back, no repeats (with the battery level, the inverter's grid Hz and V, the Emporia mains W and leg voltages, and which source the gate used) |
 
 ## The decision log
 
@@ -241,11 +251,11 @@ File integration). It's never purged, and it's included in backups.
 - **window and spare solar:** `window_open`, `window_close`, `raise`, `hold`, `lower`, `cloud_ride` (the spare-solar phases are raise / hold / lower);
 - **watchdog:** `ir_uart_mismatch`, `ir_uart_agree`;
 - **alerts:** `alert_boiler_firing`, `alert_house_cold`, `alert_battery_low`, `alert_battery_heating`,
-  `alert_well_running`, `alert_node_offline`, `alert_grid_change` (actions `alert`, `alert_more`,
-  `cleared`, `grid_lost`, `grid_back`);
+  `alert_well_running`, `alert_node_offline`, `alert_grid_unknown`, `alert_grid_disagree`,
+  `alert_grid_change` (actions `alert`, `repeat`, `alert_more`, `cleared`, `grid_lost`, `grid_back`);
 - **room probes:** `probe_dropped`, `probe_restored`, `probe_all_lost`, `probe_back`;
 - **people:** `human_target`, `human_power`, `human_occupancy`, `human_share`, `human_climate`;
-- **bookkeeping:** `boot`, `reload`, `startup`, `snapshot`.
+- **bookkeeping:** `boot`, `reload`, `startup`, `startup_grid_unknown`, `startup_grid_known`, `snapshot`.
 
 **To summarise a season:**
 
