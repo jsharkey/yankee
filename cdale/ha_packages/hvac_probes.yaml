@@ -1,14 +1,16 @@
 # HVAC room probes: the one room temperature per zone, from its probes.
 #
 # Two sensors per zone, from the same calculation:
-#   sensor.room_temp_<zone>  the room temperature, for HA: hvac_control.yaml (the area temperatures),
-#                            alerts.yaml (house_cold, boiler_firing), water_heater_model.yaml (the
-#                            basement) and the decision log's snapshot. Never halted.
-#   sensor.temp_<zone>       the IR node's Follow Me feed (midea-ir.yaml reads sensor.temp_${zone} with -
-#                            as _): the same value, but `unknown` while input_boolean.
-#                            cdale_halt_temperatures is on (cdale_halt.yaml). The node then sees no room
-#                            temperature, rides through 10 min and stops Follow Me, exactly as when every
-#                            probe is lost; no node change is involved. Attribute `halted`.
+#   sensor.temp_<zone>       the room temperature, always defined from the probes and never halted: the
+#                            one for automations (hvac_control.yaml's area temperatures, alerts.yaml's
+#                            house_cold and boiler_firing, water_heater_model.yaml's basement, the
+#                            decision log's snapshot) and dashboards.
+#   sensor.hvac_temp_<zone>  the IR node's Follow Me feed (midea-ir.yaml reads sensor.hvac_temp_${zone},
+#                            with - as _): the same value, but `unknown` while
+#                            input_boolean.cdale_halt_temperatures is on (cdale_halt.yaml), the one place
+#                            the halt applies. The node then sees no room temperature, rides through
+#                            10 min and stops Follow Me, exactly as when every probe is lost.
+#                            Attribute `halted`.
 #
 #   zone          IR node
 #   up_loft       midea-ir-up-loft.yaml
@@ -39,7 +41,7 @@
 # Attributes: sources ({entity: {f, status}}), used (the entities in the mean), dropped ({entity:
 # status}). No ages in the attributes, so the recorder only writes when something changes.
 #
-# hvac_probes_log (watching sensor.room_temp_<zone>, so a temperature halt is no alert) logs a source being dropped or coming back for 2 min (controller probes, rules
+# hvac_probes_log (watching sensor.temp_<zone>, so a temperature halt is no alert) logs a source being dropped or coming back for 2 min (controller probes, rules
 # probe_dropped / probe_restored), and a zone losing every source for 10 min (probe_all_lost, plus one
 # Pushover: past the IR nodes' ride-through, the unit is on its own thermistor) or getting one back
 # after such a loss (probe_back). Seconds-long unavailable blips (ZHA restarts) are not logged.
@@ -68,7 +70,7 @@ template:
     actions:
       - variables:
           sources: *src_up_loft
-          zone_sensor: sensor.room_temp_up_loft
+          zone_sensor: sensor.temp_up_loft
           probe: &probe >-
             {%- set STALE_MIN = 120 -%}
             {%- set STUCK_MIN = 45 -%}
@@ -126,8 +128,8 @@ template:
                              'OUTLIER_F': OUTLIER_F, 'MIN_F': MIN_F, 'MAX_F': MAX_F}} }}
     sensor:
       # the room temperature, for HA (controllers, alerts, the log); never halted
-      - name: "Room Temp Up Loft"
-        unique_id: room_temp_up_loft
+      - name: "Temp Up Loft"
+        unique_id: temp_up_loft
         device_class: temperature
         unit_of_measurement: "°F"
         state_class: measurement
@@ -139,8 +141,8 @@ template:
           dropped: "{{ probe.dropped }}"
           tunables: "{{ probe.tunables }}"
       # the IR node's Follow Me feed: the same, but unknown while temperatures are halted
-      - name: "Temp Up Loft"
-        unique_id: temp_up_loft
+      - name: "HVAC Temp Up Loft"
+        unique_id: hvac_temp_up_loft
         device_class: temperature
         unit_of_measurement: "°F"
         state_class: measurement
@@ -163,19 +165,19 @@ template:
     actions:
       - variables:
           sources: *src_down_kitchen
-          zone_sensor: sensor.room_temp_down_kitchen
+          zone_sensor: sensor.temp_down_kitchen
           probe: *probe
     sensor:
-      - name: "Room Temp Down Kitchen"
-        unique_id: room_temp_down_kitchen
+      - name: "Temp Down Kitchen"
+        unique_id: temp_down_kitchen
         device_class: temperature
         unit_of_measurement: "°F"
         state_class: measurement
         availability: *avail
         state: *state
         attributes: *attrs
-      - name: "Temp Down Kitchen"
-        unique_id: temp_down_kitchen
+      - name: "HVAC Temp Down Kitchen"
+        unique_id: hvac_temp_down_kitchen
         device_class: temperature
         unit_of_measurement: "°F"
         state_class: measurement
@@ -197,19 +199,19 @@ template:
     actions:
       - variables:
           sources: *src_up_beds
-          zone_sensor: sensor.room_temp_up_beds
+          zone_sensor: sensor.temp_up_beds
           probe: *probe
     sensor:
-      - name: "Room Temp Up Beds"
-        unique_id: room_temp_up_beds
+      - name: "Temp Up Beds"
+        unique_id: temp_up_beds
         device_class: temperature
         unit_of_measurement: "°F"
         state_class: measurement
         availability: *avail
         state: *state
         attributes: *attrs
-      - name: "Temp Up Beds"
-        unique_id: temp_up_beds
+      - name: "HVAC Temp Up Beds"
+        unique_id: hvac_temp_up_beds
         device_class: temperature
         unit_of_measurement: "°F"
         state_class: measurement
@@ -231,19 +233,19 @@ template:
     actions:
       - variables:
           sources: *src_down_beds
-          zone_sensor: sensor.room_temp_down_beds
+          zone_sensor: sensor.temp_down_beds
           probe: *probe
     sensor:
-      - name: "Room Temp Down Beds"
-        unique_id: room_temp_down_beds
+      - name: "Temp Down Beds"
+        unique_id: temp_down_beds
         device_class: temperature
         unit_of_measurement: "°F"
         state_class: measurement
         availability: *avail
         state: *state
         attributes: *attrs
-      - name: "Temp Down Beds"
-        unique_id: temp_down_beds
+      - name: "HVAC Temp Down Beds"
+        unique_id: hvac_temp_down_beds
         device_class: temperature
         unit_of_measurement: "°F"
         state_class: measurement
@@ -265,19 +267,19 @@ template:
     actions:
       - variables:
           sources: *src_aframe
-          zone_sensor: sensor.room_temp_aframe
+          zone_sensor: sensor.temp_aframe
           probe: *probe
     sensor:
-      - name: "Room Temp Aframe"
-        unique_id: room_temp_aframe
+      - name: "Temp Aframe"
+        unique_id: temp_aframe
         device_class: temperature
         unit_of_measurement: "°F"
         state_class: measurement
         availability: *avail
         state: *state
         attributes: *attrs
-      - name: "Temp Aframe"
-        unique_id: temp_aframe
+      - name: "HVAC Temp Aframe"
+        unique_id: hvac_temp_aframe
         device_class: temperature
         unit_of_measurement: "°F"
         state_class: measurement
@@ -299,19 +301,19 @@ template:
     actions:
       - variables:
           sources: *src_bsmt
-          zone_sensor: sensor.room_temp_bsmt
+          zone_sensor: sensor.temp_bsmt
           probe: *probe
     sensor:
-      - name: "Room Temp Bsmt"
-        unique_id: room_temp_bsmt
+      - name: "Temp Bsmt"
+        unique_id: temp_bsmt
         device_class: temperature
         unit_of_measurement: "°F"
         state_class: measurement
         availability: *avail
         state: *state
         attributes: *attrs
-      - name: "Temp Bsmt"
-        unique_id: temp_bsmt
+      - name: "HVAC Temp Bsmt"
+        unique_id: hvac_temp_bsmt
         device_class: temperature
         unit_of_measurement: "°F"
         state_class: measurement
@@ -330,12 +332,12 @@ automation:
     triggers:
       - trigger: state
         entity_id: &probe_sensors
-          - sensor.room_temp_up_loft
-          - sensor.room_temp_down_kitchen
-          - sensor.room_temp_up_beds
-          - sensor.room_temp_down_beds
-          - sensor.room_temp_aframe
-          - sensor.room_temp_bsmt
+          - sensor.temp_up_loft
+          - sensor.temp_down_kitchen
+          - sensor.temp_up_beds
+          - sensor.temp_down_beds
+          - sensor.temp_aframe
+          - sensor.temp_bsmt
         attribute: dropped
         # a source blipping unavailable for seconds (seen at every ZHA restart) isn't news
         for: "00:02:00"
@@ -362,7 +364,7 @@ automation:
                       and 'unavailable' in [trigger.from_state.state, trigger.to_state.state]) }}
     actions:
       - variables:
-          zone: "{{ trigger.entity_id | replace('sensor.room_temp_', '') }}"
+          zone: "{{ trigger.entity_id | replace('sensor.temp_', '') }}"
           before: "{{ trigger.from_state.attributes.get('dropped') or {} }}"
           after: "{{ trigger.to_state.attributes.get('dropped') or {} }}"
           used: "{{ trigger.to_state.attributes.get('used') or [] }}"
@@ -430,8 +432,8 @@ automation:
             {%- set t = (as_timestamp(now()) / 600) | round(0) * 600 -%}
             {%- set p = REPEAT_MIN * 60 -%}
             {%- set n = namespace(d=[]) -%}
-            {%- for s in expand(['sensor.room_temp_up_loft', 'sensor.room_temp_down_kitchen', 'sensor.room_temp_up_beds',
-                                 'sensor.room_temp_down_beds', 'sensor.room_temp_aframe', 'sensor.room_temp_bsmt'])
+            {%- for s in expand(['sensor.temp_up_loft', 'sensor.temp_down_kitchen', 'sensor.temp_up_beds',
+                                 'sensor.temp_down_beds', 'sensor.temp_aframe', 'sensor.temp_bsmt'])
                   if s.state == 'unavailable' -%}
               {%- set age = t - as_timestamp(s.last_changed) -%}
               {%- if age >= p and age % p < 600 -%}{%- set n.d = n.d + [s.entity_id] -%}{%- endif -%}
@@ -441,7 +443,7 @@ automation:
           for_each: "{{ due }}"
           sequence:
             - variables:
-                zone: "{{ repeat.item | replace('sensor.room_temp_', '') }}"
+                zone: "{{ repeat.item | replace('sensor.temp_', '') }}"
                 hours: >-
                   {{ ((as_timestamp(now()) - as_timestamp((expand(repeat.item) | first).last_changed)) / 3600) | round(0) | int }}
             - action: notify.pushover   # PLACEHOLDER: the Pushover notify service

@@ -125,7 +125,7 @@ c.eq(th4.attributes["well_kwh"], th.attributes["well_kwh"], "last good well coun
 c.near(th4.attributes["layers_next"][0], th.attributes["layers_next"][0], 0.05, "holds while unavailable")
 
 # the ambient around the tank: the sensor when it reads (°F or °C), else 55 °F; a warmer room loses less
-AMB = "sensor.room_temp_bsmt"
+AMB = "sensor.temp_bsmt"
 
 
 def idle(amb_state=None, unit="°F", hours=6):

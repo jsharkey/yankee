@@ -25,10 +25,10 @@ See `../README.md` for how the pieces fit together.
       per zone (°F or °C), for `up_loft`, `down_kitchen`, `up_beds`, `down_beds`, `aframe` and `bsmt`.
       Each zone's list is written once, in its `&src_<zone>` anchor.
 - [ ] **Room probes: delete the old helpers first.** If `sensor.temp_up_loft`, `sensor.temp_down_kitchen`,
-      `sensor.temp_up_beds`, `sensor.temp_down_beds`, `sensor.temp_aframe` or `sensor.temp_bsmt` already
-      exist (min/max or template helpers in the UI), delete them before deploying, or HA names the
-      package's sensors `..._2` and the IR nodes keep reading the old ones. (The same for the new
-      `sensor.room_temp_<zone>` names.)
+      `sensor.temp_up_beds`, `sensor.temp_down_beds`, `sensor.temp_aframe` or `sensor.temp_bsmt` (or a
+      `sensor.hvac_temp_<zone>`) already exist (min/max or template helpers in the UI), delete them before
+      deploying, or HA names the package's sensors `..._2` and the automations and IR nodes keep reading
+      the old ones.
 - [ ] **Room probes: check reporting.** In Developer Tools → States, each probe's `last_reported`
       should move at least hourly even when the temperature is steady. A probe silent for 2 h is
       dropped as `stale`; if one of yours is quieter than that when healthy, raise `STALE_MIN`.
@@ -100,7 +100,7 @@ units or sign), or give the right one.
       on-grid, until HA reports. Only that value is kept in flash; setpoints and modes are not.
 - [ ] Flash the IR nodes again after this pass: the node no longer stops Follow Me for a room
       temperature that just hasn't changed (`follow_me_timeout` is gone; HA's probe staleness decides,
-      and an unavailable `sensor.temp_<zone>` stops Follow Me after the ride-through), and the
+      and an unavailable `sensor.hvac_temp_<zone>` stops Follow Me after the ride-through), and the
       ride-through is now 10 min (an HA update takes ~5). Flash the CYDs too: the offline page now waits
       10 min, and the panel shows the zone's T (`hvac_target_<zone>`), not the unit's setpoint.
 - [ ] Note the new reboot timeouts: the IR nodes don't reboot on a lost API (the fallback handles it)
@@ -128,12 +128,14 @@ units or sign), or give the right one.
       where they're quick to reach (HA only; nothing to flash). Check once: turn on Halt automated
       controls, change a zone target or occupancy, and confirm nothing is sent (no beep, no `hvac`
       records); turn it off and confirm a `resume` pass re-sends every zone (one beep each) and the water
-      heater. Turn on Halt automated temperatures: `sensor.temp_<zone>` reads unknown, and after the
+      heater. Turn on Halt automated temperatures: `sensor.hvac_temp_<zone>` reads unknown, and after the
       10-min ride-through each IR node logs `Follow Me stopped`; off again: Follow Me resumes. Alerts
       keep coming throughout, and no "Room probe lost" fires.
-- [ ] **New room sensors:** `sensor.room_temp_<zone>` (hvac_probes.yaml) now feeds the controllers,
-      alerts and log; `sensor.temp_<zone>` stays as the IR nodes' Follow Me feed. Repoint any dashboard
-      card or history that should show the room temperature (it would go unknown during a halt).
+- [ ] **Follow Me feed renamed:** the IR nodes now read `sensor.hvac_temp_<zone>` (hvac_probes.yaml),
+      which goes unknown during a temperature halt; `sensor.temp_<zone>` stays the real room temperature
+      for automations and dashboards. Reflash the IR nodes (`cdale/midea/midea-ir-*.yaml`); until then
+      they keep reading `sensor.temp_<zone>` and work as before, except that the temperature halt
+      doesn't reach them.
 - [ ] After deploying, test-fire each alert (e.g. set a state in Developer Tools → States) and check
       the Pushover arrives and the log gets an `alert` record. Alerts now repeat every 2 h while on
       (`repeat` records); the grid lost / back messages don't.

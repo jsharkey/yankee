@@ -72,7 +72,7 @@ template:
       - name: "cdale Policy Version"
         unique_id: cdale_policy_version
         icon: mdi:tag-text-outline
-        state: "2026.12.17-5"
+        state: "2026.12.17-6"
         attributes:
           schema: "1"
 
@@ -115,7 +115,7 @@ script:
             {%- endfor -%}
             {%- for z, s in ZONES.items() -%}
               {%- set c = 'climate.' ~ z ~ '_heat_pump_ir' -%}
-              {%- set n.zones = dict(n.zones, **{z: {'room': num('sensor.room_temp_' ~ s) | float(none),
+              {%- set n.zones = dict(n.zones, **{z: {'room': num('sensor.temp_' ~ s) | float(none),
                    't': num('input_number.hvac_target_' ~ z, 0) | float(none),
                    'on': states('input_boolean.hvac_power_' ~ z), 'mode': states(c),
                    'sp': state_attr(c, 'temperature')}}) -%}

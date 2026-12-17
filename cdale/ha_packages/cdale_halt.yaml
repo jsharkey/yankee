@@ -24,10 +24,10 @@
 #   looks unchanged (a person may have used the remote or the controller while halted).
 #
 # input_boolean.cdale_halt_temperatures  "Halt automated temperatures"
-#   The IR nodes' Follow Me feeds (sensor.temp_<zone>, hvac_probes.yaml) go `unknown`, as if HA had
+#   The IR nodes' Follow Me feeds (sensor.hvac_temp_<zone>, hvac_probes.yaml) go `unknown`, as if HA had
 #   no room temperature: each node rides through 10 min on the last reading, then stops Follow Me and
 #   the unit regulates on its own thermistor (the nodes' existing fallback). HA itself keeps the real
-#   room temperatures (sensor.room_temp_<zone>), so the controllers, the alerts and the log are
+#   room temperatures (sensor.temp_<zone>), so the controllers, the alerts and the log are
 #   unaffected, and no probe-lost alert fires. Modes and setpoints are still sent (unless controls are
 #   halted too). Note: a setpoint outside the unit's 17-30 °C range (the 55 °F vacant setpoint) relies
 #   on Follow Me's offset; without it the unit holds the nearest setpoint it accepts (17 °C, about

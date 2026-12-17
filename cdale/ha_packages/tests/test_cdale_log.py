@@ -16,7 +16,7 @@ w = World({
     "sensor.18kpv_grid_frequency": "60.0", "sensor.18kpv_eps_power": "0",
     "sensor.18kpv_battery_soc": "97.0", "sensor.18kpv_pv_power": "3210", "sensor.18kpv_pv1_voltage": "441.2",
     "sensor.offgrid_spare_power": "1500", "sensor.temp_outdoor": "28.4",
-    "sensor.emporia_monitor_heat_pump_living_power": "850", "sensor.room_temp_up_loft": "68.26",
+    "sensor.emporia_monitor_heat_pump_living_power": "850", "sensor.temp_up_loft": "68.26",
     "input_number.hvac_target_upstairs_loft": "70.0", "input_boolean.hvac_power_upstairs_loft": "on",
     "climate.upstairs_loft_heat_pump_ir": "heat", "sensor.hvac_family_desired": "heat",
     "sensor.hot_water_left": "31.2", "input_number.offgrid_hot_water_share": "30.0",

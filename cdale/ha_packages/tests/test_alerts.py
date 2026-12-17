@@ -13,9 +13,9 @@ pkg = Package("alerts.yaml")
 TXT = open(pkg.path).read()
 NAMES = ["boiler_firing", "house_cold", "battery_low", "battery_heating", "well_running", "node_offline",
          "grid_unknown", "grid_disagree"]
-ROOMS = {"sensor.room_temp_up_loft": "upstairs loft", "sensor.room_temp_down_kitchen": "kitchen",
-         "sensor.room_temp_up_beds": "upstairs bedrooms", "sensor.room_temp_down_beds": "downstairs bedrooms",
-         "sensor.room_temp_aframe": "A-frame", "sensor.room_temp_bsmt": "basement"}
+ROOMS = {"sensor.temp_up_loft": "upstairs loft", "sensor.temp_down_kitchen": "kitchen",
+         "sensor.temp_up_beds": "upstairs bedrooms", "sensor.temp_down_beds": "downstairs bedrooms",
+         "sensor.temp_aframe": "A-frame", "sensor.temp_bsmt": "basement"}
 HP = ["sensor.emporia_monitor_heat_pump_living_power", "sensor.emporia_monitor_heat_pump_bedrooms_power",
       "sensor.emporia_monitor_heat_pump_basement_power", "sensor.emporia_monitor_a_frame_power"]
 EL = "sensor.emporia_monitor_water_heater_power"
@@ -110,7 +110,7 @@ c.eq(at["coldest_room"], "kitchen", "coldest room (the A-frame at 39.5 isn't on 
 c.eq(at["coldest_f"], 41.0, "coldest °F")
 c.eq(at["temps"]["kitchen"], 41.0, "temps")
 c.eq(len(at["temps"]), 6, "all rooms")
-w.s["sensor.room_temp_bsmt"] = "unavailable"
+w.s["sensor.temp_bsmt"] = "unavailable"
 c.eq(len(attrs(w, "boiler_firing")["temps"]), 5, "unavailable room left out")
 s, a = rooms([5, 5, 5, 5, 1, 3], unit="°C")
 at = attrs(World(s, attrs=a), "boiler_firing")
@@ -138,8 +138,8 @@ c.eq(state(World(s2), "house_cold", th), False, "kitchen back to 39")
 s, a = rooms([7, 3, 7, 7, 7, 7], unit="°C")   # 3 °C = 37.4 °F
 c.eq(attrs(World(s, attrs=a), "house_cold")["names"], ["kitchen"], "°C rooms")
 c.eq(avail(World({e: "unavailable" for e in ROOMS}), "house_cold"), False, "no room reading")
-c.eq(avail(World({"sensor.room_temp_bsmt": "50"}), "house_cold"), True, "one room is enough")
-c.eq(state(World({"sensor.room_temp_bsmt": "50", "sensor.room_temp_aframe": "unknown"}), "house_cold"), False, "unknown ignored")
+c.eq(avail(World({"sensor.temp_bsmt": "50"}), "house_cold"), True, "one room is enough")
+c.eq(state(World({"sensor.temp_bsmt": "50", "sensor.temp_aframe": "unknown"}), "house_cold"), False, "unknown ignored")
 
 # ---------------------------------------------------------------- battery_low
 for off, soc, prev, want in (("on", "20", "off", True), ("on", "25", "off", False), ("on", "24.9", "off", True),

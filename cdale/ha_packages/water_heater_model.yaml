@@ -36,7 +36,7 @@
 # Accuracy: rough. The draw comes from the well (the hot share varies 18-42% day to day) and the well
 # pumps in pressure-tank batches. The tank-top probe (aosmith.yaml) is what the peak block trusts first.
 #
-# Tunables (in the template): TSET 140 °F, DIFF 4 °F, UA 1.25 W/°F, TAMB the room around the tank (sensor.room_temp_bsmt, the basement zone, °F or °C;
+# Tunables (in the template): TSET 140 °F, DIFF 4 °F, UA 1.25 W/°F, TAMB the room around the tank (sensor.temp_bsmt, the basement zone, °F or °C;
 # 55 °F, the measured average, while it has no plausible value), HOT_SHARE 0.24 / 0.40,
 # GAL_PER_KWH 264, the monthly inlet table (°F, Jan-Dec: 45 44 45 47 50 53 56 57 56 53 49 46),
 # CALIB 0.75, SHOWER_GAL 11.5.
@@ -49,7 +49,7 @@
 #                                                      `name: None`, so its entity ID comes from the
 #                                                      device name ("Water Heater" -> switch.water_heater)
 #   valve.sprinkler_main_valve                         PLACEHOLDER: the sprinkler main valve (open = irrigating)
-#   sensor.room_temp_bsmt                                   the basement room temperature (hvac_probes.yaml, the
+#   sensor.temp_bsmt                                   the basement room temperature (hvac_probes.yaml, the
 #                                                      HVAC zone's probe mean): the air around the tank
 
 template:
@@ -71,7 +71,7 @@ template:
           # the new layers out.
           layers_next: >
             {%- set TSET = 140.0 -%}{%- set DIFF = 4.0 -%}{%- set UA = 1.25 -%}{%- set TAMB_DEFAULT = 55.0 -%}
-            {%- set AMB = 'sensor.room_temp_bsmt' -%}
+            {%- set AMB = 'sensor.temp_bsmt' -%}
             {%- set ta = states(AMB) | float(none) if has_value(AMB) else none -%}
             {%- if ta is not none and state_attr(AMB, 'unit_of_measurement') in ['°C', 'C'] %}{% set ta = ta * 9 / 5 + 32 %}{% endif -%}
             {%- set TAMB = ta if ta is not none and 20 <= ta <= 100 else TAMB_DEFAULT -%}

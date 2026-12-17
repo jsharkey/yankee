@@ -80,7 +80,7 @@
 #
 # PLACEHOLDERS: notify.pushover (the Pushover notify service, as in hvac_watchdog.yaml),
 #   sensor.emporia_monitor_boiler_power, sensor.emporia_monitor_well_power, valve.sprinkler_main_valve,
-#   switch.water_heater. The room sensors sensor.room_temp_* are hvac_probes.yaml's (never halted).
+#   switch.water_heater. The room sensors sensor.temp_* are hvac_probes.yaml's (never halted).
 
 template:
   - sensor:
@@ -126,9 +126,9 @@ template:
             {%- set e = 'sensor.emporia_monitor_boiler_power' -%}
             {{ (states(e) | float(0) * (1000 if state_attr(e, 'unit_of_measurement') == 'kW' else 1)) | round(0) }}
           temps: &temps >-
-            {%- set ROOMS = {'sensor.room_temp_up_loft': 'upstairs loft', 'sensor.room_temp_down_kitchen': 'kitchen',
-                             'sensor.room_temp_up_beds': 'upstairs bedrooms', 'sensor.room_temp_down_beds': 'downstairs bedrooms',
-                             'sensor.room_temp_aframe': 'A-frame', 'sensor.room_temp_bsmt': 'basement'} -%}
+            {%- set ROOMS = {'sensor.temp_up_loft': 'upstairs loft', 'sensor.temp_down_kitchen': 'kitchen',
+                             'sensor.temp_up_beds': 'upstairs bedrooms', 'sensor.temp_down_beds': 'downstairs bedrooms',
+                             'sensor.temp_aframe': 'A-frame', 'sensor.temp_bsmt': 'basement'} -%}
             {%- set n = namespace(t={}) -%}
             {%- for e, label in ROOMS.items() if is_number(states(e)) -%}
               {%- set v = states(e) | float -%}
@@ -137,9 +137,9 @@ template:
             {%- endfor -%}
             {{ n.t }}
           coldest_room: >-
-            {%- set ROOMS = {'sensor.room_temp_up_loft': 'upstairs loft', 'sensor.room_temp_down_kitchen': 'kitchen',
-                             'sensor.room_temp_up_beds': 'upstairs bedrooms', 'sensor.room_temp_down_beds': 'downstairs bedrooms',
-                             'sensor.room_temp_bsmt': 'basement'} -%}
+            {%- set ROOMS = {'sensor.temp_up_loft': 'upstairs loft', 'sensor.temp_down_kitchen': 'kitchen',
+                             'sensor.temp_up_beds': 'upstairs bedrooms', 'sensor.temp_down_beds': 'downstairs bedrooms',
+                             'sensor.temp_bsmt': 'basement'} -%}
             {%- set n = namespace(room=none, t=none) -%}
             {%- for e, label in ROOMS.items() if is_number(states(e)) -%}
               {%- set v = states(e) | float -%}
@@ -148,8 +148,8 @@ template:
             {%- endfor -%}
             {{ n.room }}
           coldest_f: &coldest_f >-
-            {%- set ROOMS = ['sensor.room_temp_up_loft', 'sensor.room_temp_down_kitchen', 'sensor.room_temp_up_beds',
-                             'sensor.room_temp_down_beds', 'sensor.room_temp_bsmt'] -%}
+            {%- set ROOMS = ['sensor.temp_up_loft', 'sensor.temp_down_kitchen', 'sensor.temp_up_beds',
+                             'sensor.temp_down_beds', 'sensor.temp_bsmt'] -%}
             {%- set n = namespace(t=none) -%}
             {%- for e in ROOMS if is_number(states(e)) -%}
               {%- set v = states(e) | float -%}
@@ -167,16 +167,16 @@ template:
         delay_on: "00:15:00"     # COLD_MIN
         delay_off: "00:15:00"    # COLD_CLEAR_MIN
         availability: >-
-          {{ ['sensor.room_temp_up_loft', 'sensor.room_temp_down_kitchen', 'sensor.room_temp_up_beds', 'sensor.room_temp_down_beds',
-              'sensor.room_temp_aframe', 'sensor.room_temp_bsmt'] | map('states') | select('is_number') | list | count > 0 }}
+          {{ ['sensor.temp_up_loft', 'sensor.temp_down_kitchen', 'sensor.temp_up_beds', 'sensor.temp_down_beds',
+              'sensor.temp_aframe', 'sensor.temp_bsmt'] | map('states') | select('is_number') | list | count > 0 }}
         state: >-
           {%- set COLD_F = 38 -%}
           {%- set COLD_CLEAR_F = 39 -%}
           {%- set COLD_ROOMS = ['upstairs loft', 'kitchen', 'upstairs bedrooms', 'downstairs bedrooms',
                                 'basement'] -%}
-          {%- set ROOMS = {'sensor.room_temp_up_loft': 'upstairs loft', 'sensor.room_temp_down_kitchen': 'kitchen',
-                           'sensor.room_temp_up_beds': 'upstairs bedrooms', 'sensor.room_temp_down_beds': 'downstairs bedrooms',
-                           'sensor.room_temp_aframe': 'A-frame', 'sensor.room_temp_bsmt': 'basement'} -%}
+          {%- set ROOMS = {'sensor.temp_up_loft': 'upstairs loft', 'sensor.temp_down_kitchen': 'kitchen',
+                           'sensor.temp_up_beds': 'upstairs bedrooms', 'sensor.temp_down_beds': 'downstairs bedrooms',
+                           'sensor.temp_aframe': 'A-frame', 'sensor.temp_bsmt': 'basement'} -%}
           {%- set prev = (this.attributes.get('names') if this.attributes is defined and this.attributes else none) or [] -%}
           {%- set n = namespace(names=[]) -%}
           {%- for e, label in ROOMS.items() if label in COLD_ROOMS and is_number(states(e)) -%}
@@ -191,9 +191,9 @@ template:
             {%- set COLD_CLEAR_F = 39 -%}
             {%- set COLD_ROOMS = ['upstairs loft', 'kitchen', 'upstairs bedrooms', 'downstairs bedrooms',
                                   'basement'] -%}
-            {%- set ROOMS = {'sensor.room_temp_up_loft': 'upstairs loft', 'sensor.room_temp_down_kitchen': 'kitchen',
-                             'sensor.room_temp_up_beds': 'upstairs bedrooms', 'sensor.room_temp_down_beds': 'downstairs bedrooms',
-                             'sensor.room_temp_aframe': 'A-frame', 'sensor.room_temp_bsmt': 'basement'} -%}
+            {%- set ROOMS = {'sensor.temp_up_loft': 'upstairs loft', 'sensor.temp_down_kitchen': 'kitchen',
+                             'sensor.temp_up_beds': 'upstairs bedrooms', 'sensor.temp_down_beds': 'downstairs bedrooms',
+                             'sensor.temp_aframe': 'A-frame', 'sensor.temp_bsmt': 'basement'} -%}
             {%- set prev = (this.attributes.get('names') if this.attributes is defined and this.attributes else none) or [] -%}
             {%- set n = namespace(names=[]) -%}
             {%- for e, label in ROOMS.items() if label in COLD_ROOMS and is_number(states(e)) -%}

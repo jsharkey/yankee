@@ -32,7 +32,7 @@ probes = open(os.path.join(PKG_DIR, "hvac_probes.yaml")).read()
 c.eq(probes.count("cdale_halt_temperatures', 'on') else probe.f"), 1, "the feed state (shared anchor)")
 for f in ("hvac_control.yaml", "alerts.yaml", "water_heater_model.yaml", "cdale_log.yaml"):
     txt = open(os.path.join(PKG_DIR, f)).read()
-    c.true("sensor.temp_up_loft" not in txt and "sensor.temp_bsmt" not in txt and "'sensor.temp_' ~" not in txt,
+    c.true("sensor.hvac_temp_up_loft" not in txt and "sensor.hvac_temp_bsmt" not in txt and "'sensor.hvac_temp_' ~" not in txt,
            f + ": reads the room sensors, not the Follow Me feeds")
 # Alerts never halt.
 for f in ("alerts.yaml", "hvac_watchdog.yaml", "hvac_probes.yaml"):

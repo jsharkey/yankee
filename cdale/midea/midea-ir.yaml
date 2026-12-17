@@ -16,7 +16,7 @@
 # update, typically ~5 min), then stops (yankee_midea_ir.h), so the unit holds
 # the fallback on its own thermistor. Staleness is HA's call: a reading that
 # just hasn't changed keeps Follow Me going; when HA has timed out or dropped
-# every probe for the zone, sensor.temp_<zone> goes unavailable (NaN here) and
+# every probe for the zone, sensor.hvac_temp_<zone> goes unavailable (NaN here) and
 # Follow Me stops after the ride-through. When HA comes back it re-applies every area's desired state.
 # Off-grid, HA may also cap the head's demand (sensor.hvac_cap_<zone>, see the
 # demand cap in yankee_midea_ir.h); the cap only shapes Follow Me, so it goes
@@ -184,11 +184,11 @@ sensor:
   - platform: homeassistant
     id: temp_from_ha
     # Home Assistant entity IDs use underscores.
-    entity_id: sensor.temp_${ zone | replace('-', '_') }
+    entity_id: sensor.hvac_temp_${ zone | replace('-', '_') }
     internal: true
     # NaN is let through on purpose: when HA has no good room probe left (all
     # stale, stuck, missing or outliers: hvac_probes.yaml makes
-    # sensor.temp_<zone> unavailable), Follow Me keeps the last good reading
+    # sensor.hvac_temp_<zone> unavailable), Follow Me keeps the last good reading
     # for the 10-min ride-through, then stops and the unit regulates on its
     # own thermistor. The node keeps no staleness timer of its own.
     filters:
