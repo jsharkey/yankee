@@ -582,7 +582,7 @@ script:
     fields:
       area: {description: "family, bedrooms, a_frame, basement", required: true}
       zone: {description: "upstairs_loft, ...", required: true}
-      reason: {description: "change (desired state changed) or reassert (node reconnected)", required: true}
+      reason: {description: "change (desired state changed), reassert (node reconnected), or startup / grid_known (cdale_log.yaml's startup sweep)", required: true}
       prev_cap: {description: "the zone's cap before this change (logged when only the cap moved)", required: false}
     variables:
       sensor_id: "{{ 'sensor.hvac_' ~ area ~ '_desired' }}"
