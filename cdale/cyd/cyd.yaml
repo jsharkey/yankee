@@ -7,19 +7,19 @@
 # points the right zone at entities that don't exist and hides it.
 #
 # On-grid: warmer/cooler set T to the imported T +/- 1 (60-80F); Home
-# Assistant then picks the mode and the climate setpoint from T, and the panel
-# shows the climate's actual target. A long press on warmer or cooler turns
+# Assistant then picks the mode and the climate setpoint from T. The panel
+# shows T itself (e.g. 70°), never the unit's setpoint (e.g. heat 68). A long press on warmer or cooler turns
 # the zone's power switch off; while the unit is off the panel shows the power
 # icon in place of the target, and a tap on it turns the switch back on.
 # Nothing here sets hvac_mode.
 # Off-grid (binary_sensor.offgrid_active on): warmer, cooler and power are
-# hidden; the target is still shown, plain (empty while the unit is off);
+# hidden; T is still shown, plain (empty while the unit is off);
 # the showers of hot water left are shown (sensor.hot_water_left, attribute
 # showers) as a shower icon and the number, coloured red under 0.5, yellow
 # 0.5-1.5 and green from 1.5.
 # All show/hide is done by one script, panel_update, which every input calls.
 # Home Assistant lost: once the panel has had no Home Assistant connection
-# (one subscribed to states, so a log viewer doesn't count) for 5 min, from
+# (one subscribed to states, so a log viewer doesn't count) for 10 min, from
 # boot or from a drop, it shows page_offline, bouncing like the away text, over
 # the awake/asleep pages; when Home Assistant is back, panel_update returns to
 # the page house_awake calls for. ha_check (every second) owns the
@@ -142,19 +142,14 @@ sensor:
             static char buf[32];
             snprintf(buf, sizeof(buf), "\U0000e846 %.0f°", id(zone_left_current).state);
             return buf;
-  # The climate's actual target, shown on the panel (panel_update writes it).
-  - platform: homeassistant
-    id: zone_left_actual
-    entity_id: ${zone_left}
-    attribute: temperature
-    internal: true
-    on_value:
-      - script.execute: panel_update
-  # The zone's T (Home Assistant derives the setpoint from it).
+  # The zone's T (input_number.hvac_target_<zone>), shown on the panel (panel_update writes it).
+  # Not the climate's setpoint: Home Assistant derives that from T (e.g. heat at T - 2).
   - platform: homeassistant
     id: zone_left_target
     entity_id: ${zone_left_target}
     internal: true
+    on_value:
+      - script.execute: panel_update
   - platform: homeassistant
     id: zone_right_current
     entity_id: ${zone_right}
@@ -167,19 +162,14 @@ sensor:
             static char buf[32];
             snprintf(buf, sizeof(buf), "\U0000e846 %.0f°", id(zone_right_current).state);
             return buf;
-  # The climate's actual target, shown on the panel (panel_update writes it).
-  - platform: homeassistant
-    id: zone_right_actual
-    entity_id: ${zone_right}
-    attribute: temperature
-    internal: true
-    on_value:
-      - script.execute: panel_update
-  # The zone's T (Home Assistant derives the setpoint from it).
+  # The zone's T (input_number.hvac_target_<zone>), shown on the panel (panel_update writes it).
+  # Not the climate's setpoint: Home Assistant derives that from T (e.g. heat at T - 2).
   - platform: homeassistant
     id: zone_right_target
     entity_id: ${zone_right_target}
     internal: true
+    on_value:
+      - script.execute: panel_update
   - platform: homeassistant
     id: pv_power
     entity_id: sensor.18kpv_pv_power
@@ -725,11 +715,12 @@ script:
       - lambda: |-
           const uint32_t now = millis();
           if (global_api_server->is_connected(true)) id(ha_last_seen) = now;
-          const bool offline = now - id(ha_last_seen) >= 300000;
+          // 10 min: an HA update or reboot (typically ~5 min) shouldn't flash the page.
+          const bool offline = now - id(ha_last_seen) >= 600000;
           if (offline != id(ha_offline)) {
             id(ha_offline) = offline;
             if (offline) {
-              ESP_LOGW("panel", "No Home Assistant for 5 min: offline page");
+              ESP_LOGW("panel", "No Home Assistant for 10 min: offline page");
             } else {
               ESP_LOGI("panel", "Home Assistant back");
             }
@@ -778,23 +769,24 @@ script:
               return id(page_offline).is_showing();
           then:
             - lvgl.page.show: page_asleep
-      # The target: the climate's actual target; empty while the unit is off
-      # (on-grid the power icon takes its place).
+      # The target: the zone's T (hvac_target_<zone>, e.g. 70°), never the
+      # unit's own setpoint (which Home Assistant derives from T); empty while
+      # the unit is off (on-grid the power icon takes its place).
       - lvgl.label.update:
           id: text_left_target
           text: !lambda |-
             static char buf[32];
             if (id(zone_left_mode).state == "off") return "";
-            if (std::isnan(id(zone_left_actual).state)) return "";
-            snprintf(buf, sizeof(buf), "%.0f°", id(zone_left_actual).state);
+            if (std::isnan(id(zone_left_target).state)) return "";
+            snprintf(buf, sizeof(buf), "%.0f°", id(zone_left_target).state);
             return buf;
       - lvgl.label.update:
           id: text_right_target
           text: !lambda |-
             static char buf[32];
             if (id(zone_right_mode).state == "off") return "";
-            if (std::isnan(id(zone_right_actual).state)) return "";
-            snprintf(buf, sizeof(buf), "%.0f°", id(zone_right_actual).state);
+            if (std::isnan(id(zone_right_target).state)) return "";
+            snprintf(buf, sizeof(buf), "%.0f°", id(zone_right_target).state);
             return buf;
       - if:
           condition:

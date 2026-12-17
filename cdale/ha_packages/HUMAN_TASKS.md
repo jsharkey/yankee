@@ -85,6 +85,11 @@ units or sign), or give the right one.
       keep the last value across a reboot. It starts as off-grid (the safe side) until HA reports.
 - [ ] First flash of the IR nodes: the grid memory (`last_grid`) starts as "never heard", treated as
       on-grid, until HA reports. Only that value is kept in flash; setpoints and modes are not.
+- [ ] Flash the IR nodes again after this pass: the node no longer stops Follow Me for a room
+      temperature that just hasn't changed (`follow_me_timeout` is gone; HA's probe staleness decides,
+      and an unavailable `sensor.temp_<zone>` stops Follow Me after the ride-through), and the
+      ride-through is now 10 min (an HA update takes ~5). Flash the CYDs too: the offline page now waits
+      10 min, and the panel shows the zone's T (`hvac_target_<zone>`), not the unit's setpoint.
 - [ ] Note the new reboot timeouts on the IR and water-heater nodes: no reboot on a lost API (the
       fallback handles it), and Wi-Fi reboots after 60 min instead of 15, so the 15-min fallback can run.
 - [ ] Once nothing else uses it, retire the panels' old `input_boolean.electrical_grid_online` mirror:
@@ -94,7 +99,7 @@ units or sign), or give the right one.
       the node logs `Demand cap +3C` and its Follow Me lines say `demand cap` while the room is
       colder than the bound.
 - [ ] Flash the well node (`cdale/well.yaml`): it now keeps the pump as it is when HA is lost.
-- [ ] Check a CYD's offline page: stop HA (or unplug the panel's network) for 5 min; it should show
+- [ ] Check a CYD's offline page: stop HA (or unplug the panel's network) for 10 min; it should show
       the offline text bouncing, and return to the right page when HA is back.
 - [ ] After deploying, test-fire each alert (e.g. set a state in Developer Tools → States) and check
       the Pushover arrives and the log gets an `alert` record.
@@ -147,7 +152,3 @@ units or sign), or give the right one.
 
 - **Alerts:** should clearing also send a Pushover ("house warm again")? Today it's only logged.
 - **Alerts:** is 2 h the right quiet time before `boiler_firing` clears?
-- **IR nodes:** Follow Me also stops when the room temperature hasn't *changed* for
-  `follow_me_timeout` (180 min): HA only sends a state when it changes, and a mean that holds to
-  0.1 °F for 3 h in a steady house would look stale. HA now judges staleness itself
-  (`hvac_probes.yaml`), so raise it to e.g. 12 h?

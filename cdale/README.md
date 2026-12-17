@@ -76,7 +76,7 @@ outdoors than indoors, else COOL.
 
 **The CYD panels:**
 - **On-grid:** warmer and cooler change the zone's T. A long press turns the zone's switch off; tapping
-  the power icon turns it back on. The panel shows the unit's actual target.
+  the power icon turns it back on. The panel shows the zone's T (e.g. 70 °F), not the unit's setpoint (e.g. heat 68).
 - **Off-grid:** the buttons are hidden ("limp" mode) and the panel shows the hot water left as showers:
   red under 0.5, yellow 0.5-1.5, green from 1.5.
 
@@ -164,7 +164,7 @@ alerts read) is the mean of one or more probes, in °F. A probe is left out whil
   stays out until it reports again;
 - **an outlier:** with 3 or more good probes, more than 5 °F from their median.
 
-With no good probe left the sensor is unavailable. The IR node rides through 5 min on the last good
+With no good probe left the sensor is unavailable. The IR node rides through 10 min on the last good
 reading, then stops Follow Me and the unit runs on its own thermistor (one Pushover, and the log says so); the controllers hold that area. Drops and
 returns lasting 2 min are logged (controller `probes`); seconds-long blips (ZHA restarts) aren't.
 
@@ -180,11 +180,11 @@ without HA:**
 - **last known off-grid:** every unit goes off and the water heater to vacation. Nothing runs from
   the battery unattended.
 
-Follow Me rides through 5 min without HA (an HA reboot) on the last good room temperature, then
+Follow Me rides through 10 min without HA (an HA reboot or update, typically ~5 min) on the last good room temperature, then
 stops, so the unit uses its own thermistor. When HA comes
 back it re-applies each zone; that's logged as `reassert`, not as a person's change.
 
-**The panels and the well:** a CYD panel with no Home Assistant for 5 min shows "Smart home system
+**The panels and the well:** a CYD panel with no Home Assistant for 10 min shows "Smart home system
 offline / Check network rack in battery room", bouncing like the away text, until HA is back. The
 well pump node keeps the pump as it is when HA is lost (after a power cut: its last state, else off)
 and doesn't reboot for a lost API.
