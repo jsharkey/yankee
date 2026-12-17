@@ -31,7 +31,11 @@
 #                median of the sources that did report in that time: frozen while the room moved. It
 #                then stays stuck until it reports again. Needs one fresh source to compare with.
 #   outlier      with 3 or more good sources, more than OUTLIER_F from their median (a probe in the
-#                sun, on a cold wall, or reading wrong).
+#                sun, on a cold wall, or reading wrong). Not sticky: each evaluation starts afresh, so
+#                when a second probe joins a dropped one, that pair becomes the majority and the other
+#                is dropped (a bedroom with its window open overnight, then another). Never drops every
+#                good source: with no majority (an even split, e.g. 2 and 2 more than 2 * OUTLIER_F
+#                apart) none is dropped and the mean is of all of them.
 # With every source dropped both sensors are UNAVAILABLE. The IR node then gets no temperature (NaN),
 # keeps sending the last good reading for its 10-min ride-through (follow_me_ride_through, also what
 # covers an HA reboot or update), then stops Follow Me, and the unit regulates on its own return-air
@@ -106,10 +110,12 @@ template:
                 {%- set n.out = n.out + [r] -%}
               {%- endif -%}
             {%- endfor -%}
-            {#- 3. outliers, only with 3 or more good sources -#}
+            {#- 3. outliers, only with 3 or more good sources, and never all of them (an even split,
+                   e.g. 2 and 2 more than 2 * OUTLIER_F apart, puts every source far from the median:
+                   then there is no majority, and none is dropped) -#}
             {%- set good = n.out | selectattr('status', 'eq', 'ok') | map(attribute='f') | list -%}
-            {%- if good | count >= 3 -%}
-              {%- set m = good | median -%}
+            {%- set m = good | median if good | count >= 3 else none -%}
+            {%- if m is not none and good | select('le', m + OUTLIER_F) | select('ge', m - OUTLIER_F) | list | count > 0 -%}
               {%- set n.rows = [] -%}
               {%- for r in n.out -%}
                 {%- set n.rows = n.rows + [dict(r, status='outlier') if r.status == 'ok' and (r.f - m) | abs > OUTLIER_F else r] -%}

@@ -166,6 +166,18 @@ p, av, st = probe([A, B, C, D], {A: 68, B: 69, C: 80, D: "unknown"}, reported={B
 c.eq((st, p["dropped"]), (74.0, {B: "stale", D: "missing"}), "outlier test only over good sources")
 c.eq(set(p["sources"]), {A, B, C, D}, "every source listed")
 c.eq(p["sources"][B], {"f": 69.0, "status": "stale"}, "source row")
+# a new majority takes over: A's window open, then B's too (outlier is not sticky)
+p, av, st = probe([A, B, C], {A: 60, B: 70, C: 70})
+c.eq((st, p["dropped"]), (70.0, {A: "outlier"}), "window open: A dropped")
+p, av, st = probe([A, B, C], {A: 60, B: 60, C: 70}, was=p["dropped"])
+c.eq((st, p["dropped"]), (60.0, {C: "outlier"}), "A and B agree: C dropped, A back")
+# never every source: an even split has no majority, so none is dropped
+p, av, st = probe([A, B, C, D], {A: 58, B: 58, C: 70, D: 70})
+c.eq((st, p["dropped"]), (64.0, {}), "2 and 2 split: none dropped")
+p, av, st = probe([A, B, C, D], {A: 58, B: 58, C: 68, D: 68})
+c.eq((st, p["dropped"]), (63.0, {}), "2 and 2 within 2 * OUTLIER_F: none dropped")
+p, av, st = probe([A, B, C], {A: 58, B: 64, C: 70})
+c.eq((st, p["dropped"]), (64.0, {A: "outlier", C: "outlier"}), "evenly spread: the middle one kept")
 
 # ------------------------------------------------------------ the log automation
 v = auto["actions"][0]["variables"]
