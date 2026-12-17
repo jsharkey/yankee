@@ -2,11 +2,13 @@
 #
 # Each alert is a binary sensor binary_sensor.alert_<name>, on while the condition holds (debounced by
 # delay_on / delay_off, or by `for:` on its triggers), with the numbers in its attributes.
-# alerts_notify sends ONE Pushover when it turns on and writes a cdale_log record (controller `alert`,
-# rule `alert_<name>`, action `alert`); alerts_cleared writes action `cleared` when it turns off (no
-# Pushover). No repeat until the sensor has gone off and back on. For house_cold and node_offline, a room
-# or node that joins an episode already on gets one follow-up (action `alert_more`), so one room or node
-# left cold or offline for days doesn't hide the next one.
+# alerts_notify sends a Pushover when it turns on and writes a cdale_log record (controller `alert`,
+# rule `alert_<name>`, action `alert`), then again every ALERT_REPEAT_MIN (2 h) while it stays on
+# (action `repeat`, "still on after N h"), counted from when it turned on; alerts_cleared writes action
+# `cleared` when it turns off (no Pushover). For house_cold and node_offline, a room or node that joins an
+# episode already on gets one follow-up at once (action `alert_more`). The grid itself (grid_change) is
+# not a state alert: being off-grid for days sends only the two messages, grid lost and grid back.
+# (hvac_watchdog.yaml's mode mismatch and hvac_probes.yaml's lost room probe repeat the same way.)
 #
 #   boiler_firing    the propane boiler (set to 40 °F by hand, no HA control) draws > BOILER_FIRING_W for
 #                    BOILER_FIRING_MIN: the house fell to 40 °F somewhere, the heat pumps aren't keeping up
@@ -39,13 +41,26 @@
 #                    the inverter's SOC and the Emporia boiler circuit (that one stands for the whole
 #                    Emporia monitor). An entity ID that doesn't exist at all is NOT flagged.
 #                    Attributes: names, entities.
+#   grid_unknown     neither the inverter (sensor.18kpv_grid_frequency and sensor.18kpv_eps_power) nor
+#                    the Emporia grid CTs (sensor.emporia_monitor_phase_a_power / _phase_b_power) report,
+#                    for GRID_UNKNOWN_MIN: nothing can tell on-grid from off-grid, so the off-grid gate
+#                    (offgrid_core.yaml) is unavailable; the water heater goes off and the heat pumps hold.
+#                    Off after GRID_UNKNOWN_CLEAR_MIN with either back. Attributes: missing.
+#   grid_disagree    the inverter reports off-grid (its test in offgrid_core.yaml) while the Emporia grid CTs
+#                    still see more than EMPORIA_GRID_MIN_W (0.3 W) on the mains, for GRID_DISAGREE_MIN: the
+#                    grid is there but the 18kPV doesn't see it, so its grid fuse or breaker has likely
+#                    tripped or come loose (on-grid the mains always carry at least the EV charger's display,
+#                    ~1 W). GRID_DISAGREE_MIN (15) outlasts the inverter's reconnect wait (~5 min) after a
+#                    real outage. Off after GRID_DISAGREE_CLEAR_MIN. Attributes: grid_hz, eps_w, emporia_w.
 #   grid_change      not a sensor: one informational Pushover when binary_sensor.offgrid_active turns on
-#                    (grid lost) and one when it turns off (grid back), with the SOC; logged as action
-#                    grid_lost / grid_back. Transitions from unknown / unavailable are ignored.
+#                    (grid lost) and one when it turns off (grid back), with the SOC, the inverter's grid
+#                    frequency and L1 voltage, the Emporia grid CTs' power, and which one the gate went by; logged as action grid_lost / grid_back. Transitions from unknown / unavailable
+#                    are ignored. No repeats.
 #
 # Entities
 #   binary_sensor.alert_boiler_firing, binary_sensor.alert_house_cold, binary_sensor.alert_battery_low,
-#   binary_sensor.alert_battery_heating, binary_sensor.alert_well_running, binary_sensor.alert_node_offline
+#   binary_sensor.alert_battery_heating, binary_sensor.alert_well_running, binary_sensor.alert_node_offline,
+#   binary_sensor.alert_grid_unknown, binary_sensor.alert_grid_disagree
 #   sensor.alert_tunables   state = the number of alerts on; attribute `tunables` (every tunable below)
 #
 # Tunables (named constants in the templates and delays below; test_alerts.py checks they agree with
@@ -57,12 +72,15 @@
 #   BATTERY_HEATING_CLEAR_MIN 5
 #   WELL_W 200 W, WELL_MIN 20, WELL_CLEAR_MIN 5
 #   NODE_OFFLINE_MIN 30, NODE_CLEAR_MIN 2, NODES
+#   GRID_UNKNOWN_MIN 10, GRID_UNKNOWN_CLEAR_MIN 2, GRID_DISAGREE_MIN 15, GRID_DISAGREE_CLEAR_MIN 5,
+#   EMPORIA_GRID_MIN_W 0.3 W (as the gate's fallback in offgrid_core.yaml)
+#   ALERT_REPEAT_MIN 120 (the repeat, checked every 10 min)
 # Power sensors may report W or kW (unit_of_measurement 'kW' is multiplied by 1000); room sensors °F or
 # °C (converted).
 #
 # PLACEHOLDERS: notify.pushover (the Pushover notify service, as in hvac_watchdog.yaml),
 #   sensor.emporia_monitor_boiler_power, sensor.emporia_monitor_well_power, valve.sprinkler_main_valve,
-#   switch.water_heater. The room sensors sensor.temp_* are hvac_probes.yaml's.
+#   switch.water_heater. The room sensors sensor.temp_* are hvac_probes.yaml's (never halted).
 
 template:
   - sensor:
@@ -72,7 +90,8 @@ template:
         state: >-
           {{ expand(['binary_sensor.alert_boiler_firing', 'binary_sensor.alert_house_cold',
                      'binary_sensor.alert_battery_low', 'binary_sensor.alert_battery_heating',
-                     'binary_sensor.alert_well_running', 'binary_sensor.alert_node_offline'])
+                     'binary_sensor.alert_well_running', 'binary_sensor.alert_node_offline',
+                     'binary_sensor.alert_grid_unknown', 'binary_sensor.alert_grid_disagree'])
              | selectattr('state', 'eq', 'on') | list | count }}
         attributes:
           tunables: >-
@@ -84,7 +103,10 @@ template:
                 'HP_BATTERY_W': 500, 'HP_BATTERY_MIN': 10, 'ELEMENT_BATTERY_W': 1000,
                 'ELEMENT_BATTERY_MIN': 2, 'BATTERY_HEATING_CLEAR_MIN': 5,
                 'WELL_W': 200, 'WELL_MIN': 20, 'WELL_CLEAR_MIN': 5,
-                'NODE_OFFLINE_MIN': 30, 'NODE_CLEAR_MIN': 2} }}
+                'NODE_OFFLINE_MIN': 30, 'NODE_CLEAR_MIN': 2,
+                'GRID_UNKNOWN_MIN': 10, 'GRID_UNKNOWN_CLEAR_MIN': 2, 'GRID_DISAGREE_MIN': 15,
+                'GRID_DISAGREE_CLEAR_MIN': 5, 'EMPORIA_GRID_MIN_W': 0.3,
+                'ALERT_REPEAT_MIN': 120} }}
 
   - binary_sensor:
       # ------------------------------------------------------------ boiler_firing
@@ -272,6 +294,59 @@ template:
                | selectattr('last_changed', 'le', now() - timedelta(minutes=NODE_OFFLINE_MIN))
                | map(attribute='entity_id') | list }}
 
+      # ------------------------------------------------------------ grid_unknown
+      - name: "Alert Grid Unknown"
+        unique_id: alert_grid_unknown
+        icon: mdi:transmission-tower-off
+        delay_on: "00:10:00"     # GRID_UNKNOWN_MIN
+        delay_off: "00:02:00"    # GRID_UNKNOWN_CLEAR_MIN
+        state: >-
+          {%- set inverter = has_value('sensor.18kpv_grid_frequency') and has_value('sensor.18kpv_eps_power') -%}
+          {%- set emporia = ['sensor.emporia_monitor_phase_a_power', 'sensor.emporia_monitor_phase_b_power']
+                            | select('has_value') | list | count > 0 -%}
+          {{ not inverter and not emporia }}
+        attributes:
+          missing: >-
+            {%- set n = namespace(m=[]) -%}
+            {%- if not (has_value('sensor.18kpv_grid_frequency') and has_value('sensor.18kpv_eps_power')) -%}
+              {%- set n.m = n.m + ['the 18kPV inverter'] -%}
+            {%- endif -%}
+            {%- if ['sensor.emporia_monitor_phase_a_power', 'sensor.emporia_monitor_phase_b_power']
+                   | select('has_value') | list | count == 0 -%}
+              {%- set n.m = n.m + ['the Emporia grid CTs'] -%}
+            {%- endif -%}
+            {{ n.m }}
+
+      # ------------------------------------------------------------ grid_disagree
+      - name: "Alert Grid Disagree"
+        unique_id: alert_grid_disagree
+        icon: mdi:fuse-alert
+        delay_on: "00:15:00"     # GRID_DISAGREE_MIN
+        delay_off: "00:05:00"    # GRID_DISAGREE_CLEAR_MIN
+        availability: >-
+          {{ has_value('sensor.18kpv_grid_frequency') and has_value('sensor.18kpv_eps_power')
+             and ['sensor.emporia_monitor_phase_a_power', 'sensor.emporia_monitor_phase_b_power']
+                 | select('has_value') | list | count > 0 }}
+        state: >-
+          {%- set EMPORIA_GRID_MIN_W = 0.3 -%}
+          {#- the inverter test (offgrid_core.yaml's gate) -#}
+          {%- set inverter_off = not (states('sensor.18kpv_grid_frequency') | float(0) >= 50
+                                      and states('sensor.18kpv_eps_power') | float(0) <= 0) -%}
+          {%- set n = namespace(w=0) -%}
+          {%- for e in ['sensor.emporia_monitor_phase_a_power', 'sensor.emporia_monitor_phase_b_power'] -%}
+            {%- set n.w = n.w + (states(e) | float(0) * (1000 if state_attr(e, 'unit_of_measurement') == 'kW' else 1)) | abs -%}
+          {%- endfor -%}
+          {{ inverter_off and n.w > EMPORIA_GRID_MIN_W }}
+        attributes:
+          grid_hz: "{{ states('sensor.18kpv_grid_frequency') | float(none) }}"
+          eps_w: "{{ states('sensor.18kpv_eps_power') | float(none) }}"
+          emporia_w: >-
+            {%- set n = namespace(w=0) -%}
+            {%- for e in ['sensor.emporia_monitor_phase_a_power', 'sensor.emporia_monitor_phase_b_power'] -%}
+              {%- set n.w = n.w + (states(e) | float(0) * (1000 if state_attr(e, 'unit_of_measurement') == 'kW' else 1)) | abs -%}
+            {%- endfor -%}
+            {{ n.w | round(1) }}
+
   # ------------------------------------------------------------ battery_heating (trigger-based: two delays)
   - triggers:
       - trigger: template
@@ -354,81 +429,125 @@ template:
 
 automation:
   - id: alerts_notify
-    alias: "Alerts: one Pushover per episode"
-    description: "Read only. One Pushover and one cdale_log record when an alert turns on."
+    alias: "Alerts: a Pushover when an alert turns on, and every 2 h while it stays on"
+    description: "Read only. A Pushover and a cdale_log record when an alert turns on, repeated every 2 h."
     mode: queued
     max: 10
     triggers:
       - trigger: state
-        entity_id:
+        entity_id: &alert_sensors
           - binary_sensor.alert_boiler_firing
           - binary_sensor.alert_house_cold
           - binary_sensor.alert_battery_low
           - binary_sensor.alert_battery_heating
           - binary_sensor.alert_well_running
           - binary_sensor.alert_node_offline
+          - binary_sensor.alert_grid_unknown
+          - binary_sensor.alert_grid_disagree
         # from off, unknown (true at start) or unavailable (a sensor came back with the condition holding)
         not_from: "on"
         to: "on"
+        id: alert
+      - trigger: time_pattern
+        minutes: "/10"
+        id: repeat
     actions:
       - variables:
-          name: "{{ trigger.entity_id | replace('binary_sensor.alert_', '') }}"
-          title: >-
-            {{ {'boiler_firing': 'Boiler is firing', 'house_cold': 'House is cold',
-                'battery_low': 'Battery low (off-grid)', 'battery_heating': 'Heating from the battery',
-                'well_running': 'Well pump running', 'node_offline': 'Node offline'}.get(name, name) }}
-          message: >-
-            {%- set e = trigger.entity_id -%}
-            {%- set grid = 'off-grid' if is_state('binary_sensor.offgrid_active', 'on') else 'on-grid' -%}
-            {%- if name == 'boiler_firing' -%}
-              The boiler has drawn {{ state_attr(e, 'boiler_w') }} W for 5 min: the house fell to its 40 °F
-              backstop, the heat pumps aren't keeping up. Coldest: {{ state_attr(e, 'coldest_room') or 'no reading' }}
-              {{- ' ' ~ state_attr(e, 'coldest_f') ~ ' °F' if state_attr(e, 'coldest_f') is not none else '' }}
-              ({{ grid }}{{ ', solar window closed' if grid == 'off-grid'
-                 and is_state('binary_sensor.offgrid_solar_window', 'off') else '' }}).
-            {%- elif name == 'house_cold' -%}
-              {%- set t = state_attr(e, 'temps') or {} -%}
-              Below 38 °F for 15 min: {% for r in state_attr(e, 'names') or [] -%}
-                {{ r }}{{ ' ' ~ t[r] ~ ' °F' if r in t else '' }}{{ ', ' if not loop.last else '.' }}
-              {%- endfor %}
-              The boiler should hold 40 °F: check it and the propane.
-            {%- elif name == 'battery_low' -%}
-              Off-grid, the battery is at {{ state_attr(e, 'soc') }} % (alert below 25 %, reserve floor 15 %).
-              Cut what you can.
-            {%- elif name == 'battery_heating' -%}
-              Off-grid with the solar window closed, but
-              {{ 'the heat pumps draw ' ~ state_attr(e, 'hp_w') ~ ' W' if state_attr(e, 'cause') == 'hp'
-                 else 'the water-heater element draws ' ~ state_attr(e, 'element_w') ~ ' W' }}
-              from the battery (SOC {{ state_attr(e, 'soc') }} %). The controllers should have stopped it.
-            {%- elif name == 'well_running' -%}
-              The well pump has run at {{ state_attr(e, 'well_w') }} W for 20 min without a break, with the
-              sprinkler valve {{ state_attr(e, 'valve') }}: a leak, a burst pipe or a tap left running?
-            {%- elif name == 'node_offline' -%}
-              Unavailable for 30 min or more: {{ (state_attr(e, 'names') or []) | join(', ') }}.
-              HA can't see or control them (the heat-pump and water-heater nodes fall back on their own).
-            {%- else -%}{{ name }} is on.
+          # the alerts to send now: the one that turned on, or (each 10-min tick) those on for a whole
+          # number of ALERT_REPEAT_MIN periods. The tick time is snapped to the 10-min grid, so each
+          # 2-h mark falls in exactly one tick.
+          due: >-
+            {%- set ALERT_REPEAT_MIN = 120 -%}
+            {%- if trigger.id == 'alert' -%}{{ [trigger.entity_id] }}
+            {%- else -%}
+              {%- set t = (as_timestamp(now()) / 600) | round(0) * 600 -%}
+              {%- set p = ALERT_REPEAT_MIN * 60 -%}
+              {%- set n = namespace(d=[]) -%}
+              {%- for s in expand(['binary_sensor.alert_boiler_firing', 'binary_sensor.alert_house_cold',
+                                   'binary_sensor.alert_battery_low', 'binary_sensor.alert_battery_heating',
+                                   'binary_sensor.alert_well_running', 'binary_sensor.alert_node_offline',
+                                   'binary_sensor.alert_grid_unknown', 'binary_sensor.alert_grid_disagree'])
+                    if s.state == 'on' -%}
+                {%- set age = t - as_timestamp(s.last_changed) -%}
+                {%- if age >= p and age % p < 600 -%}{%- set n.d = n.d + [s.entity_id] -%}{%- endif -%}
+              {%- endfor -%}
+              {{ n.d }}
             {%- endif -%}
-          extra: >-
-            {%- set e = trigger.entity_id -%}
-            {%- set KEYS = {'boiler_firing': ['boiler_w', 'coldest_f'], 'house_cold': ['coldest_f'],
-                            'battery_low': ['soc'], 'battery_heating': ['hp_w', 'element_w', 'soc'],
-                            'well_running': ['well_w'], 'node_offline': []} -%}
-            {%- set n = namespace(d={}) -%}
-            {%- for k in KEYS.get(name, []) -%}{%- set n.d = dict(n.d, **{k: state_attr(e, k)}) -%}{%- endfor -%}
-            {{ n.d }}
-      - action: notify.pushover   # PLACEHOLDER: the Pushover notify service
-        data:
-          title: "{{ title }}"
-          message: "{{ message.split() | join(' ') }}"
-        continue_on_error: true
-      - action: script.cdale_log
-        data:
-          controller: alert
-          rule: "alert_{{ name }}"
-          action: alert
-          to: "{{ (state_attr(trigger.entity_id, 'names') or []) | join(', ') }}"
-          why: "{{ message.split() | join(' ') }}"
-          extra: "{{ extra }}"
+      - repeat:
+          for_each: "{{ due }}"
+          sequence:
+            - variables:
+                alert: "{{ repeat.item }}"
+                name: "{{ alert | replace('binary_sensor.alert_', '') }}"
+                again: "{{ trigger.id == 'repeat' }}"
+                hours: >-
+                  {{ ((as_timestamp(now()) - as_timestamp((expand(alert) | first).last_changed)) / 3600) | round(0) | int }}
+                title: >-
+                  {{ {'boiler_firing': 'Boiler is firing', 'house_cold': 'House is cold',
+                      'battery_low': 'Battery low (off-grid)', 'battery_heating': 'Heating from the battery',
+                      'well_running': 'Well pump running', 'node_offline': 'Node offline',
+                      'grid_unknown': 'Grid state unknown', 'grid_disagree': 'Inverter off-grid, grid present'}.get(name, name) }}
+                message: >-
+                  {%- set e = alert -%}
+                  {%- set grid = 'off-grid' if is_state('binary_sensor.offgrid_active', 'on') else 'on-grid' -%}
+                  {%- if name == 'boiler_firing' -%}
+                    The boiler has drawn {{ state_attr(e, 'boiler_w') }} W for 5 min: the house fell to its 40 °F
+                    backstop, the heat pumps aren't keeping up. Coldest: {{ state_attr(e, 'coldest_room') or 'no reading' }}
+                    {{- ' ' ~ state_attr(e, 'coldest_f') ~ ' °F' if state_attr(e, 'coldest_f') is not none else '' }}
+                    ({{ grid }}{{ ', solar window closed' if grid == 'off-grid'
+                       and is_state('binary_sensor.offgrid_solar_window', 'off') else '' }}).
+                  {%- elif name == 'house_cold' -%}
+                    {%- set t = state_attr(e, 'temps') or {} -%}
+                    Below 38 °F for 15 min: {% for r in state_attr(e, 'names') or [] -%}
+                      {{ r }}{{ ' ' ~ t[r] ~ ' °F' if r in t else '' }}{{ ', ' if not loop.last else '.' }}
+                    {%- endfor %}
+                    The boiler should hold 40 °F: check it and the propane.
+                  {%- elif name == 'battery_low' -%}
+                    Off-grid, the battery is at {{ state_attr(e, 'soc') }} % (alert below 25 %, reserve floor 15 %).
+                    Cut what you can.
+                  {%- elif name == 'battery_heating' -%}
+                    Off-grid with the solar window closed, but
+                    {{ 'the heat pumps draw ' ~ state_attr(e, 'hp_w') ~ ' W' if state_attr(e, 'cause') == 'hp'
+                       else 'the water-heater element draws ' ~ state_attr(e, 'element_w') ~ ' W' }}
+                    from the battery (SOC {{ state_attr(e, 'soc') }} %). The controllers should have stopped it.
+                  {%- elif name == 'well_running' -%}
+                    The well pump has run at {{ state_attr(e, 'well_w') }} W for 20 min without a break, with the
+                    sprinkler valve {{ state_attr(e, 'valve') }}: a leak, a burst pipe or a tap left running?
+                  {%- elif name == 'node_offline' -%}
+                    Unavailable for 30 min or more: {{ (state_attr(e, 'names') or []) | join(', ') }}.
+                    HA can't see or control them (the heat-pump and water-heater nodes fall back on their own).
+                  {%- elif name == 'grid_unknown' -%}
+                    No reading from {{ (state_attr(e, 'missing') or []) | join(' or ') }} for 10 min: nothing can
+                    tell on-grid from off-grid. The water heater is off and the heat pumps hold their last
+                    state until one is back.
+                  {%- elif name == 'grid_disagree' -%}
+                    The inverter reports off-grid ({{ state_attr(e, 'grid_hz') }} Hz, EPS {{ state_attr(e, 'eps_w') }} W)
+                    but the Emporia grid CTs still see {{ state_attr(e, 'emporia_w') }} W on the mains, for 15 min:
+                    the 18kPV's grid fuse or breaker has likely tripped or come loose. The house is on the battery.
+                  {%- else -%}{{ name }} is on.
+                  {%- endif -%}
+                extra: >-
+                  {%- set e = alert -%}
+                  {%- set KEYS = {'boiler_firing': ['boiler_w', 'coldest_f'], 'house_cold': ['coldest_f'],
+                                  'battery_low': ['soc'], 'battery_heating': ['hp_w', 'element_w', 'soc'],
+                                  'well_running': ['well_w'], 'node_offline': [], 'grid_unknown': [],
+                                  'grid_disagree': ['grid_hz', 'eps_w', 'emporia_w']} -%}
+                  {%- set n = namespace(d={}) -%}
+                  {%- for k in KEYS.get(name, []) -%}{%- set n.d = dict(n.d, **{k: state_attr(e, k)}) -%}{%- endfor -%}
+                  {{ n.d }}
+            - action: notify.pushover   # PLACEHOLDER: the Pushover notify service
+              data:
+                title: "{{ title }}{{ ' (still on)' if again else '' }}"
+                message: "{{ ('Still on after ' ~ hours ~ ' h. ' if again else '') ~ message.split() | join(' ') }}"
+              continue_on_error: true
+            - action: script.cdale_log
+              data:
+                controller: alert
+                rule: "alert_{{ name }}"
+                action: "{{ 'repeat' if again else 'alert' }}"
+                to: "{{ (state_attr(alert, 'names') or []) | join(', ') }}"
+                why: "{{ ('still on after ' ~ hours ~ ' h: ' if again else '') ~ message.split() | join(' ') }}"
+                extra: "{{ extra }}"
 
   - id: alerts_more
     alias: "Alerts: a room or node joins an episode already on"
@@ -475,13 +594,7 @@ automation:
     max: 10
     triggers:
       - trigger: state
-        entity_id:
-          - binary_sensor.alert_boiler_firing
-          - binary_sensor.alert_house_cold
-          - binary_sensor.alert_battery_low
-          - binary_sensor.alert_battery_heating
-          - binary_sensor.alert_well_running
-          - binary_sensor.alert_node_offline
+        entity_id: *alert_sensors
         from: "on"
         to: "off"
     actions:
@@ -497,7 +610,7 @@ automation:
 
   - id: alerts_grid_change
     alias: "Alerts: grid lost / grid back"
-    description: "Informational: one Pushover each way, with the battery SOC."
+    description: "Informational: one Pushover each way (no repeats), with the SOC and the grid readings."
     mode: queued
     max: 5
     triggers:
@@ -514,10 +627,16 @@ automation:
     actions:
       - variables:
           soc: "{{ states('sensor.18kpv_battery_soc') | float(none) }}"
+          grid: >-
+            {%- set g = 'binary_sensor.offgrid_active' -%}
+            {{ {'source': state_attr(g, 'source'), 'grid_hz': state_attr(g, 'grid_hz'),
+                'grid_v': state_attr(g, 'grid_v'), 'emporia_w': state_attr(g, 'emporia_w')} }}
           message: >-
+            {%- macro v(x, unit, nd=1) -%}{{ (x | float) | round(nd) ~ ' ' ~ unit if x is number else 'n/a' }}{%- endmacro -%}
             {{ 'Grid lost: the house is on the battery and solar' if trigger.id == 'grid_lost'
                else 'Grid back: the house is on-grid again' }}, battery {{ soc ~ ' %' if soc is not none
-               else 'unknown' }}.
+               else 'unknown' }}. Inverter grid {{ v(grid.grid_hz, 'Hz', 2) }}, {{ v(grid.grid_v, 'V') }};
+            Emporia grid CTs {{ v(grid.emporia_w, 'W') }} (gate from {{ grid.source or 'n/a' }}).
       - action: notify.pushover   # PLACEHOLDER: the Pushover notify service
         data:
           title: "{{ 'Grid lost' if trigger.id == 'grid_lost' else 'Grid back' }}"
@@ -531,5 +650,4 @@ automation:
           from: "{{ trigger.from_state.state }}"
           to: "{{ trigger.to_state.state }}"
           why: "{{ message }}"
-          extra:
-            soc: "{{ soc }}"
+          extra: "{{ dict(grid, soc=soc) }}"

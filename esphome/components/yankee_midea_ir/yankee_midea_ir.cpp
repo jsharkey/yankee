@@ -251,7 +251,6 @@ void YankeeMideaIR::setup() {
       return;  // keep the last good reading; follow_me_ready_ rides through
     this->have_room_ = true;
     this->room_c_ = state;
-    this->last_room_ms_ = millis();
     this->request_follow_me_();
   });
   if (this->follow_me_interval_ > 0)
@@ -264,10 +263,9 @@ void YankeeMideaIR::dump_config() {
                 "  Unit range: %u-%uC\n"
                 "  Follow Me: %s\n"
                 "  Follow Me interval: %" PRIu32 " ms (min %" PRIu32 " ms)\n"
-                "  Follow Me timeout: %" PRIu32 " ms (ride-through %" PRIu32 " ms)",
+                "  Follow Me ride-through: %" PRIu32 " ms",
                 MIDEA_TEMPC_MIN, MIDEA_TEMPC_MAX, this->sensor_ != nullptr ? "from sensor" : "off",
-                this->follow_me_interval_, this->follow_me_min_interval_, this->follow_me_timeout_,
-                this->follow_me_ride_through_);
+                this->follow_me_interval_, this->follow_me_min_interval_, this->follow_me_ride_through_);
   LOG_SELECT("  ", "Vertical vane", this->vertical_vane_);
   LOG_SELECT("  ", "Horizontal vane", this->horizontal_vane_);
 }
@@ -297,8 +295,6 @@ bool YankeeMideaIR::follow_me_ready_() {
   if (this->sensor_ == nullptr || !this->have_room_ || std::isnan(this->room_c_))
     return false;
   const uint32_t now = millis();
-  if (now - this->last_room_ms_ >= this->follow_me_timeout_)
-    return false;
   if (this->follow_me_healthy_()) {
     if (this->riding_through_)
       ESP_LOGI(TAG, "Room temperature back after %" PRIu32 " s", (now - this->last_healthy_ms_) / 1000);
@@ -345,7 +341,7 @@ void YankeeMideaIR::set_demand_cap(float cap_c) {
 void YankeeMideaIR::send_follow_me_() {
   if (!this->follow_me_ready_()) {
     if (this->follow_me_active_) {
-      ESP_LOGW(TAG, "Follow Me stopped (room temperature stale, or missing / Home Assistant disconnected "
+      ESP_LOGW(TAG, "Follow Me stopped (no room temperature from Home Assistant, or disconnected, "
                     "past the ride-through); "
                     "unit falls back to its own sensor and holds %.1fC",
                this->transmitted_target());

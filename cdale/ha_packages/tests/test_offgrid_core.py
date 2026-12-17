@@ -141,7 +141,7 @@ c.eq(a["battery_w"], -800, "battery: + = discharging (charging reads -)")
 w = base_world(**{"sensor.18kpv_battery_power": "unavailable"})
 c.eq(spare(w, write=False)[1]["battery_w"], None, "battery missing")
 
-# ---------------------------------------------------------------- 4. throttle / hold / brake
+# ---------------------------------------------------------------- 4. raise / hold / lower
 # off-grid, window open, December noon (pv_clear 10242 W at 20 °F), house 3000 - 1500 = 1500 W
 w = base_world()
 w.s[SPARE] = "0"
@@ -150,17 +150,17 @@ ceiling = a["ceiling_w"]
 c.eq(a["house_w"], 1500, "house")
 c.near(ceiling, 10241.8 - 1500, 1, "ceiling")
 step1 = max(500, 0.2 * (a["pv_clear"] - 3000))
-c.eq((a["phase"], a["rule"]), ("throttle", "throttle"), "first tick throttles")
-c.near(st, step1, 1, "throttle step size = max(500, 20% of clear - PV)")
+c.eq((a["phase"], a["rule"]), ("raise", "raise"), "first tick raises")
+c.near(st, step1, 1, "raise step size = max(500, 20% of clear - PV)")
 t_step = a["step_at"]
 advance(w, 30)
 st2, a = spare(w)
-c.eq(st2, st, "no throttle step within 3 min")
-c.eq(a["step_at"], t_step, "no log between throttle steps")
+c.eq(st2, st, "no raise step within 3 min")
+c.eq(a["step_at"], t_step, "no log between raise steps")
 advance(w, 150)
 st3, a = spare(w)
-c.near(st3, st + step1, 1, "second throttle step after 180 s")
-c.true(a["step_at"] != t_step, "throttle step is logged")
+c.near(st3, st + step1, 1, "second raise step after 180 s")
+c.true(a["step_at"] != t_step, "raise step is logged")
 # PV follows the load (throttled): small gap -> the 500 W minimum
 w.s["sensor.18kpv_pv_power"] = "9500"
 advance(w, 180)
@@ -185,7 +185,7 @@ w.s["sensor.18kpv_pv_power"] = "6000"
 w.s["sensor.18kpv_battery_power"] = "1000"
 advance(w, 30)
 st7, a = spare(w)
-c.eq((st7, a["phase"], a["rule"]), (st5, "brake", "cloud_ride"), "cloud ride holds the budget")
+c.eq((st7, a["phase"], a["rule"]), (st5, "lower", "cloud_ride"), "cloud ride holds the budget")
 since = a["discharge_since"]
 for _ in range(19):   # 9.5 min
     advance(w, 30)
@@ -194,37 +194,37 @@ c.eq((st8, a["rule"]), (st5, "cloud_ride"), "still riding at 9.5 min")
 c.eq(a["discharge_since"], since, "ride timer kept")
 advance(w, 30)
 st9, a = spare(w)
-c.eq(a["rule"], "brake", "brake at 10 min")
+c.eq(a["rule"], "lower", "lower at 10 min")
 c.eq(st9, 6000 - 1500 - 300, "backed off to PV - house - 300")
 # discharge ends: timer cleared, throttling resumes
 w.s["sensor.18kpv_battery_power"] = "-200"
 advance(w, 30)
 st10, a = spare(w)
-c.eq((a["rule"], a["discharge_since"]), ("throttle", None), "discharge over")
-c.true(st10 > st9, "throttles again")
+c.eq((a["rule"], a["discharge_since"]), ("raise", None), "discharge over")
+c.true(st10 > st9, "raises again")
 
 # more than 1.5 kW: back off at once
 w.s["sensor.18kpv_battery_power"] = "2000"
 w.s["sensor.18kpv_pv_power"] = "5000"
 advance(w, 30)
 st11, a = spare(w)
-c.eq((a["rule"], a["phase"], st11), ("brake", "brake", 5000 - 1500 - 300), "> 1.5 kW backs off at once")
-# the brake never raises the budget
+c.eq((a["rule"], a["phase"], st11), ("lower", "lower", 5000 - 1500 - 300), "> 1.5 kW backs off at once")
+# the lower step never raises the budget
 w.s["sensor.18kpv_pv_power"] = "9000"
 advance(w, 30)
 st12, a = spare(w)
-c.eq(st12, st11, "brake doesn't raise")
-# brake to zero: braked_to_zero sticks until the budget rises again
+c.eq(st12, st11, "lower doesn't raise")
+# lowered to zero: lowered_to_zero sticks until the budget rises again
 w.s["sensor.18kpv_pv_power"] = "1500"
 advance(w, 30)
 st13, a = spare(w)
-c.eq((st13, a["braked_to_zero"]), (0, True), "braked to zero")
+c.eq((st13, a["lowered_to_zero"]), (0, True), "lowered to zero")
 w.s["sensor.18kpv_battery_power"] = "0"
 w.s["sensor.18kpv_pv1_voltage"] = w.s["sensor.18kpv_pv2_voltage"] = "400"
 advance(w, 30)
 st14, a = spare(w)
-c.eq((st14, a["rule"], a["braked_to_zero"]), (0, "hold", True), "zero flag sticks while held")
-# battery sensor missing: no throttle step
+c.eq((st14, a["rule"], a["lowered_to_zero"]), (0, "hold", True), "zero flag sticks while held")
+# battery sensor missing: no raise step
 w = base_world(**{"sensor.18kpv_battery_power": "unavailable"})
 w.s[SPARE] = "1000"
 st, a = spare(w)
@@ -251,16 +251,16 @@ c.eq((st, a["phase"]), (9800 - 1300 - 300, "hold"), "on-grid what-if budget")
 # start fresh: restored state ignored
 w = base_world()
 w.s[SPARE] = "6500"
-for k, v in {"rule": "throttle", "last_throttle": w.now.timestamp(), "discharge_since": w.now.timestamp() - 500,
-             "braked_to_zero": True, "step_at": "x"}.items():
+for k, v in {"rule": "raise", "last_raise": w.now.timestamp(), "discharge_since": w.now.timestamp() - 500,
+             "lowered_to_zero": True, "step_at": "x"}.items():
     w.a[(SPARE, k)] = v
 st, a = spare(w, trig="start")
-c.eq((st, a["phase"], a["last_throttle"], a["discharge_since"], a["braked_to_zero"]), (0, "hold", None, None, False),
+c.eq((st, a["phase"], a["last_raise"], a["discharge_since"], a["lowered_to_zero"]), (0, "hold", None, None, False),
      "start: fresh budget and timers")
 c.true(a["step_at"] != "x", "start record")
 advance(w, 30)
 st, a = spare(w)
-c.eq(a["rule"], "throttle", "throttles right after the start")
+c.eq(a["rule"], "raise", "raises right after the start")
 w = base_world(**{"binary_sensor.offgrid_active": "off"})
 w.s[SPARE] = "6500"
 st, a = spare(w, trig="start")
@@ -271,7 +271,7 @@ def wworld(**over):
     w = base_world(**over)
     w.s[WIN] = over.get(WIN, "off")
     w.s[SPARE] = "0"
-    for k, v in {"pv_clear": 8000, "house_w": 1500, "throttled": False, "braked_to_zero": False}.items():
+    for k, v in {"pv_clear": 8000, "house_w": 1500, "throttled": False, "lowered_to_zero": False}.items():
         w.a[(SPARE, k)] = v
     return w
 
@@ -306,14 +306,14 @@ c.eq(window(w), True, "9 min: open")
 w.a[(SPARE, "pv_clear")] = 3000               # recovers: timer reset
 c.eq((window(w), w.a[(WIN, "ended_since")]), (True, None), "spare back: timer cleared")
 w.s[SPARE] = "0"
-w.a[(SPARE, "braked_to_zero")] = True         # brake backed the budget to zero
-c.eq(window(w), True, "braked to zero: still open")
+w.a[(SPARE, "lowered_to_zero")] = True         # the lower step backed the budget to zero
+c.eq(window(w), True, "lowered to zero: still open")
 advance(w, 599)
 c.eq(window(w), True, "9:59: open")
 advance(w, 1)
 c.eq(window(w), False, "10 min: closed")
-c.true("brake" in w.a[(WIN, "why")], "why names the brake")
-# budget 0 right after opening (not braked) doesn't count as ended
+c.true("lower" in w.a[(WIN, "why")], "why names the lower step")
+# budget 0 right after opening (not lowered) doesn't count as ended
 w = wworld()
 window(w)
 advance(w, 900)
@@ -335,6 +335,14 @@ c.eq(w.a[(WIN, "tunables")]["OPEN_SOC"], 98, "window tunables")
 # ---------------------------------------------------------------- 6. the gate
 gate = pkg.entity("offgrid_active")
 c.eq((gate["delay_on"], gate["delay_off"]), ("00:01:00", "00:05:00"), "gate debounce")
+# trigger-based, so HA restores its last value across a restart; it re-renders on any source change
+gblock = pkg.block_of("offgrid_active")
+gtr = gblock.get("triggers") or []
+c.eq(sorted(gtr[0]["entity_id"]), sorted(["sensor.18kpv_grid_frequency", "sensor.18kpv_eps_power",
+                                          "sensor.emporia_monitor_phase_a_power", "sensor.emporia_monitor_phase_b_power"]),
+     "gate triggers on every source")
+c.true(any(t.get("trigger") == "homeassistant" and t.get("event") == "start" for t in gtr), "gate renders at start")
+c.true("emporia_v" not in gate["attributes"], "the Emporia leg voltages aren't the grid's")
 HZ, EPS = "sensor.18kpv_grid_frequency", "sensor.18kpv_eps_power"
 for hz, eps, want in (("60.0", "0", False), ("60.02", "-150", False), ("50", "0", False),
                       ("60.0", "3200", True), ("0", "3200", True), ("0", "0", True), ("49.9", "0", True)):
@@ -345,6 +353,27 @@ for missing in (HZ, EPS):
     w = World({HZ: "60", EPS: "0"})
     w.s[missing] = "unavailable"
     c.eq(native(w.render(gate["availability"])), False, f"unavailable without {missing}")
+# the Emporia grid CTs: the fallback only while the inverter doesn't report
+PA, PB = "sensor.emporia_monitor_phase_a_power", "sensor.emporia_monitor_phase_b_power"
+c.true("set EMPORIA_GRID_MIN_W = 0.3" in gate["state"], "fallback threshold")
+c.eq(World().value(gate["attributes"]["tunables"]), {"EMPORIA_GRID_MIN_W": 0.3}, "gate tunables")
+for a, b, want in (("0.6", "0.4", False), ("1.1", "0", False), ("-0.8", "0", False), ("0", "0", True),
+                   ("0.1", "0.1", True), ("0.2", "-0.15", False), ("0.0012", "unavailable", False)):
+    w = World({HZ: "unavailable", EPS: "unavailable", PA: a, PB: b},
+              attrs={(PA, "unit_of_measurement"): "kW"} if a == "0.0012" else {})
+    c.eq(native(w.render(gate["availability"])), True, f"available on the Emporia ({a}, {b})")
+    c.eq(truthy(w.render(gate["state"])), want, f"Emporia fallback at {a} + {b} W")
+    c.eq(w.render(gate["attributes"]["source"]), "emporia", "source emporia")
+w = World({HZ: "60", EPS: "3000", PA: "1.0", PB: "0.5"})
+c.eq((truthy(w.render(gate["state"])), w.render(gate["attributes"]["source"])), (True, "inverter"),
+     "the inverter is trusted over the CTs when it reports")
+c.eq(w.value(gate["attributes"]["emporia_w"]), 1.5, "emporia_w")
+w = World({HZ: "unavailable", EPS: "0", PA: "unavailable", PB: "unknown"})
+c.eq((native(w.render(gate["availability"])), w.render(gate["attributes"]["source"])), (False, "none"),
+     "unavailable without the inverter or the Emporia")
+c.eq(w.value(gate["attributes"]["emporia_w"]), None, "no emporia_w")
+w = World({HZ: "59.98", EPS: "0", "sensor.18kpv_grid_l1_voltage": "241.5"})
+c.eq((w.value(gate["attributes"]["grid_hz"]), w.value(gate["attributes"]["grid_v"])), (59.98, 241.5), "grid_hz, grid_v")
 c.true("electrical_grid_online" not in open(pkg.path).read().split("template:", 1)[1], "no electrical_grid_online")
 
 # ---------------------------------------------------------------- 6b. the load shed
@@ -435,7 +464,7 @@ class S:
 
 trig = {"to_state": S(str(st), a), "from_state": S("0", {}), "id": "open"}
 data = pkg.automation("offgrid_spare_log")["actions"][0]["data"]
-c.eq(w.value(data["rule"], variables={"trigger": trig}), "throttle", "log rule")
+c.eq(w.value(data["rule"], variables={"trigger": trig}), "raise", "log rule")
 c.eq(w.value(data["action"], variables={"trigger": trig}), "raise_budget", "log action")
 ex = w.value(data["extra"], variables={"trigger": trig})
 c.eq(sorted(ex), sorted(["budget", "controllable_w", "pv_clear", "pv", "battery_w", "v_median", "house_w",
@@ -446,16 +475,16 @@ c.true(isinstance(w.value(wdata["extra"], variables={"trigger": trig}), dict), "
 c.eq(a["tunables"]["DIS_TOL_W"], 1500, "spare tunables")
 
 
-# the element's on-pulse is excused: 5.35 kW element on, battery covering 5 kW of it -> no brake
+# the element's on-pulse is excused: 5.35 kW element on, battery covering 5 kW of it -> no lower step
 w = base_world(**{"sensor.18kpv_eps_power": "8350", "sensor.emporia_monitor_water_heater_power": "5350",
                   "sensor.18kpv_battery_power": "5000"})
 spare(w, trig="start"); advance(w, 30)
 w.s["sensor.18kpv_pv1_voltage"] = w.s["sensor.18kpv_pv2_voltage"] = w.s["sensor.18kpv_pv3_voltage"] = "400"
 w.a[(SPARE, "rule")] = "hold"; w.set(SPARE, "3000")
 st, a = spare(w)
-c.true(a["phase"] != "brake" and st == 3000, f"element pulse doesn't trip the brake ({a['phase']}, {st})")
-w.s["sensor.18kpv_battery_power"] = "7000"     # 1.65 kW beyond the element: brake at once
+c.true(a["phase"] != "lower" and st == 3000, f"element pulse doesn't trip the lower step ({a['phase']}, {st})")
+w.s["sensor.18kpv_battery_power"] = "7000"     # 1.65 kW beyond the element: lower at once
 advance(w, 30)
 st, a = spare(w)
-c.eq((a["rule"], a["phase"]), ("brake", "brake"), "discharge beyond the element still brakes")
+c.eq((a["rule"], a["phase"]), ("lower", "lower"), "discharge beyond the element still lowers")
 c.done()

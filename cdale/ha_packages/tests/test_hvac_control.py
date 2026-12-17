@@ -42,7 +42,6 @@ class Sim:
         s("input_boolean.house_awake", "on" if occ else "off")
         s("binary_sensor.offgrid_solar_window", "on" if window else "off")
         s("binary_sensor.offgrid_load_shed_aux_heat_pumps", "off")
-        s("binary_sensor.heat_pump_heating_mode", "on")
         s("input_number.offgrid_hot_water_share", "30")
         s("sensor.offgrid_spare_power", "0", unit_of_measurement="W")
         s(LIVING, "0", unit_of_measurement="W")
@@ -149,11 +148,12 @@ c.eq(st, "heat", "after 2 h (and held 30 min) back to heat")
 sim = Sim(temp=69.0)
 sim.w.set(ROOMS["upstairs_loft"], "60")  # would drag the mean below the trigger
 sim.w.set("input_boolean.hvac_power_upstairs_loft", "off")
-sim.w.set("binary_sensor.heat_pump_heating_mode", "off")  # outdoors warmer -> starting cool
+sim.w.set("sensor.temp_outdoor", "80")  # outdoors warmer -> starting cool
+sim.w.set("sensor.temp_avg", "70")
 st, a = sim.tick("family", "start")
 c.eq(a["zones"]["upstairs_loft"], {"hvac_mode": "off", "setpoint": None, "cap": None, "rule": "zone_off"}, "zone off")
 c.near(a["mean"], -1.0, 0.01, "mean excludes the off zone")
-c.eq(a["mode"], "cool", "starting mode from heating_mode off -> cool")
+c.eq(a["mode"], "cool", "starting mode from outdoor > indoor -> cool")
 c.eq(a["rule"], "starting_mode", "starting_mode rule")
 c.eq(a["zones"]["downstairs_kitchen"]["hvac_mode"], "cool", "kitchen cool")
 st, a = sim.run("family", 1)
@@ -166,18 +166,17 @@ c.eq(a["mode"], "cool", "mode remembered")
 
 # Starting mode fallbacks
 sim = Sim(temp=70.0)
-sim.w.set("binary_sensor.heat_pump_heating_mode", "unavailable")
 sim.w.set("sensor.temp_outdoor", "80")
 sim.w.set("sensor.temp_avg", "70")
 st, a = sim.tick("bedrooms", "start")
-c.eq(a["mode"], "cool", "fallback compare outdoor > indoor -> cool")
+c.eq(a["mode"], "cool", "compare outdoor > indoor -> cool")
 sim.w.set("sensor.temp_outdoor", "unknown")
 st, a = sim.tick("bedrooms", "start")
 c.eq(a["mode"], "heat", "no readings -> heat")
 # Outside the dead band, the trigger wins over the starting rule
 sim = Sim(temp=75.0)
 st, a = sim.tick("bedrooms", "start")
-c.eq(a["mode"], "cool", "fresh + above T+4 -> cool despite heating_mode on")
+c.eq(a["mode"], "cool", "fresh + above T+4 -> cool despite no readings (heat)")
 c.eq(a["rule"], "ongrid_occupied_cool", "entered by trigger")
 
 # Start fresh: ignore the previous state
@@ -205,7 +204,8 @@ c.eq(a["rule"], "inputs_missing", "inputs_missing")
 
 # ---------------------------------------------------------------- on-grid vacant
 sim = Sim(occ=False, temp=75.0)
-sim.w.set("binary_sensor.heat_pump_heating_mode", "off")
+sim.w.set("sensor.temp_outdoor", "80")
+sim.w.set("sensor.temp_avg", "70")
 st, a = sim.tick("family", "start")
 c.eq(st, "heat", "vacant: always heat, even warm and outdoors warmer")
 c.eq(a["zones"]["upstairs_loft"]["setpoint"], 55, "vacant 55")
@@ -489,8 +489,9 @@ c.eq(v["cap_differs"], False, "same cap: nothing")
 v = apply_vars(w, "family", "upstairs_loft", "reassert", prev_cap=None)
 c.eq(v["cap_differs"], False, "reassert never logs a cap change")
 seq = scr["sequence"]
-c.true("cap_differs" in seq[0]["value_template"], "the gate includes cap changes")
-c.eq(seq[1]["if"][0]["value_template"], "{{ mode_differs or sp_differs }}", "the climate is touched only for mode/setpoint")
+c.true("cdale_halt_controls" in seq[0]["value_template"], "the halt gate first")
+c.true("cap_differs" in seq[1]["value_template"], "the gate includes cap changes")
+c.eq(seq[2]["if"][0]["value_template"], "{{ mode_differs or sp_differs }}", "the climate is touched only for mode/setpoint")
 
 # ---------------------------------------------------------------- the demand-cap sensors
 caps = {}
@@ -499,7 +500,7 @@ for block in pkg.doc["template"]:
         if e["unique_id"].startswith("hvac_cap_"):
             caps[e["unique_id"]] = e
 c.eq(sorted(caps), sorted("hvac_cap_" + z for z in ["up_loft", "down_kitchen", "up_beds", "down_beds", "aframe", "bsmt"]),
-     "one cap sensor per IR node, named like sensor.temp_<zone>")
+     "one cap sensor per IR node, named like sensor.hvac_temp_<zone>")
 cw = World()
 cw.set("sensor.hvac_family_desired", "heat")
 cw.a[("sensor.hvac_family_desired", "zones")] = {

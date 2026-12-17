@@ -28,8 +28,9 @@
 #     and SWITCH_GAP_MIN (2 h) since the last switch (`since`). After HA starts, `since` = the start,
 #     so the 2 h counts from the startup pass.
 #   - Starting mode: with no remembered mode (after every HA start) and the area between the
-#     triggers: HEAT if outdoors is colder than indoors (binary_sensor.heat_pump_heating_mode,
-#     hvac_cop.yaml; falls back to comparing sensor.temp_outdoor with sensor.temp_avg, then HEAT).
+#     triggers: HEAT if outdoors is colder than indoors (sensor.temp_outdoor vs sensor.temp_avg), else
+#     COOL; neither reading: HEAT. (binary_sensor.heat_pump_heating_mode, hvac_cop.yaml, now follows
+#     this controller's own decision, so it can't seed it.)
 #
 # OFF-GRID (the house areas; A-frame and basement off)
 #   Units run only while binary_sensor.offgrid_solar_window is on; window closed -> off, mode kept.
@@ -100,9 +101,9 @@
 #
 # PLACEHOLDERS / to confirm
 #   sensor.temp_up_loft, sensor.temp_down_kitchen, sensor.temp_up_beds, sensor.temp_down_beds,
-#   sensor.temp_aframe, sensor.temp_bsmt: the room temperatures the IR nodes use for Follow Me
-#   (midea-ir.yaml: sensor.temp_<zone>), °F (°C converted). Defined in hvac_probes.yaml (unavailable
-#   when no probe is good: the area then holds, `inputs_missing`).
+#   sensor.temp_aframe, sensor.temp_bsmt: the room temperatures (the same values the IR nodes
+#   get for Follow Me as sensor.hvac_temp_<zone>, except while temperatures are halted), °F (°C converted).
+#   Defined in hvac_probes.yaml (unavailable when no probe is good: the area then holds, `inputs_missing`).
 #   sensor.emporia_monitor_a_frame_power is the whole A-frame circuit (not used by a ladder).
 
 template:
@@ -154,6 +155,10 @@ template:
   - trigger: &desired_triggers
       - platform: homeassistant
         event: start
+        id: start
+      # halt released (cdale_halt.yaml): start fresh, as after a restart
+      - platform: event
+        event_type: cdale_resume
         id: start
       - platform: time_pattern
         minutes: "/1"
@@ -272,10 +277,7 @@ template:
                   {%- set m.event = 'enter' -%}
                   {%- set m.why = m.why ~ 'no remembered mode: entered ' ~ m.mode ~ '; ' -%}
                 {%- else -%}
-                  {%- if has_value('binary_sensor.heat_pump_heating_mode') -%}
-                    {%- set m.mode = 'heat' if is_state('binary_sensor.heat_pump_heating_mode', 'on') else 'cool' -%}
-                    {%- set src = 'heat_pump_heating_mode ' ~ states('binary_sensor.heat_pump_heating_mode') -%}
-                  {%- elif is_number(states('sensor.temp_outdoor')) and is_number(states('sensor.temp_avg')) -%}
+                  {%- if is_number(states('sensor.temp_outdoor')) and is_number(states('sensor.temp_avg')) -%}
                     {%- set m.mode = 'heat' if states('sensor.temp_outdoor') | float < states('sensor.temp_avg') | float else 'cool' -%}
                     {%- set src = 'outdoor ' ~ states('sensor.temp_outdoor') ~ ' vs indoor ' ~ states('sensor.temp_avg') -%}
                   {%- else -%}
@@ -535,7 +537,7 @@ template:
         attributes: *desired_attrs
 
   # ---------------------------------------------------------------- demand caps, for the IR nodes
-  # sensor.hvac_cap_<zone> (the node's zone name, as sensor.temp_<zone>): the running head's cap from
+  # sensor.hvac_cap_<zone> (the node's zone name, as sensor.hvac_temp_<zone>): the running head's cap from
   # its area's `zones`, in whole °C relative to the setpoint the unit is sent (midea-ir.yaml reads
   # it). Unknown when the head has no cap (on-grid, uncapped, or off): the node reads that as NaN
   # and sends Follow Me as the room really is.
@@ -582,7 +584,7 @@ script:
     fields:
       area: {description: "family, bedrooms, a_frame, basement", required: true}
       zone: {description: "upstairs_loft, ...", required: true}
-      reason: {description: "change (desired state changed) or reassert (node reconnected)", required: true}
+      reason: {description: "change (desired state changed), reassert (node reconnected), startup / grid_known (cdale_log.yaml's startup sweep), or resume (the sweep after a halt: sent even if it looks the same)", required: true}
       prev_cap: {description: "the zone's cap before this change (logged when only the cap moved)", required: false}
     variables:
       sensor_id: "{{ 'sensor.hvac_' ~ area ~ '_desired' }}"
@@ -599,14 +601,18 @@ script:
       old_cap: "{{ prev_cap if prev_cap is number else none }}"
       cur_mode: "{{ states(ent) }}"
       cur_sp: "{{ state_attr(ent, 'temperature') }}"
-      mode_differs: "{{ want_mode is not none and want_mode != cur_mode }}"
+      # after a halt (resume) everything is re-sent: a person may have used the remote meanwhile
+      mode_differs: "{{ want_mode is not none and (want_mode != cur_mode or reason == 'resume') }}"
       sp_differs: >-
         {{ want_mode not in [none, 'off'] and is_number(want_sp)
-           and (not is_number(cur_sp) or (cur_sp | float - want_sp | float) | abs >= tol | float) }}
+           and (reason == 'resume' or not is_number(cur_sp) or (cur_sp | float - want_sp | float) | abs >= tol | float) }}
       cap_differs: "{{ reason == 'change' and want_cap != old_cap }}"
       rule: >-
         {{ 'reassert' if reason == 'reassert' else (des.rule if des is mapping and des.rule else state_attr(sensor_id, 'rule')) }}
     sequence:
+      # Halt automated controls (cdale_halt.yaml): send nothing.
+      - condition: template
+        value_template: "{{ not is_state('input_boolean.cdale_halt_controls', 'on') }}"
       - condition: template
         value_template: "{{ des is mapping and has_value(ent) and (mode_differs or sp_differs or cap_differs) }}"
       # A cap alone needs nothing sent from here: sensor.hvac_cap_<zone> carries it to the node.
@@ -635,7 +641,7 @@ script:
         data:
           controller: hvac
           rule: "{{ rule }}"
-          action: "{{ 'set_mode' if mode_differs else 'set_setpoint' if sp_differs else 'set_cap' }}"
+          action: "{{ 'resume' if reason == 'resume' else 'set_mode' if mode_differs else 'set_setpoint' if sp_differs else 'set_cap' }}"
           area: "{{ area }}"
           zone: "{{ zone }}"
           from: "{{ cur_mode }}{{ (' ' ~ cur_sp) if is_number(cur_sp) else '' }}{{ (' cap ' ~ old_cap) if cap_differs and old_cap is number else '' }}"

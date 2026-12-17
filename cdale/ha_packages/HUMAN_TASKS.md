@@ -25,9 +25,10 @@ See `../README.md` for how the pieces fit together.
       per zone (°F or °C), for `up_loft`, `down_kitchen`, `up_beds`, `down_beds`, `aframe` and `bsmt`.
       Each zone's list is written once, in its `&src_<zone>` anchor.
 - [ ] **Room probes: delete the old helpers first.** If `sensor.temp_up_loft`, `sensor.temp_down_kitchen`,
-      `sensor.temp_up_beds`, `sensor.temp_down_beds`, `sensor.temp_aframe` or `sensor.temp_bsmt` already
-      exist (min/max or template helpers in the UI), delete them before deploying, or HA names the
-      package's sensors `..._2` and the IR nodes keep reading the old ones.
+      `sensor.temp_up_beds`, `sensor.temp_down_beds`, `sensor.temp_aframe` or `sensor.temp_bsmt` (or a
+      `sensor.hvac_temp_<zone>`) already exist (min/max or template helpers in the UI), delete them before
+      deploying, or HA names the package's sensors `..._2` and the automations and IR nodes keep reading
+      the old ones.
 - [ ] **Room probes: check reporting.** In Developer Tools → States, each probe's `last_reported`
       should move at least hourly even when the temperature is steady. A probe silent for 2 h is
       dropped as `stale`; if one of yours is quieter than that when healthy, raise `STALE_MIN`.
@@ -62,14 +63,26 @@ units or sign), or give the right one.
       `sensor.18kpv_eps_power` reads 0 on-grid. The on-grid house load is worked out from them.
 - [ ] `valve.sprinkler_main_valve` (open while irrigating): `water_heater_model.yaml` ignores well water pumped
       while it's open.
-- [ ] `sensor.tze200_a8sdabtg_ts0601_9_bunkrm_temperature`: the air around the tank, for the tank's
-      standby loss (`water_heater_model.yaml`; 55 °F while it has no value).
 - [ ] `sensor.18kpv_grid_frequency` keeps a value (e.g. 0 Hz) during an outage. If it goes
-      unavailable, so does the off-grid gate: the water heater then goes off (`grid_unknown`) and the
-      house heat pumps hold their last state.
+      unavailable, the off-grid gate falls back on the Emporia grid CTs (below); only with both gone
+      is the gate unavailable (alert `grid_unknown`): the water heater then goes off (`grid_unknown`)
+      and the house heat pumps hold their last state.
+- [ ] **Emporia grid CTs:** `EMPORIA_GRID_MIN_W` is 0.3 W (on-grid the mains carry at least ~1 W, 0.5-2.4 W,
+      from the EV charger's display). Once, during an outage (or with the main breaker off), check the
+      Phase A / B power read below 0.3 W; if they don't, tell the agent.
+- [ ] **The inverter's reconnect wait** after the grid returns (about 5 min): `grid_disagree` waits 15 min
+      so a real outage's return doesn't trip it. If the 18kPV waits longer, raise `GRID_DISAGREE_MIN`.
 - [ ] `sensor.emporia_monitor_boiler_power` and `sensor.emporia_monitor_well_power` (`alerts.yaml`): the
       unit (W or kW), and that the boiler reads about 135 W firing and near 0 W idle.
 - [ ] `notify.cdale_decisions`, `notify.pushover`, `sensor.home_assistant_version` (above).
+- [ ] **XYE (bedroom heads), `hvac_watchdog.yaml`:** `sensor.upstairs_bedrooms_heat_pump_xye_mode`,
+      `binary_sensor.upstairs_bedrooms_heat_pump_xye_online` and the `downstairs_bedrooms` pair (from the
+      XYE node's device names plus "Mode" / "Online"). Once, check that a bedroom head set to HEAT over
+      IR reads `heat` in its XYE Mode within a couple of minutes (and `off` when sent off).
+- [ ] **COP sensors (`hvac_cop.yaml`):** they now count only while the unit's area is requested HEAT
+      (`sensor.hvac_<area>_desired` = heat), not on the old outdoor-colder-than-indoor guess. Any
+      dashboard or history that used `binary_sensor.heat_pump_heating_mode` still works (now: any area
+      requested HEAT, no 10-min debounce); the per-unit flags are `binary_sensor.heat_pump_<unit>_heating`.
 
 ## Deploy
 
@@ -81,23 +94,53 @@ units or sign), or give the right one.
       version needs a restart; the boot record names it).
 - [ ] Flash the IR nodes (`cdale/midea/midea-ir-*.yaml`), the CYD panels (`cdale/cyd/cyd-*.yaml`) and the
       water-heater node (`cdale/aosmith.yaml`).
-- [ ] After flashing, check each node's grid memory: it should report `binary_sensor.offgrid_active` and
+- [ ] After flashing, check each IR node's grid memory: it should report `binary_sensor.offgrid_active` and
       keep the last value across a reboot. It starts as off-grid (the safe side) until HA reports.
 - [ ] First flash of the IR nodes: the grid memory (`last_grid`) starts as "never heard", treated as
       on-grid, until HA reports. Only that value is kept in flash; setpoints and modes are not.
-- [ ] Note the new reboot timeouts on the IR and water-heater nodes: no reboot on a lost API (the
-      fallback handles it), and Wi-Fi reboots after 60 min instead of 15, so the 15-min fallback can run.
+- [ ] Flash the IR nodes again after this pass: the node no longer stops Follow Me for a room
+      temperature that just hasn't changed (`follow_me_timeout` is gone; HA's probe staleness decides,
+      and an unavailable `sensor.hvac_temp_<zone>` stops Follow Me after the ride-through), and the
+      ride-through is now 10 min (an HA update takes ~5). Flash the CYDs too: the offline page now waits
+      10 min, and the panel shows the zone's T (`hvac_target_<zone>`), not the unit's setpoint.
+- [ ] Note the new reboot timeouts: the IR nodes don't reboot on a lost API (the fallback handles it)
+      and Wi-Fi reboots after 60 min instead of 15, so the 15-min fallback can run. The water-heater
+      and well nodes reboot after 3 h without the API or wifi (the well: wifi only).
 - [ ] Once nothing else uses it, retire the panels' old `input_boolean.electrical_grid_online` mirror:
       the CYDs now read `binary_sensor.offgrid_active`.
 - [ ] The IR nodes now take a demand cap from `sensor.hvac_cap_<zone>` (the off-grid ladder). Check
       on one node: the sensor is unknown on-grid (the node logs nothing); set off-grid in the ladder,
       the node logs `Demand cap +3C` and its Follow Me lines say `demand cap` while the room is
       colder than the bound.
-- [ ] Flash the well node (`cdale/well.yaml`): it now keeps the pump as it is when HA is lost.
-- [ ] Check a CYD's offline page: stop HA (or unplug the panel's network) for 5 min; it should show
+- [ ] Flash the well node (`cdale/well.yaml`): it now keeps the pump as it is when HA is lost, kept in
+      flash across a reboot (off if nothing valid is saved). Check: switch the pump on, wait 1 min (the
+      flash write interval), power-cycle the node with HA stopped; it should come back on.
+- [ ] Flash the water-heater node (`cdale/aosmith.yaml`): its switch is no longer kept in flash; it
+      remembers the last grid state and occupancy instead, and without HA (at boot, and after 15 min)
+      it's off unless last heard on-grid AND occupied. The first boot after flashing has heard neither
+      yet, so it starts off until HA connects and sends its state. Check: with the house occupied and
+      on-grid, stop HA and reboot the node: it should log `Boot default: on` and the controller go to
+      normal; set vacant (or off-grid), let the node hear it, stop HA, reboot: `Boot default: off`.
+- [ ] Check a CYD's offline page: stop HA (or unplug the panel's network) for 10 min; it should show
       the offline text bouncing, and return to the right page when HA is back.
+- [ ] **Halt switches** (`cdale_halt.yaml`): add `input_boolean.cdale_halt_controls`,
+      `input_boolean.cdale_halt_temperatures` and `input_boolean.cdale_halt_experiments` to a dashboard
+      where they're quick to reach (HA only; nothing to flash). Check once: turn on Halt automated
+      controls, change a zone target or occupancy, and confirm nothing is sent (no beep, no `hvac`
+      records); turn it off and confirm a `resume` pass re-sends every zone (one beep each) and the water
+      heater. Turn on Halt automated temperatures: `sensor.hvac_temp_<zone>` reads unknown, and after the
+      10-min ride-through each IR node logs `Follow Me stopped`; off again: Follow Me resumes. Alerts
+      keep coming throughout, and no "Room probe lost" fires.
+- [ ] **Follow Me feed renamed:** the IR nodes now read `sensor.hvac_temp_<zone>` (hvac_probes.yaml),
+      which goes unknown during a temperature halt; `sensor.temp_<zone>` stays the real room temperature
+      for automations and dashboards. Reflash the IR nodes (`cdale/midea/midea-ir-*.yaml`); until then
+      they keep reading `sensor.temp_<zone>` and work as before, except that the temperature halt
+      doesn't reach them.
 - [ ] After deploying, test-fire each alert (e.g. set a state in Developer Tools → States) and check
-      the Pushover arrives and the log gets an `alert` record.
+      the Pushover arrives and the log gets an `alert` record. Alerts now repeat every 2 h while on
+      (`repeat` records); the grid lost / back messages don't.
+- [ ] After a restart, check the log: a `startup` record a few minutes after `boot` (it waits for the
+      grid state, about 5 min on-grid) naming the grid and occupancy, then the zones applied.
 
 ## Hardware
 
@@ -147,7 +190,3 @@ units or sign), or give the right one.
 
 - **Alerts:** should clearing also send a Pushover ("house warm again")? Today it's only logged.
 - **Alerts:** is 2 h the right quiet time before `boiler_firing` clears?
-- **IR nodes:** Follow Me also stops when the room temperature hasn't *changed* for
-  `follow_me_timeout` (180 min): HA only sends a state when it changes, and a mean that holds to
-  0.1 °F for 3 h in a steady house would look stale. HA now judges staleness itself
-  (`hvac_probes.yaml`), so raise it to e.g. 12 h?

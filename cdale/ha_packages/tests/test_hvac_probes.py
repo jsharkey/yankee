@@ -24,6 +24,7 @@ c.eq(ir_zones, sorted(ZONES), "one sensor per IR node zone")
 c.true("filter_out: nan" not in open(os.path.join(MIDEA, "midea-ir.yaml")).read(),
        "the IR node lets NaN through (Follow Me stops)")
 
+HALT = "input_boolean.cdale_halt_temperatures"
 blocks = {}
 for z in ZONES:
     b = pkg.block_of(f"temp_{z}")
@@ -33,7 +34,21 @@ for z in ZONES:
     srcs = v["sources"]
     c.true(isinstance(srcs, list) and len(srcs) >= 1, f"{z}: a list of 1 or more sources")
     st = [t for t in b["triggers"] if t["trigger"] == "state"]
-    c.eq(st[0]["entity_id"], srcs, f"{z}: the state trigger watches exactly the sources")
+    c.eq(st[-1]["entity_id"], srcs, f"{z}: the state trigger watches exactly the sources")
+    c.true(any(t.get("entity_id") == HALT for t in st), f"{z}: re-evaluated when the temperature halt changes")
+    feed = pkg.entity(f"hvac_temp_{z}")
+    c.true(pkg.block_of(f"hvac_temp_{z}") is b, f"{z}: the feed comes from the same calculation")
+    c.eq((feed["unit_of_measurement"], feed["device_class"]), ("°F", "temperature"), f"{z} feed unit")
+    for halted, f, want in ((False, 68.2, 68.2), (True, 68.2, None), (False, None, None)):
+        w = World({HALT: "on" if halted else "off"})
+        pv = {"probe": {"f": f}}
+        avail = truthy(w.value(feed["availability"], variables=pv))
+        val = w.value(feed["state"], variables=pv) if avail else "unavailable"
+        c.eq(val, want if f is not None else "unavailable", f"{z} feed: halted={halted}, f={f}")
+        c.eq(truthy(w.value(ent["availability"], variables=pv)), f is not None, f"{z} room: never halted")
+        if f is not None:
+            c.eq(w.value(ent["state"], variables=pv), f, f"{z} room value while halted={halted}")
+    c.eq(truthy(World({HALT: "on"}).value(feed["attributes"]["halted"])), True, f"{z} feed: halted attribute")
     c.true(any(t["trigger"] == "time_pattern" for t in b["triggers"]), f"{z}: re-evaluated every minute")
     c.eq(ent["unit_of_measurement"], "°F", f"{z} unit")
     c.eq(ent["device_class"], "temperature", f"{z} device_class")
@@ -184,12 +199,27 @@ c.eq(r["rule"], "probe_restored", "restore logged")
 c.eq(run("dropped", S("68", {"dropped": {B: "stale"}}), S("unavailable")), None, "going unavailable: not a restore")
 r = run("all_lost", S("68", {"dropped": {B: "stale"}, "used": [A]}), S("unavailable"))
 c.eq((r["rule"], r["action"]), ("probe_all_lost", "follow_me_off"), "all lost")
-r = run("back", S("unavailable", at=NOW - dt.timedelta(minutes=6)), S("68", {"used": [A]}))
+r = run("back", S("unavailable", at=NOW - dt.timedelta(minutes=11)), S("68", {"used": [A]}))
 c.eq(r["rule"], "probe_back", "back")
 c.eq(run("back", S("unavailable", at=NOW - dt.timedelta(seconds=15)), S("68", {"used": [A]})), None,
      "back from a 15 s blip: not logged")
 TR = {t["id"]: t for t in auto["triggers"]}
-c.eq((TR["dropped"].get("for"), TR["all_lost"].get("for")), ("00:02:00", "00:05:00"), "log debounce")
+c.eq((TR["dropped"].get("for"), TR["all_lost"].get("for")), ("00:02:00", "00:10:00"), "log debounce")
 c.eq(run("all_lost", S("unknown"), S("unavailable")), None, "startup unknown ignored")
 c.true("notify.pushover" in str(auto["actions"][1]["choose"][0]["sequence"]), "all lost sends Pushover")
+# the 2-h repeat while a zone has no good probe
+from harness import repeat_hours  # noqa: E402
+rp = pkg.automation("hvac_probes_lost_repeat")
+due = rp["actions"][0]["variables"]["due"]
+start = dt.datetime(2026, 12, 17, 3, 0, 0, tzinfo=dt.timezone.utc)
+for z in ("up_loft", "down_kitchen", "up_beds", "down_beds", "aframe", "bsmt"):
+    c.eq([round(h) for h in repeat_hours(due, "sensor.temp_" + z, "unavailable", start)], [2, 4, 6, 8], f"{z} repeats")
+    c.eq(repeat_hours(due, "sensor.temp_" + z, "68.2", start), [], f"{z} no repeat with a probe")
+seq = rp["actions"][1]["repeat"]["sequence"]
+w = World({"sensor.temp_bsmt": "unavailable"}, now=start + dt.timedelta(hours=4), changed={"sensor.temp_bsmt": start})
+v = {"repeat": {"item": "sensor.temp_bsmt"}}
+v.update({k: w.value(t, variables=v) for k, t in seq[0]["variables"].items()})
+c.eq((v["zone"], v["hours"]), ("bsmt", 4), "repeat variables")
+c.true(w.render(seq[1]["data"]["message"], variables=v).startswith("Still on after 4 h. bsmt:"), "repeat message")
+c.eq(seq[2]["data"]["action"], "repeat", "repeat logged")
 c.done()

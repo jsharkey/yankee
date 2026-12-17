@@ -11,10 +11,13 @@
 #     basement);
 #   - last known off-grid: OFF on every unit. The heat pumps must never run
 #     from the battery unattended; the boiler at 40F is the backstop.
-# Follow Me rides through 5 min (follow_me_ride_through) of a missing room
-# temperature or a lost API, sending the last good reading (an HA reboot),
-# then stops (yankee_midea_ir.h), so the unit holds the fallback on its own
-# thermistor. When HA comes back it re-applies every area's desired state.
+# Follow Me rides through 10 min (follow_me_ride_through) of a missing room
+# temperature or a lost API, sending the last good reading (an HA reboot or
+# update, typically ~5 min), then stops (yankee_midea_ir.h), so the unit holds
+# the fallback on its own thermistor. Staleness is HA's call: a reading that
+# just hasn't changed keeps Follow Me going; when HA has timed out or dropped
+# every probe for the zone, sensor.hvac_temp_<zone> goes unavailable (NaN here) and
+# Follow Me stops after the ride-through. When HA comes back it re-applies every area's desired state.
 # Off-grid, HA may also cap the head's demand (sensor.hvac_cap_<zone>, see the
 # demand cap in yankee_midea_ir.h); the cap only shapes Follow Me, so it goes
 # when Follow Me does.
@@ -173,8 +176,7 @@ climate:
     use_fahrenheit: false
     follow_me_interval: 30s
     follow_me_min_interval: 10s
-    follow_me_timeout: 180min
-    follow_me_ride_through: 5min
+    follow_me_ride_through: 10min
     vertical_vane_supported: ${vertical_vane_supported}
     horizontal_vane_supported: ${horizontal_vane_supported}
 
@@ -182,13 +184,13 @@ sensor:
   - platform: homeassistant
     id: temp_from_ha
     # Home Assistant entity IDs use underscores.
-    entity_id: sensor.temp_${ zone | replace('-', '_') }
+    entity_id: sensor.hvac_temp_${ zone | replace('-', '_') }
     internal: true
-    # NaN is let through on purpose: when HA has no good room probe left
-    # (hvac_probes.yaml makes sensor.temp_<zone> unavailable), Follow Me keeps
-    # the last good reading for the 5-min ride-through, then stops and the unit
-    # regulates on its own thermistor, instead of being told the last value
-    # for follow_me_timeout.
+    # NaN is let through on purpose: when HA has no good room probe left (all
+    # stale, stuck, missing or outliers: hvac_probes.yaml makes
+    # sensor.hvac_temp_<zone> unavailable), Follow Me keeps the last good reading
+    # for the 10-min ride-through, then stops and the unit regulates on its
+    # own thermistor. The node keeps no staleness timer of its own.
     filters:
       - lambda: return (x - 32.0) * (5.0/9.0);
   - platform: homeassistant

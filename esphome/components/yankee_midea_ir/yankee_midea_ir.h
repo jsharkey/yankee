@@ -14,10 +14,12 @@
 // as the current temperature. Follow Me frames are sent when it changes (at
 // most every follow_me_min_interval), repeated every follow_me_interval, and
 // right after any control frame, always with the last good (non-NaN) reading.
-// They stop when that reading is older than follow_me_timeout, or once the
-// sensor has been NaN or Home Assistant disconnected for follow_me_ride_through
-// (5 min: an HA reboot rides through). The unit then falls back to its own
-// thermistor and holds the setpoint it was actually sent.
+// They stop once the sensor has been NaN or Home Assistant disconnected for
+// follow_me_ride_through (an HA reboot rides through). The unit then falls
+// back to its own thermistor and holds the setpoint it was actually sent.
+// A reading that merely hasn't changed is never treated as stale: Home
+// Assistant judges its probes' staleness and sends NaN (unavailable) when it
+// has no good one left, so a steady room keeps Follow Me going.
 //
 // Also different: a demand cap (set_demand_cap), for power control. The unit
 // is multi-zone: each head asks the outdoor unit for capacity from its own
@@ -103,7 +105,6 @@ class YankeeMideaIR final : public climate_ir::ClimateIR {
 
   void set_follow_me_interval(uint32_t ms) { this->follow_me_interval_ = ms; }
   void set_follow_me_min_interval(uint32_t ms) { this->follow_me_min_interval_ = ms; }
-  void set_follow_me_timeout(uint32_t ms) { this->follow_me_timeout_ = ms; }
   void set_follow_me_ride_through(uint32_t ms) { this->follow_me_ride_through_ = ms; }
   /// Demand cap (C, relative to the setpoint the unit is sent); NaN for none.
   void set_demand_cap(float cap_c);
@@ -159,11 +160,9 @@ class YankeeMideaIR final : public climate_ir::ClimateIR {
 
   uint32_t follow_me_interval_{30000};
   uint32_t follow_me_min_interval_{10000};
-  uint32_t follow_me_timeout_{180 * 60 * 1000};
-  uint32_t follow_me_ride_through_{5 * 60 * 1000};
+  uint32_t follow_me_ride_through_{10 * 60 * 1000};
   bool have_room_{false};
   float room_c_{NAN};             // last good room temperature
-  uint32_t last_room_ms_{0};      // when it arrived
   uint32_t last_healthy_ms_{0};   // last time the sensor had a value with HA connected
   bool riding_through_{false};    // for logging
   float demand_cap_{NAN};         // C above (HEAT) / below (COOL) the setpoint; NaN: none

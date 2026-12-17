@@ -15,7 +15,7 @@
 #   ts          ISO time the record was written (local, with offset)
 #   schema      1
 #   ver         the policy version (sensor.cdale_policy_version) that produced it
-#   controller  hvac | water_heater | window | spare | targets | watchdog | human | startup | boot | snapshot
+#   controller  hvac | water_heater | window | spare | targets | watchdog | human | halt | startup | boot | snapshot
 #   rule        short stable slug (offgrid_window_heat, peak_block, probe_release, cloud_ride, load_shed,
 #               ladder_up, reassert, boot, reload, snapshot, ...; see cdale/README.md)
 #   action      what was done (set_mode, set_setpoint, set_cap, turn_on, turn_off, open, close, reset, alert, ...)
@@ -25,8 +25,9 @@
 #   extra       a dict of numbers the controller wanted kept (draw, allowance, rung, ...)
 #   snap        the snapshot (below); every record carries one
 # Snapshot (`snap`), also written on its own every 10 minutes (controller snapshot):
-#   grid: off (offgrid_active, debounced), raw (the same inverter test undebounced: on = off-grid
-#   now, unknown without readings), occ (occupied), shed (load-shed stage, offgrid_core.yaml)
+#   grid: off (offgrid_active, debounced), src (what the gate went by: inverter / emporia), raw (the
+#   inverter test undebounced: on = off-grid now, unknown without readings), occ (occupied), shed
+#   (load-shed stage, offgrid_core.yaml)
 #   bat: soc %, w (+ = discharging); pv: w, v [string voltages]; house_w; spare: budget, pv_clear,
 #   throttled, phase, window; t_out °F
 #   areas.<area>: mode (applied), mem (remembered), since (ISO), rung, kw
@@ -38,11 +39,18 @@
 # Boot and reloads: at HA start (and after any YAML reload) a `boot` record lists the policy
 # version, the HA version and every tunable. Automations and templates fire their own reload
 # events; scripts and input_* helpers don't, so a call_service trigger catches `reload`.
-# Startup pass (ground rule: after a restart, start fresh): after the boot record,
-# script.hvac_targets_reset (hvac_settings.yaml) resets targets and zone switches; every controller
-# sensor resets itself on its own start trigger; a minute later every zone is applied once
-# (script.hvac_apply_zone) and the water heater too (event cdale_startup_apply); then a `startup`
-# record is written.
+# Startup pass (ground rule: after a restart, start fresh): every controller sensor resets itself on
+# its own start trigger. After the boot record the pass waits for the grid state, up to
+# STARTUP_GRID_WAIT (15 min): the off-grid gate (binary_sensor.offgrid_active) restores its last value,
+# but reads unavailable until the 18kPV (or, as the fallback, the Emporia) reports after the restart,
+# usually seconds; a grid state that changed during the restart then debounces (1 / 5 min) on the
+# restored value, as it would have without one. Then the sweep: script.hvac_targets_reset (hvac_settings.yaml) resets
+# targets and zone switches for that grid state (the A-frame and basement off while off-grid), and
+# script.cdale_apply_all applies every zone (script.hvac_apply_zone) and the water heater (event
+# cdale_startup_apply) from the fresh decisions for the grid and occupancy; then a `startup` record
+# (with the grid state and how long it waited). If the grid is still unknown after STARTUP_GRID_WAIT,
+# the sweep runs anyway (the controllers hold, the water heater is off), a `startup_grid_unknown`
+# record says so, and the pass sweeps again as soon as the gate has a value (`startup_grid_known`).
 #
 # Human inputs: CYD target nudges, zone switches, occupied/vacant, the hot-water share and manual
 # climate changes are logged as controller `human`. Our own controllers' writes are told apart by
@@ -52,7 +60,8 @@
 # logs that as `reassert`).
 #
 # Tunables: LOG_NOTIFY (the File notify entity, PLACEHOLDER), POLICY_VERSION (bump on every change
-# to any cdale package, rule or tunable: YYYY.MM.DD-N), the snapshot interval (10 min).
+# to any cdale package, rule or tunable: YYYY.MM.DD-N), the snapshot interval (10 min),
+# STARTUP_GRID_WAIT (15 min, the startup pass's wait for the grid state).
 #
 # PLACEHOLDERS: notify.cdale_decisions (the File notify entity), sensor.home_assistant_version
 #   (any sensor whose state is the HA version, e.g. from the Version integration),
@@ -63,7 +72,7 @@ template:
       - name: "cdale Policy Version"
         unique_id: cdale_policy_version
         icon: mdi:tag-text-outline
-        state: "2026.12.16-1"
+        state: "2026.12.17-6"
         attributes:
           schema: "1"
 
@@ -119,6 +128,7 @@ script:
                                if has_value(HZ) and has_value(EPS) else 'unknown') -%}
             {%- set snap = {
                  'grid': {'off': states('binary_sensor.offgrid_active'),
+                          'src': state_attr('binary_sensor.offgrid_active', 'source'),
                           'raw': raw_off,
                           'occ': states('input_boolean.house_awake'),
                           'shed': num('sensor.offgrid_load_shed_stage', 0) | float(none)},
@@ -160,43 +170,16 @@ script:
           message: "{{ record if record is string else record | to_json }}"
         continue_on_error: true
 
-automation:
-  # ---------------------------------------------------------------- boot record and startup pass
-  - id: cdale_startup
-    alias: "cdale: boot record and startup pass"
-    description: "At HA start: write `boot`, reset targets and zone switches from scratch, write `startup`."
-    mode: single
-    triggers:
-      - trigger: homeassistant
-        event: start
-    actions:
-      # let the template sensors render their start state first
-      - delay: "00:00:20"
-      - action: script.cdale_log
-        data:
-          controller: boot
-          rule: boot
-          action: start
-          why: "Home Assistant started"
-          extra: &boot_extra >-
-            {{ {'ha_version': states('sensor.home_assistant_version'),
-                'policy': states('sensor.cdale_policy_version'),
-                'tunables': {
-                  'spare': state_attr('sensor.offgrid_spare_power', 'tunables'),
-                  'window': state_attr('binary_sensor.offgrid_solar_window', 'tunables'),
-                  'load_shed': state_attr('sensor.offgrid_load_shed_stage', 'tunables'),
-                  'water_heater': state_attr('sensor.water_heater_desired', 'tunables'),
-                  'hvac': state_attr('sensor.hvac_tunables', 'tunables'),
-                  'alerts': state_attr('sensor.alert_tunables', 'tunables'),
-                  'hot_water_share': states('input_number.offgrid_hot_water_share') | float(none),
-                  'watchdog_minutes': 5}} }}
-      - action: script.hvac_targets_reset
-        data:
-          reason: startup
-        continue_on_error: true
-      # apply every zone and the water heater once from the fresh decisions: their apply automations
-      # fire only on a change, and a desired state that comes back as it was before the restart isn't one
-      - delay: "00:01:10"
+  cdale_apply_all:
+    alias: "cdale: apply every zone and the water heater"
+    description: "The startup sweep: every zone's and the water heater's current decision, sent where it differs."
+    mode: queued
+    max: 5
+    fields:
+      reason: {description: "startup (the HA start pass), grid_known (the grid state arrived late) or resume (the pass after a halt; everything re-sent)", required: true}
+    sequence:
+      # their apply automations fire only on a change, and a desired state that comes back as it was
+      # before the restart isn't one; the apply script sends only what differs (no extra beeps)
       - repeat:
           for_each:
             - {area: family, zone: upstairs_loft}
@@ -210,18 +193,148 @@ automation:
               data:
                 area: "{{ repeat.item.area }}"
                 zone: "{{ repeat.item.zone }}"
-                reason: startup
+                reason: "{{ reason }}"
               continue_on_error: true
       - event: cdale_startup_apply
+        event_data:
+          reason: "{{ reason }}"
+
+automation:
+  # ---------------------------------------------------------------- boot record and startup pass
+  - id: cdale_startup
+    alias: "cdale: boot record and startup pass"
+    description: >-
+      At HA start: write `boot`, wait for the grid state, reset targets and zone switches from scratch,
+      apply every zone and the water heater, write `startup`. The same pass runs when a person releases
+      input_boolean.cdale_halt_controls (cdale_halt.yaml), as if HA had just started (`resume`).
+      While controls are halted it does nothing but log.
+    mode: queued
+    max: 3
+    triggers:
+      - trigger: homeassistant
+        event: start
+        id: start
+      - trigger: state
+        entity_id: input_boolean.cdale_halt_controls
+        from: "on"
+        to: "off"
+        id: resume
+    variables:
+      pass_reason: "{{ 'resume' if trigger.id == 'resume' else 'startup' }}"
+    actions:
+      # a resume starts the decision sensors fresh, as the HA start does
+      - if:
+          - condition: template
+            value_template: "{{ pass_reason == 'resume' }}"
+        then:
+          - event: cdale_resume
+      # let the template sensors render their start state first
+      - delay: "00:00:20"
+      - if:
+          - condition: template
+            value_template: "{{ pass_reason == 'startup' }}"
+        then:
+          - action: script.cdale_log
+            data:
+              controller: boot
+              rule: boot
+              action: start
+              why: "Home Assistant started"
+              extra: &boot_extra >-
+                {{ {'ha_version': states('sensor.home_assistant_version'),
+                    'policy': states('sensor.cdale_policy_version'),
+                    'tunables': {
+                      'spare': state_attr('sensor.offgrid_spare_power', 'tunables'),
+                      'window': state_attr('binary_sensor.offgrid_solar_window', 'tunables'),
+                      'load_shed': state_attr('sensor.offgrid_load_shed_stage', 'tunables'),
+                      'water_heater': state_attr('sensor.water_heater_desired', 'tunables'),
+                      'hvac': state_attr('sensor.hvac_tunables', 'tunables'),
+                      'alerts': state_attr('sensor.alert_tunables', 'tunables'),
+                      'hot_water_share': states('input_number.offgrid_hot_water_share') | float(none),
+                      'watchdog_minutes': 5}} }}
+      # Halt automated controls: leave everything as it is; releasing the halt runs this pass again.
+      - if:
+          - condition: state
+            entity_id: input_boolean.cdale_halt_controls
+            state: "on"
+        then:
+          - action: script.cdale_log
+            data:
+              controller: startup
+              rule: startup_halted
+              action: skip
+              why: "automated controls halted (input_boolean.cdale_halt_controls): nothing reset or applied"
+          - stop: "controls halted"
+      # The grid state: the gate restores its last value but is unavailable until the 18kPV (or the
+      # Emporia) reports, usually seconds after the restart.
+      - variables:
+          wait_from: "{{ now().isoformat() }}"
+      - wait_template: "{{ states('binary_sensor.offgrid_active') in ['on', 'off'] }}"
+        timeout: "00:15:00"   # STARTUP_GRID_WAIT
+        continue_on_timeout: true
+      - variables:
+          grid_known: "{{ states('binary_sensor.offgrid_active') in ['on', 'off'] }}"
+          waited_s: "{{ (now() - as_datetime(wait_from)).total_seconds() | round(0) | int }}"
+      - if:
+          - condition: template
+            value_template: "{{ not grid_known }}"
+        then:
+          - action: script.cdale_log
+            data:
+              controller: startup
+              rule: startup_grid_unknown
+              action: wait
+              why: >-
+                no grid state after 15 min (gate {{ states('binary_sensor.offgrid_active') }}: neither the
+                18kPV nor the Emporia reports); sweeping anyway (heat pumps hold, water heater off), and
+                again once the grid is known
+      - action: script.hvac_targets_reset
+        data:
+          reason: "{{ pass_reason }}"
+        continue_on_error: true
+      # let the controllers re-decide from the reset targets and switches
+      - delay: "00:00:10"
+      - action: script.cdale_apply_all
+        data:
+          reason: "{{ pass_reason }}"
+        continue_on_error: true
       - action: script.cdale_log
         data:
           controller: startup
-          rule: startup
+          rule: "{{ pass_reason }}"
           action: reset
           why: >-
-            fresh start: targets 70 °F, zone switches on{{ ' (A-frame and basement off: off-grid)'
+            {{ 'halt released, ' if pass_reason == 'resume' else '' }}fresh start ({{ 'off-grid' if is_state('binary_sensor.offgrid_active', 'on') else 'on-grid'
+            if is_state('binary_sensor.offgrid_active', 'off') else 'grid unknown' }},
+            {{ 'occupied' if is_state('input_boolean.house_awake', 'on') else 'vacant' }}; grid state after
+            {{ waited_s }} s): targets 70 °F, zone switches on{{ ' (A-frame and basement off: off-grid)'
             if is_state('binary_sensor.offgrid_active', 'on') else '' }}, modes re-picked,
-            ladders at rung 0, water-heater credit 0
+            ladders at rung 0, water-heater credit 0; every zone and the water heater applied
+          extra:
+            grid: "{{ states('binary_sensor.offgrid_active') }}"
+            grid_source: "{{ state_attr('binary_sensor.offgrid_active', 'source') }}"
+            occupied: "{{ states('input_boolean.house_awake') }}"
+            waited_s: "{{ waited_s }}"
+      # the grid arrived late: sweep again with it
+      - if:
+          - condition: template
+            value_template: "{{ not grid_known }}"
+        then:
+          - wait_template: "{{ states('binary_sensor.offgrid_active') in ['on', 'off'] }}"
+          - delay: "00:00:10"
+          - action: script.cdale_apply_all
+            data:
+              reason: grid_known
+            continue_on_error: true
+          - action: script.cdale_log
+            data:
+              controller: startup
+              rule: startup_grid_known
+              action: apply
+              why: >-
+                grid state known late ({{ 'off-grid' if is_state('binary_sensor.offgrid_active', 'on')
+                else 'on-grid' }}, from the {{ state_attr('binary_sensor.offgrid_active', 'source') }}):
+                every zone and the water heater applied again
 
   - id: cdale_reload_record
     alias: "cdale: record YAML reloads"

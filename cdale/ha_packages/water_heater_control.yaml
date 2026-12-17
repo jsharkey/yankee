@@ -14,8 +14,8 @@
 #      probe_release / estimate_release / no_data_release
 #                          on-grid, occupied, 4-9 PM, the tank is running low -> on
 #      ongrid_normal       on-grid, occupied, otherwise -> on
-# The grid state is binary_sensor.offgrid_active (offgrid_core.yaml), computed from the inverter. It
-# has no value only while the inverter's own readings have none, so there is no stand-in: grid_unknown.
+# The grid state is binary_sensor.offgrid_active (offgrid_core.yaml): the inverter, or the Emporia grid
+# CTs while the inverter has no readings. It has no value only while neither reports: grid_unknown.
 # The load shed needs no grid state here: it is 0 whenever the raw inverter test says on-grid, and it
 # already acts in the first minute of an outage, inside the gate's 1-min debounce.
 #
@@ -88,6 +88,10 @@ template:
       - trigger: homeassistant
         event: start
         id: start
+      # halt released (cdale_halt.yaml): start fresh, as after a restart
+      - trigger: event
+        event_type: cdale_resume
+        id: start
       - trigger: time_pattern
         seconds: "/30"
         id: tick
@@ -128,6 +132,10 @@ template:
       - trigger: homeassistant
         event: start
         id: start
+      # halt released (cdale_halt.yaml): start fresh, as after a restart
+      - trigger: event
+        event_type: cdale_resume
+        id: start
       - trigger: state
         entity_id: sensor.offgrid_water_heater_credit
         id: credit
@@ -161,6 +169,10 @@ template:
   - triggers:
       - trigger: homeassistant
         event: start
+        id: start
+      # halt released (cdale_halt.yaml): start fresh, as after a restart
+      - trigger: event
+        event_type: cdale_resume
         id: start
       - trigger: time_pattern
         minutes: "/1"
@@ -372,6 +384,10 @@ template:
   - triggers:
       - trigger: homeassistant
         event: start
+        id: start
+      # halt released (cdale_halt.yaml): start fresh, as after a restart
+      - trigger: event
+        event_type: cdale_resume
         id: start
       - trigger: time_pattern
         minutes: "/1"
@@ -671,11 +687,18 @@ automation:
       - trigger: event
         event_type: cdale_startup_apply
     conditions:
+      # Halt automated controls (cdale_halt.yaml): leave the switch as it is.
+      - condition: template
+        value_template: "{{ not is_state('input_boolean.cdale_halt_controls', 'on') }}"
+      # Only what differs, except after a halt (startup pass reason `resume`): sent even if it looks
+      # the same, since the controller may have been changed by hand meanwhile.
       - condition: template
         value_template: >
+          {% set resume = trigger.platform == 'event' and trigger.event.data.reason == 'resume' %}
           {{ states('sensor.water_heater_desired') in ['on', 'off']
-             and states('switch.water_heater') in ['on', 'off']
-             and states('sensor.water_heater_desired') != states('switch.water_heater') }}
+             and ((states('switch.water_heater') in ['on', 'off']
+                   and states('sensor.water_heater_desired') != states('switch.water_heater'))
+                  or (resume and states('switch.water_heater') != 'unavailable')) }}
     actions:
       - variables:
           want: "{{ states('sensor.water_heater_desired') }}"
@@ -690,7 +713,7 @@ automation:
         data:
           controller: water_heater
           rule: "{{ state_attr('sensor.water_heater_desired', 'rule') }}"
-          action: "{{ 'reassert' if reassert else 'turn_' ~ want }}"
+          action: "{{ 'reassert' if reassert else 'resume' if trigger.platform == 'event' and trigger.event.data.reason == 'resume' else 'turn_' ~ want }}"
           from: "{{ was }}"
           to: "{{ want }}"
           why: "{{ state_attr('sensor.water_heater_desired', 'why') }}"
