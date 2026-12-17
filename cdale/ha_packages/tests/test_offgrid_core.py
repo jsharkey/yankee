@@ -335,6 +335,14 @@ c.eq(w.a[(WIN, "tunables")]["OPEN_SOC"], 98, "window tunables")
 # ---------------------------------------------------------------- 6. the gate
 gate = pkg.entity("offgrid_active")
 c.eq((gate["delay_on"], gate["delay_off"]), ("00:01:00", "00:05:00"), "gate debounce")
+# trigger-based, so HA restores its last value across a restart; it re-renders on any source change
+gblock = pkg.block_of("offgrid_active")
+gtr = gblock.get("triggers") or []
+c.eq(sorted(gtr[0]["entity_id"]), sorted(["sensor.18kpv_grid_frequency", "sensor.18kpv_eps_power",
+                                          "sensor.emporia_monitor_phase_a_power", "sensor.emporia_monitor_phase_b_power"]),
+     "gate triggers on every source")
+c.true(any(t.get("trigger") == "homeassistant" and t.get("event") == "start" for t in gtr), "gate renders at start")
+c.true("emporia_v" not in gate["attributes"], "the Emporia leg voltages aren't the grid's")
 HZ, EPS = "sensor.18kpv_grid_frequency", "sensor.18kpv_eps_power"
 for hz, eps, want in (("60.0", "0", False), ("60.02", "-150", False), ("50", "0", False),
                       ("60.0", "3200", True), ("0", "3200", True), ("0", "0", True), ("49.9", "0", True)):
@@ -364,7 +372,7 @@ w = World({HZ: "unavailable", EPS: "0", PA: "unavailable", PB: "unknown"})
 c.eq((native(w.render(gate["availability"])), w.render(gate["attributes"]["source"])), (False, "none"),
      "unavailable without the inverter or the Emporia")
 c.eq(w.value(gate["attributes"]["emporia_w"]), None, "no emporia_w")
-w = World({HZ: "59.98", EPS: "0", "sensor.18kpv_grid_voltage": "241.5"})
+w = World({HZ: "59.98", EPS: "0", "sensor.18kpv_grid_l1_voltage": "241.5"})
 c.eq((w.value(gate["attributes"]["grid_hz"]), w.value(gate["attributes"]["grid_v"])), (59.98, 241.5), "grid_hz, grid_v")
 c.true("electrical_grid_online" not in open(pkg.path).read().split("template:", 1)[1], "no electrical_grid_online")
 

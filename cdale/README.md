@@ -35,8 +35,8 @@ a timer (each frame makes the unit beep). The decision templates are tested with
 
 **After a restart nothing is remembered.** On every HA start (`cdale_startup`) each area's mode is picked
 afresh, the off-grid ladders start at rung 0 and the water-heater credit at 0. The pass then waits for
-the grid state (the gate is unknown until the inverter, or the Emporia, reports, then debounces: about
-5 min on-grid, up to 15 min), and sweeps: zone targets back to 70 °F, zone switches on (the A-frame and
+the grid state (the gate restores its last value across the restart, but is unavailable until the
+inverter, or the Emporia, reports again, usually seconds; up to 15 min), and sweeps: zone targets back to 70 °F, zone switches on (the A-frame and
 basement off while off-grid), then every zone and the water heater applied from the fresh decisions for
 that grid state and occupancy. If the grid is still unknown after 15 min, it sweeps anyway and again as
 soon as the grid is known. The hot-water estimate is a tank model, not control state, so it keeps
@@ -90,7 +90,9 @@ outdoors than indoors, else COOL.
   5 min back on-grid. **If the inverter's ESPHome link is down** (no frequency or EPS reading), it
   falls back on the Emporia grid CTs: any current on the mains (over 0.3 W; on-grid the EV charger's
   display alone pulls about 1 W) means on-grid, none means off-grid. The inverter is always trusted when
-  it reports. It's unavailable only when neither reports (alert `grid_unknown`). The water heater and heat pumps follow
+  it reports. It's unavailable only when neither reports (alert `grid_unknown`). Its last value is
+  restored across an HA restart: if the grid hasn't changed meanwhile it's right at once, with no
+  debounce. The water heater and heat pumps follow
   the gate, so they ride out short outages instead of bouncing; only the load shed reacts at once. (It replaces the old
   `electrical_grid_online` and `electrical_battery_saver` sensors.)
 - **The load shed** (`sensor.offgrid_load_shed_stage`) only exists off-grid: it is 0 as soon as the
@@ -217,7 +219,7 @@ in `sensor.alert_tunables`.
 | `node_offline` | an IR node, the water heater, the inverter link or the Emporia monitor unavailable for 30 min |
 | `grid_unknown` | neither the inverter nor the Emporia grid CTs report for 10 min: nothing can tell on-grid from off-grid |
 | `grid_disagree` | the inverter says off-grid but the Emporia grid CTs still see current (over 0.3 W) for 15 min: the 18kPV's grid fuse or breaker has likely tripped (15 min outlasts the inverter's ~5 min reconnect wait after a real outage) |
-| `grid_change` | grid lost and grid back, no repeats (with the battery level, the inverter's grid Hz and V, the Emporia mains W and leg voltages, and which source the gate used) |
+| `grid_change` | grid lost and grid back, no repeats (with the battery level, the inverter's grid Hz and L1 V, the Emporia grid CTs' W, and which source the gate used) |
 
 ## The decision log
 

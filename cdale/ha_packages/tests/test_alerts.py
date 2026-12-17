@@ -370,9 +370,9 @@ gv = g["actions"][0]["variables"]
 for tid, soc, frag in (("grid_lost", "87.0", "Grid lost"), ("grid_back", "unavailable", "Grid back")):
     tr = {"id": tid, "from_state": This("off"), "to_state": This("on")}
     G = "binary_sensor.offgrid_active"
-    ga = {"source": "inverter", "grid_hz": 0.0, "grid_v": 0.4, "emporia_w": 0.0, "emporia_v": [119.84, 120.3]}
+    ga = {"source": "inverter", "grid_hz": 0.0, "grid_v": 0.4, "emporia_w": 0.0}
     if tid == "grid_back":
-        ga = {"source": "emporia", "grid_hz": None, "grid_v": None, "emporia_w": 812.4, "emporia_v": [None, None]}
+        ga = {"source": "emporia", "grid_hz": None, "grid_v": None, "emporia_w": 812.4}
     w = World({"sensor.18kpv_battery_soc": soc, G: "on"}, attrs={(G, k): x for k, x in ga.items()})
     sv = w.value(gv["soc"], variables={"trigger": tr})
     grid = w.value(gv["grid"], variables={"trigger": tr})
@@ -380,8 +380,8 @@ for tid, soc, frag in (("grid_lost", "87.0", "Grid lost"), ("grid_back", "unavai
     msg = w.render(gv["message"], variables={"trigger": tr, "soc": sv, "grid": grid})
     c.true(msg.startswith(frag), msg)
     c.true(("87.0 %" in msg) if soc != "unavailable" else ("battery unknown" in msg), msg)
-    want = (["Inverter grid 0.0 Hz, 0.4 V", "Emporia mains 0.0 W, legs 119.8 / 120.3 V", "(gate from inverter)"]
-            if tid == "grid_lost" else ["Inverter grid n/a, n/a", "Emporia mains 812.4 W (gate", "from emporia)"])
+    want = (["Inverter grid 0.0 Hz, 0.4 V", "Emporia grid CTs 0.0 W (gate from inverter)"]
+            if tid == "grid_lost" else ["Inverter grid n/a, n/a", "Emporia grid CTs 812.4 W (gate from emporia)"])
     one = " ".join(msg.split())
     for f in want:
         c.true(f in one, f"grid message has {f!r}: {one!r}")

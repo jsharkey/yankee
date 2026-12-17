@@ -40,10 +40,11 @@
 # version, the HA version and every tunable. Automations and templates fire their own reload
 # events; scripts and input_* helpers don't, so a call_service trigger catches `reload`.
 # Startup pass (ground rule: after a restart, start fresh): every controller sensor resets itself on
-# its own start trigger. After the boot record the pass waits for the grid state: the off-grid gate
-# (binary_sensor.offgrid_active) is unknown until the 18kPV (or, as the fallback, the Emporia) reports
-# after the restart, and then for its own debounce (1 min off-grid, 5 min on-grid), up to
-# STARTUP_GRID_WAIT (15 min). Then the sweep: script.hvac_targets_reset (hvac_settings.yaml) resets
+# its own start trigger. After the boot record the pass waits for the grid state, up to
+# STARTUP_GRID_WAIT (15 min): the off-grid gate (binary_sensor.offgrid_active) restores its last value,
+# but reads unavailable until the 18kPV (or, as the fallback, the Emporia) reports after the restart,
+# usually seconds; a grid state that changed during the restart then debounces (1 / 5 min) on the
+# restored value, as it would have without one. Then the sweep: script.hvac_targets_reset (hvac_settings.yaml) resets
 # targets and zone switches for that grid state (the A-frame and basement off while off-grid), and
 # script.cdale_apply_all applies every zone (script.hvac_apply_zone) and the water heater (event
 # cdale_startup_apply) from the fresh decisions for the grid and occupancy; then a `startup` record
@@ -71,7 +72,7 @@ template:
       - name: "cdale Policy Version"
         unique_id: cdale_policy_version
         icon: mdi:tag-text-outline
-        state: "2026.12.17-1"
+        state: "2026.12.17-2"
         attributes:
           schema: "1"
 
@@ -230,8 +231,8 @@ automation:
                   'alerts': state_attr('sensor.alert_tunables', 'tunables'),
                   'hot_water_share': states('input_number.offgrid_hot_water_share') | float(none),
                   'watchdog_minutes': 5}} }}
-      # The grid state: unknown until the 18kPV (or the Emporia) reports, then the gate's debounce
-      # (1 min off-grid, 5 min on-grid: from unknown, the debounce applies too).
+      # The grid state: the gate restores its last value but is unavailable until the 18kPV (or the
+      # Emporia) reports, usually seconds after the restart.
       - variables:
           wait_from: "{{ now().isoformat() }}"
       - wait_template: "{{ states('binary_sensor.offgrid_active') in ['on', 'off'] }}"

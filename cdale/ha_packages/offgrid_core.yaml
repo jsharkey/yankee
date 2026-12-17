@@ -18,14 +18,22 @@
 # is that test inverted, on after 1 min off-grid, off after 5 min back on-grid. Every controller and node
 # uses the debounced gate.
 #
+# Across a restart: the gate is trigger-based (it re-renders whenever one of its four sources changes),
+# so HA restores its last on/off value at start. When the first reading after the restart agrees with
+# it, it stays at once, with no debounce; only a grid state that really changed during the restart
+# waits out delay_on / delay_off (1 / 5 min), as it would have without the restart. (A state-based
+# template binary sensor isn't restored: it starts unknown and debounces from there, 5 min on-grid.)
+# It reads unavailable from the start until the inverter or the Emporia reports, usually seconds.
+#
 # Fallback (only while either inverter sensor has no value: the 18kPV's ESPHome link is down): the
 # Emporia grid CTs (sensor.emporia_monitor_phase_a_power / _phase_b_power, on the service mains).
 #   on-grid  <=>  |phase A| + |phase B| > EMPORIA_GRID_MIN_W (0.3 W)
 # On-grid the mains always carry at least the EV charger's display, about 1 W (0.5-2.4 W) even with the
 # inverter disconnected; in an outage they read 0. The inverter is always trusted when it reports.
 # Unavailable only when neither the inverter nor the Emporia reports (alerts.yaml: grid_unknown).
-# Attributes: source (inverter / emporia), grid_hz, grid_v (the inverter's), emporia_w (the CTs' sum),
-# emporia_v (legs A, B), for the grid alerts and the log. alerts.yaml also flags the two disagreeing
+# Attributes: source (inverter / emporia), grid_hz, grid_v (the inverter's grid L1 voltage), emporia_w
+# (the grid CTs' sum), for the grid alerts and the log. (The Emporia's own leg voltages are downstream
+# of the inverter, not the grid, so they're not used.) alerts.yaml also flags the two disagreeing
 # (grid_disagree: the inverter off-grid while the CTs still see current = its grid fuse or breaker).
 #
 # ---------------------------------------------------------------- the load shed
@@ -117,9 +125,8 @@
 #
 # Entities read (PLACEHOLDER = guessed, owner to confirm)
 #   sensor.18kpv_grid_frequency (Hz), sensor.18kpv_eps_power (W)   the grid gate and the load shed
-#   sensor.18kpv_grid_voltage (V)                        PLACEHOLDER: the inverter's grid voltage (attribute only)
-#   sensor.emporia_monitor_phase_a_power / _phase_b_power (W)       the gate's fallback (emporia.yaml)
-#   sensor.emporia_monitor_phase_a_voltage / _phase_b_voltage (V)   attributes only
+#   sensor.18kpv_grid_l1_voltage (V)                     the inverter's grid voltage (attribute only)
+#   sensor.emporia_monitor_phase_a_power / _phase_b_power (W)       the grid CTs: the gate's fallback
 #   sensor.18kpv_pv_power, sensor.18kpv_battery_soc
 #   sensor.18kpv_battery_power                           confirmed: + discharging to the load, - charging
 #   sensor.18kpv_pv1_voltage / pv2 / pv3                 confirmed
@@ -136,7 +143,17 @@
 
 template:
   # ---------------------------------------------------------------- the gate
-  - binary_sensor:
+  # Trigger-based, so its last value is restored across a restart (see the header).
+  - triggers:
+      - trigger: state
+        entity_id:
+          - sensor.18kpv_grid_frequency
+          - sensor.18kpv_eps_power
+          - sensor.emporia_monitor_phase_a_power
+          - sensor.emporia_monitor_phase_b_power
+      - trigger: homeassistant
+        event: start
+    binary_sensor:
       - name: "Offgrid Active"  # no hyphen: the name makes the entity ID
         unique_id: offgrid_active
         icon: mdi:transmission-tower-off
@@ -168,7 +185,7 @@ template:
                                    | select('has_value') | list | count > 0
                else 'none' }}
           grid_hz: "{{ states('sensor.18kpv_grid_frequency') | float(none) }}"
-          grid_v: "{{ states('sensor.18kpv_grid_voltage') | float(none) }}"   # PLACEHOLDER
+          grid_v: "{{ states('sensor.18kpv_grid_l1_voltage') | float(none) }}"
           emporia_w: >-
             {%- set es = ['sensor.emporia_monitor_phase_a_power', 'sensor.emporia_monitor_phase_b_power']
                          | select('has_value') | list -%}
@@ -177,9 +194,6 @@ template:
               {%- set n.w = n.w + (states(e) | float(0) * (1000 if state_attr(e, 'unit_of_measurement') == 'kW' else 1)) | abs -%}
             {%- endfor -%}
             {{ n.w | round(1) if es | count > 0 else none }}
-          emporia_v: >-
-            {{ [states('sensor.emporia_monitor_phase_a_voltage') | float(none),
-                states('sensor.emporia_monitor_phase_b_voltage') | float(none)] }}
           tunables: "{{ {'EMPORIA_GRID_MIN_W': 0.3} }}"
 
   # ---------------------------------------------------------------- the load shed

@@ -54,8 +54,7 @@
 #                    real outage. Off after GRID_DISAGREE_CLEAR_MIN. Attributes: grid_hz, eps_w, emporia_w.
 #   grid_change      not a sensor: one informational Pushover when binary_sensor.offgrid_active turns on
 #                    (grid lost) and one when it turns off (grid back), with the SOC, the inverter's grid
-#                    frequency and voltage, the Emporia mains power and leg voltages, and which one the gate
-#                    went by; logged as action grid_lost / grid_back. Transitions from unknown / unavailable
+#                    frequency and L1 voltage, the Emporia grid CTs' power, and which one the gate went by; logged as action grid_lost / grid_back. Transitions from unknown / unavailable
 #                    are ignored. No repeats.
 #
 # Entities
@@ -81,7 +80,7 @@
 #
 # PLACEHOLDERS: notify.pushover (the Pushover notify service, as in hvac_watchdog.yaml),
 #   sensor.emporia_monitor_boiler_power, sensor.emporia_monitor_well_power, valve.sprinkler_main_valve,
-#   switch.water_heater, sensor.18kpv_grid_voltage. The room sensors sensor.temp_* are hvac_probes.yaml's.
+#   switch.water_heater. The room sensors sensor.temp_* are hvac_probes.yaml's.
 
 template:
   - sensor:
@@ -631,16 +630,13 @@ automation:
           grid: >-
             {%- set g = 'binary_sensor.offgrid_active' -%}
             {{ {'source': state_attr(g, 'source'), 'grid_hz': state_attr(g, 'grid_hz'),
-                'grid_v': state_attr(g, 'grid_v'), 'emporia_w': state_attr(g, 'emporia_w'),
-                'emporia_v': state_attr(g, 'emporia_v')} }}
+                'grid_v': state_attr(g, 'grid_v'), 'emporia_w': state_attr(g, 'emporia_w')} }}
           message: >-
             {%- macro v(x, unit, nd=1) -%}{{ (x | float) | round(nd) ~ ' ' ~ unit if x is number else 'n/a' }}{%- endmacro -%}
-            {%- set ev = grid.emporia_v if grid.emporia_v is sequence and grid.emporia_v is not string else [] -%}
             {{ 'Grid lost: the house is on the battery and solar' if trigger.id == 'grid_lost'
                else 'Grid back: the house is on-grid again' }}, battery {{ soc ~ ' %' if soc is not none
                else 'unknown' }}. Inverter grid {{ v(grid.grid_hz, 'Hz', 2) }}, {{ v(grid.grid_v, 'V') }};
-            Emporia mains {{ v(grid.emporia_w, 'W') }}{{ ', legs ' ~ ev | map('round', 1) | join(' / ') ~ ' V'
-               if ev | select('number') | list | count == 2 else '' }} (gate from {{ grid.source or 'n/a' }}).
+            Emporia grid CTs {{ v(grid.emporia_w, 'W') }} (gate from {{ grid.source or 'n/a' }}).
       - action: notify.pushover   # PLACEHOLDER: the Pushover notify service
         data:
           title: "{{ 'Grid lost' if trigger.id == 'grid_lost' else 'Grid back' }}"

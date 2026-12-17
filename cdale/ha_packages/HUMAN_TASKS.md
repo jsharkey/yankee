@@ -66,13 +66,9 @@ units or sign), or give the right one.
       unavailable, the off-grid gate falls back on the Emporia grid CTs (below); only with both gone
       is the gate unavailable (alert `grid_unknown`): the water heater then goes off (`grid_unknown`)
       and the house heat pumps hold their last state.
-- [ ] `sensor.18kpv_grid_voltage`: the inverter's grid voltage, shown in the grid lost / back Pushover
-      (`offgrid_core.yaml`, the gate's `grid_v` attribute; "n/a" until it's right).
-- [ ] **Emporia grid CTs** (`sensor.emporia_monitor_phase_a_power` / `_phase_b_power`, and
-      `_phase_a_voltage` / `_phase_b_voltage`): the gate's fallback and the `grid_disagree` alert. Check
-      they stay available in an outage (the Vue is powered through it) and read under 0.3 W off-grid
-      (`EMPORIA_GRID_MIN_W`), while on-grid their sum never dips below it (about 1 W, 0.5-2.4 W, from the
-      EV charger's display, even with the inverter disconnected). If either is off, tell the agent.
+- [ ] **Emporia grid CTs:** `EMPORIA_GRID_MIN_W` is 0.3 W (on-grid the mains carry at least ~1 W, 0.5-2.4 W,
+      from the EV charger's display). Once, during an outage (or with the main breaker off), check the
+      Phase A / B power read below 0.3 W; if they don't, tell the agent.
 - [ ] **The inverter's reconnect wait** after the grid returns (about 5 min): `grid_disagree` waits 15 min
       so a real outage's return doesn't trip it. If the 18kPV waits longer, raise `GRID_DISAGREE_MIN`.
 - [ ] `sensor.emporia_monitor_boiler_power` and `sensor.emporia_monitor_well_power` (`alerts.yaml`): the
