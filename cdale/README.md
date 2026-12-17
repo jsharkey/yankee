@@ -21,7 +21,7 @@ The owner's deployment checklist is [`ha_packages/HUMAN_TASKS.md`](ha_packages/H
 | `water_heater_control.yaml` | the off-grid hot-water share, the on-grid 4-9 PM block, and the one switch decision |
 | `hvac_settings.yaml` | each zone's target T and its on/off switch |
 | `hvac_control.yaml` | HEAT / COOL per area, setpoints per zone, the off-grid ladders, apply and reassert |
-| `hvac_probes.yaml` | the room temperature per zone (`sensor.temp_<zone>`): the mean of its probes, with stale, stuck and outlying probes dropped |
+| `hvac_probes.yaml` | the room temperature per zone (`sensor.room_temp_<zone>`, and the IR nodes' Follow Me feed `sensor.temp_<zone>`): the mean of its probes, with stale, stuck and outlying probes dropped |
 | `hvac_watchdog.yaml` | alerts when a unit's real mode (UART, or XYE for the bedrooms) disagrees with what HA sent (IR) |
 | `alerts.yaml` | Pushover alerts for states that need a person (below) |
 | `cdale_log.yaml` | the decision log, the 10-minute snapshot, boot/reload records, the startup pass |
@@ -163,8 +163,9 @@ draw is taken from the well's pumped water, and it re-anchors to full when the h
 
 ## Room temperatures (`hvac_probes.yaml`)
 
-Each zone's `sensor.temp_<zone>` (what the IR node sends as Follow Me, and what the controllers and
-alerts read) is the mean of one or more probes, in °F. A probe is left out while it is:
+Each zone's `sensor.room_temp_<zone>` (what the controllers, alerts and log read) is the mean of one
+or more probes, in °F. `sensor.temp_<zone>` carries the same value to the IR node for Follow Me, except
+while temperatures are halted (then `unknown`). A probe is left out while it is:
 - **missing:** unavailable, unknown or not there;
 - **implausible:** outside 20-110 °F;
 - **stale:** no report at all for 2 h (a probe can freeze while still "available": ZHA only marks a
@@ -215,23 +216,24 @@ naming the source and logs it. It never writes to a UART entity.
 
 Three switches for a person to take the automation's hands off quickly. Only a person changes them:
 nothing turns them on or off, they never time out, and HA keeps them across a restart. **Alerts and
-Pushover notifications are never halted.** Every change is logged (controller `halt`).
+Pushover notifications are never halted.** Every change is logged (controller `halt`). They act inside
+HA only; the ESPHome nodes don't know about them.
 
 - **Halt automated controls** (`input_boolean.cdale_halt_controls`): the well, water-heater and HVAC
   controls change nothing. Modes, setpoints, the water-heater switch, zone targets and zone switches
   stay exactly as they are; the decision sensors keep computing, so their `why` still shows what would
-  be done. The IR and water-heater nodes also skip their own fallbacks (boot and HA-lost) and the
-  water heater's daily re-sync; they keep the halt in flash, so it holds through a reboot without HA.
-  (HA has no well automation, and the well node's fallback never switches the pump, so nothing there
-  needs stopping today.) **Released:** treated like an HA restart: the startup pass runs again
+  be done. (HA has no well automation, so nothing there needs stopping today.) The nodes' own
+  fallbacks still run: a node that reboots or loses HA for 15 min falls back as usual, and HA doesn't
+  re-assert over it while halted. **Released:** treated like an HA restart: the startup pass runs again
   (`resume`), the decisions start fresh, targets and zone switches are reset, and every zone and the
   water heater are re-sent their state, even where it looks unchanged.
-- **Halt automated temperatures** (`input_boolean.cdale_halt_temperatures`): the IR nodes stop
-  sending Follow Me (within about 30 s, no ride-through), so every unit runs on its own thermistor;
-  modes and setpoints are still sent. A setpoint outside the unit's 17-30 °C range (the 55 °F vacant
-  setpoint) then holds about 63 °F (17 °C), and the off-grid demand caps do nothing (they act through
-  Follow Me). The climate's current temperature reads unknown while halted. Released: Follow Me
-  resumes at once.
+- **Halt automated temperatures** (`input_boolean.cdale_halt_temperatures`): the Follow Me feeds the
+  IR nodes read (`sensor.temp_<zone>`) go `unknown`, as if HA had no room temperature: each node rides
+  through 10 min, then stops Follow Me and the unit runs on its own thermistor. HA keeps the real room
+  temperatures in `sensor.room_temp_<zone>`, so the controllers and alerts carry on, and no probe-lost
+  alert fires. Modes and setpoints are still sent. A setpoint outside the unit's 17-30 °C range (the
+  55 °F vacant setpoint) then holds about 63 °F (17 °C), and the off-grid demand caps do nothing (they
+  act through Follow Me). Released: Follow Me resumes.
 - **Halt automated experiments** (`input_boolean.cdale_halt_experiments`): for experiment
   automations, which must not start, and must stop, while it's on.
 

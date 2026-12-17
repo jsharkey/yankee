@@ -13,9 +13,9 @@ UTC = dt.timezone.utc
 pkg = Package("hvac_control.yaml")
 c = Checker("hvac_control")
 
-ROOMS = {"upstairs_loft": "sensor.temp_up_loft", "downstairs_kitchen": "sensor.temp_down_kitchen",
-         "upstairs_bedrooms": "sensor.temp_up_beds", "downstairs_bedrooms": "sensor.temp_down_beds",
-         "a_frame": "sensor.temp_aframe", "basement": "sensor.temp_bsmt"}
+ROOMS = {"upstairs_loft": "sensor.room_temp_up_loft", "downstairs_kitchen": "sensor.room_temp_down_kitchen",
+         "upstairs_bedrooms": "sensor.room_temp_up_beds", "downstairs_bedrooms": "sensor.room_temp_down_beds",
+         "a_frame": "sensor.room_temp_aframe", "basement": "sensor.room_temp_bsmt"}
 LIVING = "sensor.emporia_monitor_heat_pump_living_power"
 BEDS = "sensor.emporia_monitor_heat_pump_bedrooms_power"
 

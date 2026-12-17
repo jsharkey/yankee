@@ -27,7 +27,8 @@ See `../README.md` for how the pieces fit together.
 - [ ] **Room probes: delete the old helpers first.** If `sensor.temp_up_loft`, `sensor.temp_down_kitchen`,
       `sensor.temp_up_beds`, `sensor.temp_down_beds`, `sensor.temp_aframe` or `sensor.temp_bsmt` already
       exist (min/max or template helpers in the UI), delete them before deploying, or HA names the
-      package's sensors `..._2` and the IR nodes keep reading the old ones.
+      package's sensors `..._2` and the IR nodes keep reading the old ones. (The same for the new
+      `sensor.room_temp_<zone>` names.)
 - [ ] **Room probes: check reporting.** In Developer Tools → States, each probe's `last_reported`
       should move at least hourly even when the temperature is steady. A probe silent for 2 h is
       dropped as `stale`; if one of yours is quieter than that when healthy, raise `STALE_MIN`.
@@ -124,11 +125,15 @@ units or sign), or give the right one.
       the offline text bouncing, and return to the right page when HA is back.
 - [ ] **Halt switches** (`cdale_halt.yaml`): add `input_boolean.cdale_halt_controls`,
       `input_boolean.cdale_halt_temperatures` and `input_boolean.cdale_halt_experiments` to a dashboard
-      where they're quick to reach. Flash the IR nodes and the water-heater node (they now read the
-      halts). Check once: turn on Halt automated controls, change a zone target or occupancy, and confirm
-      nothing is sent (no beep, no `hvac` records); turn it off and confirm a `resume` pass re-sends every
-      zone (one beep each) and the water heater. Turn on Halt automated temperatures: within ~30 s each
-      IR node logs `Follow Me stopped`; off again: Follow Me resumes. Alerts keep coming throughout.
+      where they're quick to reach (HA only; nothing to flash). Check once: turn on Halt automated
+      controls, change a zone target or occupancy, and confirm nothing is sent (no beep, no `hvac`
+      records); turn it off and confirm a `resume` pass re-sends every zone (one beep each) and the water
+      heater. Turn on Halt automated temperatures: `sensor.temp_<zone>` reads unknown, and after the
+      10-min ride-through each IR node logs `Follow Me stopped`; off again: Follow Me resumes. Alerts
+      keep coming throughout, and no "Room probe lost" fires.
+- [ ] **New room sensors:** `sensor.room_temp_<zone>` (hvac_probes.yaml) now feeds the controllers,
+      alerts and log; `sensor.temp_<zone>` stays as the IR nodes' Follow Me feed. Repoint any dashboard
+      card or history that should show the room temperature (it would go unknown during a halt).
 - [ ] After deploying, test-fire each alert (e.g. set a state in Developer Tools → States) and check
       the Pushover arrives and the log gets an `alert` record. Alerts now repeat every 2 h while on
       (`repeat` records); the grid lost / back messages don't.

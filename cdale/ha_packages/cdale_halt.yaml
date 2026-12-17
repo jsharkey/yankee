@@ -4,30 +4,35 @@
 # halted (alerts.yaml, hvac_watchdog.yaml and hvac_probes.yaml don't read these). Every change is
 # logged (controller `halt`).
 #
+# The halts act inside Home Assistant only: no ESPHome node reads them or was changed for them.
+#
 # input_boolean.cdale_halt_controls  "Halt automated controls"
-#   The well, water-heater and HVAC controls stop mutating anything: switches, modes, setpoints,
-#   zone targets and zone switches are all left exactly as they are.
-#     - HA: script.hvac_apply_zone (every IR send: changes, reasserts, the startup sweep),
+#   HA stops mutating the well, water-heater and HVAC controls: switches, modes, setpoints, zone
+#   targets and zone switches are all left exactly as they are.
+#     - script.hvac_apply_zone (every IR send: changes, reasserts, the startup sweep),
 #       script.hvac_targets_reset (occupied / startup resets), the grid-return zone switches
 #       (hvac_settings.yaml) and the water-heater apply (water_heater_control.yaml) do nothing.
 #       The decision sensors keep computing, so their `rule` / `why` still show what would be done.
-#     - The IR nodes (midea/midea-ir.yaml) skip their HA-lost / boot fallback, and the water-heater
-#       node (aosmith.yaml) skips its boot default, its HA-lost fallback and its daily re-sync. Both
-#       keep the halt in flash, so a reboot without HA still honours it.
-#     - The well: HA has no well automation, and well.yaml's fallback never switches the relay, so
-#       there is nothing to stop there today; any future well automation must check this switch.
+#     - The well: HA has no well automation, so there is nothing to stop today; any future well
+#       automation must check this switch.
+#     - The nodes' own fallbacks are untouched: an IR or water-heater node that reboots, or loses HA
+#       for 15 min, still runs its fallback (midea-ir.yaml, aosmith.yaml), and HA doesn't re-assert
+#       over it while halted.
 #   Released (on -> off): treated like an HA restart. cdale_log.yaml's startup pass runs again
 #   (reason `resume`): the decision sensors start fresh (event cdale_resume), targets and zone
 #   switches are reset, and every zone and the water heater are sent their decision even where it
 #   looks unchanged (a person may have used the remote or the controller while halted).
 #
 # input_boolean.cdale_halt_temperatures  "Halt automated temperatures"
-#   The IR nodes stop sending Follow Me (within about 30 s), so each unit regulates on its own
-#   thermistor. Modes and setpoints are still sent (unless controls are halted too). Note: a
-#   setpoint outside the unit's 17-30 °C range (the 55 °F vacant setpoint) relies on Follow Me's
-#   offset; without it the unit holds the nearest setpoint it accepts (17 °C, about 63 °F). The
-#   off-grid demand caps also act only through Follow Me, so they do nothing while this is on.
-#   The node keeps this in flash. Released: Follow Me resumes at the next room reading.
+#   The IR nodes' Follow Me feeds (sensor.temp_<zone>, hvac_probes.yaml) go `unknown`, as if HA had
+#   no room temperature: each node rides through 10 min on the last reading, then stops Follow Me and
+#   the unit regulates on its own thermistor (the nodes' existing fallback). HA itself keeps the real
+#   room temperatures (sensor.room_temp_<zone>), so the controllers, the alerts and the log are
+#   unaffected, and no probe-lost alert fires. Modes and setpoints are still sent (unless controls are
+#   halted too). Note: a setpoint outside the unit's 17-30 °C range (the 55 °F vacant setpoint) relies
+#   on Follow Me's offset; without it the unit holds the nearest setpoint it accepts (17 °C, about
+#   63 °F). The off-grid demand caps also act only through Follow Me, so they do nothing while this is
+#   on. Released: the feeds carry the room temperature again and Follow Me resumes.
 #
 # input_boolean.cdale_halt_experiments  "Halt automated experiments"
 #   Contract for any experiment automation: it must not start, and must stop (and restore what it

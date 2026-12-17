@@ -24,16 +24,31 @@ c.eq(ir_zones, sorted(ZONES), "one sensor per IR node zone")
 c.true("filter_out: nan" not in open(os.path.join(MIDEA, "midea-ir.yaml")).read(),
        "the IR node lets NaN through (Follow Me stops)")
 
+HALT = "input_boolean.cdale_halt_temperatures"
 blocks = {}
 for z in ZONES:
-    b = pkg.block_of(f"temp_{z}")
-    ent = pkg.entity(f"temp_{z}")
+    b = pkg.block_of(f"room_temp_{z}")
+    ent = pkg.entity(f"room_temp_{z}")
     blocks[z] = (b, ent)
     v = b["actions"][0]["variables"]
     srcs = v["sources"]
     c.true(isinstance(srcs, list) and len(srcs) >= 1, f"{z}: a list of 1 or more sources")
     st = [t for t in b["triggers"] if t["trigger"] == "state"]
-    c.eq(st[0]["entity_id"], srcs, f"{z}: the state trigger watches exactly the sources")
+    c.eq(st[-1]["entity_id"], srcs, f"{z}: the state trigger watches exactly the sources")
+    c.true(any(t.get("entity_id") == HALT for t in st), f"{z}: re-evaluated when the temperature halt changes")
+    feed = pkg.entity(f"temp_{z}")
+    c.true(pkg.block_of(f"temp_{z}") is b, f"{z}: the feed comes from the same calculation")
+    c.eq((feed["unit_of_measurement"], feed["device_class"]), ("°F", "temperature"), f"{z} feed unit")
+    for halted, f, want in ((False, 68.2, 68.2), (True, 68.2, None), (False, None, None)):
+        w = World({HALT: "on" if halted else "off"})
+        pv = {"probe": {"f": f}}
+        avail = truthy(w.value(feed["availability"], variables=pv))
+        val = w.value(feed["state"], variables=pv) if avail else "unavailable"
+        c.eq(val, want if f is not None else "unavailable", f"{z} feed: halted={halted}, f={f}")
+        c.eq(truthy(w.value(ent["availability"], variables=pv)), f is not None, f"{z} room: never halted")
+        if f is not None:
+            c.eq(w.value(ent["state"], variables=pv), f, f"{z} room value while halted={halted}")
+    c.eq(truthy(World({HALT: "on"}).value(feed["attributes"]["halted"])), True, f"{z} feed: halted attribute")
     c.true(any(t["trigger"] == "time_pattern" for t in b["triggers"]), f"{z}: re-evaluated every minute")
     c.eq(ent["unit_of_measurement"], "°F", f"{z} unit")
     c.eq(ent["device_class"], "temperature", f"{z} device_class")
@@ -43,13 +58,13 @@ c.true(all(b["actions"][0]["variables"]["probe"] == PROBE for b, _ in blocks.val
 
 # the log automation watches all six
 auto = pkg.automation("hvac_probes_log")
-c.eq(auto["triggers"][0]["entity_id"], [f"sensor.temp_{z}" for z in ZONES], "log watches every zone")
+c.eq(auto["triggers"][0]["entity_id"], [f"sensor.room_temp_{z}" for z in ZONES], "log watches every zone")
 
 A, B, C, D = (f"sensor.p{i}" for i in "abcd")
 
 
-SELF = "sensor.temp_up_loft"
-c.true(all(b["actions"][0]["variables"]["zone_sensor"] == f"sensor.temp_{z}" for z, (b, _) in blocks.items()),
+SELF = "sensor.room_temp_up_loft"
+c.true(all(b["actions"][0]["variables"]["zone_sensor"] == f"sensor.room_temp_{z}" for z, (b, _) in blocks.items()),
        "each zone names itself (for its previous dropped list)")
 
 
@@ -163,7 +178,7 @@ class S:
 
 
 def run(tid, frm, to):
-    trig = {"id": tid, "entity_id": "sensor.temp_up_loft", "from_state": frm, "to_state": to}
+    trig = {"id": tid, "entity_id": "sensor.room_temp_up_loft", "from_state": frm, "to_state": to}
     w = World(now=NOW)
     if not truthy(w.render(cond, variables={"trigger": trig})):
         return None
@@ -198,11 +213,11 @@ rp = pkg.automation("hvac_probes_lost_repeat")
 due = rp["actions"][0]["variables"]["due"]
 start = dt.datetime(2026, 12, 17, 3, 0, 0, tzinfo=dt.timezone.utc)
 for z in ("up_loft", "down_kitchen", "up_beds", "down_beds", "aframe", "bsmt"):
-    c.eq([round(h) for h in repeat_hours(due, "sensor.temp_" + z, "unavailable", start)], [2, 4, 6, 8], f"{z} repeats")
-    c.eq(repeat_hours(due, "sensor.temp_" + z, "68.2", start), [], f"{z} no repeat with a probe")
+    c.eq([round(h) for h in repeat_hours(due, "sensor.room_temp_" + z, "unavailable", start)], [2, 4, 6, 8], f"{z} repeats")
+    c.eq(repeat_hours(due, "sensor.room_temp_" + z, "68.2", start), [], f"{z} no repeat with a probe")
 seq = rp["actions"][1]["repeat"]["sequence"]
-w = World({"sensor.temp_bsmt": "unavailable"}, now=start + dt.timedelta(hours=4), changed={"sensor.temp_bsmt": start})
-v = {"repeat": {"item": "sensor.temp_bsmt"}}
+w = World({"sensor.room_temp_bsmt": "unavailable"}, now=start + dt.timedelta(hours=4), changed={"sensor.room_temp_bsmt": start})
+v = {"repeat": {"item": "sensor.room_temp_bsmt"}}
 v.update({k: w.value(t, variables=v) for k, t in seq[0]["variables"].items()})
 c.eq((v["zone"], v["hours"]), ("bsmt", 4), "repeat variables")
 c.true(w.render(seq[1]["data"]["message"], variables=v).startswith("Still on after 4 h. bsmt:"), "repeat message")

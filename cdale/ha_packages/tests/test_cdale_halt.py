@@ -21,9 +21,24 @@ for f in glob.glob(os.path.join(PKG_DIR, "*.yaml")):
     for line in txt.splitlines():
         if "cdale_halt_" in line and ("turn_on" in line or "turn_off" in line or "toggle" in line):
             raise AssertionError(f"{os.path.basename(f)} writes a halt switch: {line}")
+# HA only: no ESPHome node reads a halt.
+CDALE = os.path.join(PKG_DIR, "..")
+for f in glob.glob(os.path.join(CDALE, "*.yaml")) + glob.glob(os.path.join(CDALE, "*", "*.yaml")):
+    if os.path.abspath(os.path.dirname(f)) == os.path.abspath(PKG_DIR):
+        continue
+    c.true("cdale_halt" not in open(f).read(), os.path.relpath(f, CDALE) + ": no ESPHome node reads the halts")
+# The temperature halt is the IR feed going unknown; the room sensors HA reads are never halted.
+probes = open(os.path.join(PKG_DIR, "hvac_probes.yaml")).read()
+c.eq(probes.count("cdale_halt_temperatures', 'on') else probe.f"), 1, "the feed state (shared anchor)")
+for f in ("hvac_control.yaml", "alerts.yaml", "water_heater_model.yaml", "cdale_log.yaml"):
+    txt = open(os.path.join(PKG_DIR, f)).read()
+    c.true("sensor.temp_up_loft" not in txt and "sensor.temp_bsmt" not in txt and "'sensor.temp_' ~" not in txt,
+           f + ": reads the room sensors, not the Follow Me feeds")
 # Alerts never halt.
 for f in ("alerts.yaml", "hvac_watchdog.yaml", "hvac_probes.yaml"):
-    c.true("cdale_halt" not in open(os.path.join(PKG_DIR, f)).read(), f + ": alerts don't read the halts")
+    txt = open(os.path.join(PKG_DIR, f)).read()
+    txt = txt[txt.index("\nautomation:"):] if f == "hvac_probes.yaml" else txt  # its feed does; its alerts don't
+    c.true("cdale_halt" not in txt, f + ": alerts don't read the halts")
 
 # the log
 lg = halt.automation("cdale_halt_log")
