@@ -114,10 +114,12 @@ units or sign), or give the right one.
 - [ ] Flash the well node (`cdale/well.yaml`): it now keeps the pump as it is when HA is lost, kept in
       flash across a reboot (off if nothing valid is saved). Check: switch the pump on, wait 1 min (the
       flash write interval), power-cycle the node with HA stopped; it should come back on.
-- [ ] Flash the water-heater node (`cdale/aosmith.yaml`): it no longer pulses the controller at boot
-      or without HA (it used to go to vacation after 15 min without HA when last off-grid). Check: with
-      HA stopped, reboot the node and toggle nothing; the controller's mode must not change. Then
-      start HA: if HA wants a different state it is sent and logged as `reassert`.
+- [ ] Flash the water-heater node (`cdale/aosmith.yaml`): its switch is no longer kept in flash; it
+      remembers the last grid state and occupancy instead, and without HA (at boot, and after 15 min)
+      it's off unless last heard on-grid AND occupied. The first boot after flashing has heard neither
+      yet, so it starts off until HA connects and sends its state. Check: with the house occupied and
+      on-grid, stop HA and reboot the node: it should log `Boot default: on` and the controller go to
+      normal; set vacant (or off-grid), let the node hear it, stop HA, reboot: `Boot default: off`.
 - [ ] Check a CYD's offline page: stop HA (or unplug the panel's network) for 10 min; it should show
       the offline text bouncing, and return to the right page when HA is back.
 - [ ] After deploying, test-fire each alert (e.g. set a state in Developer Tools → States) and check

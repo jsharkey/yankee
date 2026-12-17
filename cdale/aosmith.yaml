@@ -29,18 +29,22 @@
 #      140 °F, and the wall lags the water);
 #   4. then set RELEASE_F / RESUME_F (about 125 / 135 °F) in ha_packages/water_heater_control.yaml.
 #
-# HA-lost fallback: without Home Assistant the relays are never touched, so the controller stays
-# in whatever mode it was last put in (on-grid or off-grid alike). After `fallback_delay` without HA
-# the node only logs. script_apply pulses the relays only while HA's API is connected, so nothing
-# pulses at boot either (the switch's restore from flash, RESTORE_DEFAULT_OFF, also fires
-# on_turn_on/off): the switch just remembers the last command. Every command comes from HA (there is
-# no web server), and when HA comes back water_heater_control.yaml sends the desired state if it
-# differs from the switch (logged as `reassert`).
-# Reboots after 3 h without the API or without wifi (a wedged radio): harmless, since a boot touches
-# nothing.
+# Defaults without Home Assistant. The rule: the water heater is off when off-grid or vacant; it
+# defaults to on only when last heard on-grid AND last heard occupied. The node remembers the last
+# binary_sensor.offgrid_active and input_boolean.house_awake HA told it (`last_ongrid`,
+# `last_occupied`, kept in flash; never heard counts as off-grid / vacant, so off). Those change
+# rarely (outages, arrivals), so the flash writes stay few.
+# The switch itself is NOT kept in flash (restore_mode DISABLED): the off-grid share can toggle it
+# several times an hour, far too often for flash.
+#   - At boot: the switch is set from the remembered rule and the controller pulsed to match.
+#   - After `fallback_delay` without HA (also counted from boot): the same rule, applied only if it
+#     differs from the switch (no needless pulses).
+#   - With HA connected, HA's commands decide; when HA comes back water_heater_control.yaml sends
+#     the desired state if it differs from the switch (logged as `reassert`).
+# Reboots after 3 h without the API or without wifi (a wedged radio); the boot applies the rule.
 
 substitutions:
-  # How long without Home Assistant before the fallback log line.
+  # How long without Home Assistant before the fallback.
   fallback_delay: 15min
 
 esphome:
@@ -48,7 +52,19 @@ esphome:
   friendly_name: Water Heater
   on_boot:
     then:
-      # No apply at boot: the relays wait for a command from HA.
+      # The switch isn't restored: set it from the remembered grid / occupancy (this pulses the
+      # controller; HA's commands take over once it connects).
+      - if:
+          condition:
+            lambda: return id(last_ongrid) && id(last_occupied);
+          then:
+            - logger.log: "Boot default: on (last heard on-grid and occupied)"
+            - switch.turn_on: switch_power
+          else:
+            - logger.log:
+                format: "Boot default: off (last heard %s, %s)"
+                args: ['id(last_ongrid) ? "on-grid" : "off-grid or never"', 'id(last_occupied) ? "occupied" : "vacant or never"']
+            - switch.turn_off: switch_power
       # The HA-lost timer runs from every boot; it does nothing if HA is connected when it runs out.
       - script.execute: ha_lost_fallback
 
@@ -72,6 +88,43 @@ api:
 
 wifi:
   reboot_timeout: 3h
+
+globals:
+  # Last binary_sensor.offgrid_active / input_boolean.house_awake heard from HA, kept in flash
+  # (written at the next flash sync only when changed). Never heard: false, so the default is off.
+  - id: last_ongrid
+    type: bool
+    restore_value: true
+    initial_value: "false"
+  - id: last_occupied
+    type: bool
+    restore_value: true
+    initial_value: "false"
+
+binary_sensor:
+  # unavailable / unknown are ignored, so the last real state is kept.
+  - platform: homeassistant
+    id: offgrid_from_ha
+    entity_id: binary_sensor.offgrid_active
+    internal: true
+    trigger_on_initial_state: true
+    on_state:
+      - lambda: |-
+          if (id(last_ongrid) != !x) {
+            ESP_LOGI("fallback", "Grid state from HA: %s", x ? "off-grid" : "on-grid");
+            id(last_ongrid) = !x;
+          }
+  - platform: homeassistant
+    id: occupied_from_ha
+    entity_id: input_boolean.house_awake
+    internal: true
+    trigger_on_initial_state: true
+    on_state:
+      - lambda: |-
+          if (id(last_occupied) != x) {
+            ESP_LOGI("fallback", "Occupancy from HA: %s", x ? "occupied" : "vacant");
+            id(last_occupied) = x;
+          }
 
 one_wire:
   - platform: gpio
@@ -110,7 +163,8 @@ switch:
     name: None
     icon: mdi:water-boiler
     optimistic: true
-    restore_mode: RESTORE_DEFAULT_OFF
+    # Not kept in flash (it can toggle several times an hour); on_boot sets it from the rule.
+    restore_mode: DISABLED
     on_turn_on:
       - logger.log: "Applying from remote on"
       - script.execute: script_apply
@@ -123,34 +177,22 @@ script:
     mode: queued
     then:
       if:
-        # Only with HA connected: without it (and at boot) the relays are never touched.
         condition:
-          not:
-            api.connected:
-              state_subscription_only: true
+          switch.is_off: switch_power
         then:
-          - logger.log:
-              level: WARN
-              format: "No Home Assistant: relays left alone (switch now %s)"
-              args: ['id(switch_power).state ? "normal" : "vacation"']
+          - logger.log: "Applying power OFF"
+          - switch.turn_on: relay_normal
+          - delay: 0.5s
+          - switch.turn_off: relay_normal
+          - delay: 0.5s
+          - switch.turn_on: relay_vacation
+          - delay: 0.5s
+          - switch.turn_off: relay_vacation
         else:
-          if:
-            condition:
-              switch.is_off: switch_power
-            then:
-              - logger.log: "Applying power OFF"
-              - switch.turn_on: relay_normal
-              - delay: 0.5s
-              - switch.turn_off: relay_normal
-              - delay: 0.5s
-              - switch.turn_on: relay_vacation
-              - delay: 0.5s
-              - switch.turn_off: relay_vacation
-            else:
-              - logger.log: "Applying power ON"
-              - switch.turn_on: relay_normal
-              - delay: 0.5s
-              - switch.turn_off: relay_normal
+          - logger.log: "Applying power ON"
+          - switch.turn_on: relay_normal
+          - delay: 0.5s
+          - switch.turn_off: relay_normal
 
   - id: ha_lost_fallback
     mode: restart
@@ -163,14 +205,32 @@ script:
           then:
             - logger.log: "Home Assistant connected; no fallback"
           else:
-            # Never touches the relays: the controller keeps its last mode.
-            - logger.log:
-                level: WARN
-                format: "No Home Assistant for ${fallback_delay}: water heater left as it is (last told %s)"
-                args: ['id(switch_power).state ? "normal" : "vacation"']
+            # Off when off-grid or vacant; on only when last heard on-grid and occupied.
+            - if:
+                condition:
+                  lambda: return id(last_ongrid) && id(last_occupied);
+                then:
+                  - logger.log:
+                      level: WARN
+                      format: "No Home Assistant for ${fallback_delay}, last heard on-grid and occupied: on"
+                  - if:
+                      condition:
+                        switch.is_off: switch_power
+                      then:
+                        - switch.turn_on: switch_power
+                else:
+                  - logger.log:
+                      level: WARN
+                      format: "No Home Assistant for ${fallback_delay}, last heard %s, %s: off"
+                      args: ['id(last_ongrid) ? "on-grid" : "off-grid or never"', 'id(last_occupied) ? "occupied" : "vacant or never"']
+                  - if:
+                      condition:
+                        switch.is_on: switch_power
+                      then:
+                        - switch.turn_off: switch_power
 
 interval:
-  # Daily re-sync of the last command (the controller is open loop); script_apply skips it without HA.
+  # Daily re-sync of the switch's state to the controller (open loop).
   - interval: 24h
     then:
       - logger.log: "Applying from interval"

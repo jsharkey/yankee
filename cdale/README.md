@@ -186,12 +186,13 @@ and HA re-applies its state when it connects. **After 15 min without HA:**
   basement go off;
 - **last known off-grid:** every unit goes off. Nothing runs from the battery unattended.
 
-**The water heater** is never touched without HA, on-grid or off-grid: its node pulses the
-controller's buttons only while HA is connected, so the controller stays in its last mode (normal or
-vacation), also through a reboot. The switch keeps the last command in flash, and the node reboots
-only after 3 h without the API or wifi. The tradeoff: an HA loss while off-grid with the heater in
-normal leaves it in normal; the inverter's load shed (`binary_sensor.offgrid_load_shed_water_heater`)
-needs HA too, so in that case only the controller's own thermostat and the battery's limits apply.
+**The water heater** node remembers the last grid state and occupancy HA told it
+(`binary_sensor.offgrid_active`, `input_boolean.house_awake`, kept in flash; never heard counts as
+off-grid / vacant). Its rule without HA: **off when off-grid or vacant; on only when last heard on-grid
+and occupied.** At boot it sets the controller by that rule (the switch itself isn't kept in flash:
+the off-grid share can toggle it several times an hour), and after 15 min without HA it applies the
+rule again if the switch differs. With HA connected, HA's commands decide. The node reboots after 3 h
+without the API or wifi.
 
 Follow Me rides through 10 min without HA (an HA reboot or update, typically ~5 min) on the last good room temperature, then
 stops, so the unit uses its own thermistor. When HA comes
