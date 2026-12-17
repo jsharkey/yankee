@@ -106,9 +106,9 @@ otherwise be wasted:
   1. **a clear-sky ceiling** from the sun's position (`sun.sun`) and the outdoor temperature;
   2. **a throttle detector:** string voltage above a seasonal threshold in good sun means the
      inverter is holding the panels back, so there's room;
-  3. **throttle:** while the inverter is throttling, raise the budget every 3 min, by at least 500 W or 20% of the gap to
+  3. **raise:** while the inverter is throttling, raise the budget every 3 min, by at least 500 W or 20% of the gap to
      the ceiling, never above the ceiling minus the house load;
-  4. **the battery as the brake:** a discharge of up to 1.5 kW is tolerated for 10 min (a passing
+  4. **lower, with the battery as the signal:** a discharge of up to 1.5 kW is tolerated for 10 min (a passing
      cloud); more, or for longer, backs the budget off to the PV reading minus 0.3 kW. The water
      heater's on-pulses are excused: the battery covers them by design.
 - **The water heater** gets a share of the budget, 30% by default (`input_number.offgrid_hot_water_share`,
@@ -238,7 +238,7 @@ File integration). It's never purged, and it's included in backups.
 - **targets:** `reset_occupied`, `reset_startup`, `grid_return`;
 - **water heater:** `vacant`, `load_shed`, `grid_unknown`, `offgrid_no_window`, `offgrid_share`,
   `peak_block`, `probe_release`, `estimate_release`, `no_data_release`, `ongrid_normal`, `off_peak`;
-- **window and spare solar:** `window_open`, `window_close`, `throttle`, `hold`, `brake`, `cloud_ride` (the spare-solar phases are throttle / hold / brake);
+- **window and spare solar:** `window_open`, `window_close`, `raise`, `hold`, `lower`, `cloud_ride` (the spare-solar phases are raise / hold / lower);
 - **watchdog:** `ir_uart_mismatch`, `ir_uart_agree`;
 - **alerts:** `alert_boiler_firing`, `alert_house_cold`, `alert_battery_low`, `alert_battery_heating`,
   `alert_well_running`, `alert_node_offline`, `alert_grid_change` (actions `alert`, `alert_more`,
