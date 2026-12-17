@@ -62,8 +62,6 @@ units or sign), or give the right one.
       `sensor.18kpv_eps_power` reads 0 on-grid. The on-grid house load is worked out from them.
 - [ ] `valve.sprinkler_main_valve` (open while irrigating): `water_heater_model.yaml` ignores well water pumped
       while it's open.
-- [ ] `sensor.tze200_a8sdabtg_ts0601_9_bunkrm_temperature`: the air around the tank, for the tank's
-      standby loss (`water_heater_model.yaml`; 55 °F while it has no value).
 - [ ] `sensor.18kpv_grid_frequency` keeps a value (e.g. 0 Hz) during an outage. If it goes
       unavailable, so does the off-grid gate: the water heater then goes off (`grid_unknown`) and the
       house heat pumps hold their last state.
