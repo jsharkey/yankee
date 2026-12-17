@@ -72,7 +72,7 @@ template:
       - name: "cdale Policy Version"
         unique_id: cdale_policy_version
         icon: mdi:tag-text-outline
-        state: "2026.12.17-2"
+        state: "2026.12.17-3"
         attributes:
           schema: "1"
 

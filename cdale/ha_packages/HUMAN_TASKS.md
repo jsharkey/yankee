@@ -74,6 +74,14 @@ units or sign), or give the right one.
 - [ ] `sensor.emporia_monitor_boiler_power` and `sensor.emporia_monitor_well_power` (`alerts.yaml`): the
       unit (W or kW), and that the boiler reads about 135 W firing and near 0 W idle.
 - [ ] `notify.cdale_decisions`, `notify.pushover`, `sensor.home_assistant_version` (above).
+- [ ] **XYE (bedroom heads), `hvac_watchdog.yaml`:** `sensor.upstairs_bedrooms_heat_pump_xye_mode`,
+      `binary_sensor.upstairs_bedrooms_heat_pump_xye_online` and the `downstairs_bedrooms` pair (from the
+      XYE node's device names plus "Mode" / "Online"). Once, check that a bedroom head set to HEAT over
+      IR reads `heat` in its XYE Mode within a couple of minutes (and `off` when sent off).
+- [ ] **COP sensors (`hvac_cop.yaml`):** they now count only while the unit's area is requested HEAT
+      (`sensor.hvac_<area>_desired` = heat), not on the old outdoor-colder-than-indoor guess. Any
+      dashboard or history that used `binary_sensor.heat_pump_heating_mode` still works (now: any area
+      requested HEAT, no 10-min debounce); the per-unit flags are `binary_sensor.heat_pump_<unit>_heating`.
 
 ## Deploy
 
@@ -85,7 +93,7 @@ units or sign), or give the right one.
       version needs a restart; the boot record names it).
 - [ ] Flash the IR nodes (`cdale/midea/midea-ir-*.yaml`), the CYD panels (`cdale/cyd/cyd-*.yaml`) and the
       water-heater node (`cdale/aosmith.yaml`).
-- [ ] After flashing, check each node's grid memory: it should report `binary_sensor.offgrid_active` and
+- [ ] After flashing, check each IR node's grid memory: it should report `binary_sensor.offgrid_active` and
       keep the last value across a reboot. It starts as off-grid (the safe side) until HA reports.
 - [ ] First flash of the IR nodes: the grid memory (`last_grid`) starts as "never heard", treated as
       on-grid, until HA reports. Only that value is kept in flash; setpoints and modes are not.
@@ -94,15 +102,22 @@ units or sign), or give the right one.
       and an unavailable `sensor.temp_<zone>` stops Follow Me after the ride-through), and the
       ride-through is now 10 min (an HA update takes ~5). Flash the CYDs too: the offline page now waits
       10 min, and the panel shows the zone's T (`hvac_target_<zone>`), not the unit's setpoint.
-- [ ] Note the new reboot timeouts on the IR and water-heater nodes: no reboot on a lost API (the
-      fallback handles it), and Wi-Fi reboots after 60 min instead of 15, so the 15-min fallback can run.
+- [ ] Note the new reboot timeouts: the IR nodes don't reboot on a lost API (the fallback handles it)
+      and Wi-Fi reboots after 60 min instead of 15, so the 15-min fallback can run. The water-heater
+      and well nodes reboot after 3 h without the API or wifi (the well: wifi only).
 - [ ] Once nothing else uses it, retire the panels' old `input_boolean.electrical_grid_online` mirror:
       the CYDs now read `binary_sensor.offgrid_active`.
 - [ ] The IR nodes now take a demand cap from `sensor.hvac_cap_<zone>` (the off-grid ladder). Check
       on one node: the sensor is unknown on-grid (the node logs nothing); set off-grid in the ladder,
       the node logs `Demand cap +3C` and its Follow Me lines say `demand cap` while the room is
       colder than the bound.
-- [ ] Flash the well node (`cdale/well.yaml`): it now keeps the pump as it is when HA is lost.
+- [ ] Flash the well node (`cdale/well.yaml`): it now keeps the pump as it is when HA is lost, kept in
+      flash across a reboot (off if nothing valid is saved). Check: switch the pump on, wait 1 min (the
+      flash write interval), power-cycle the node with HA stopped; it should come back on.
+- [ ] Flash the water-heater node (`cdale/aosmith.yaml`): it no longer pulses the controller at boot
+      or without HA (it used to go to vacation after 15 min without HA when last off-grid). Check: with
+      HA stopped, reboot the node and toggle nothing; the controller's mode must not change. Then
+      start HA: if HA wants a different state it is sent and logged as `reassert`.
 - [ ] Check a CYD's offline page: stop HA (or unplug the panel's network) for 10 min; it should show
       the offline text bouncing, and return to the right page when HA is back.
 - [ ] After deploying, test-fire each alert (e.g. set a state in Developer Tools → States) and check

@@ -29,18 +29,18 @@
 #      140 °F, and the wall lags the water);
 #   4. then set RELEASE_F / RESUME_F (about 125 / 135 °F) in ha_packages/water_heater_control.yaml.
 #
-# HA-lost fallback (same rule as the IR nodes, midea/midea-ir.yaml): the node remembers the last
-# binary_sensor.offgrid_active it heard from HA (`last_offgrid`, kept across reboots). When it has had
-# no Home Assistant connection for `fallback_delay`:
-#   - last known off-grid: vacation (the switch off), so the element never runs from the battery
-#     unattended;
-#   - last known on-grid: left as it is.
-# The timer also runs from every boot, so a node that boots without HA ends in the same fallback.
-# When HA comes back, water_heater_control.yaml re-applies the desired state (logged as `reassert`).
+# HA-lost fallback: without Home Assistant the relays are never touched, so the controller stays
+# in whatever mode it was last put in (on-grid or off-grid alike). After `fallback_delay` without HA
+# the node only logs. script_apply pulses the relays only while HA's API is connected, so nothing
+# pulses at boot either (the switch's restore from flash, RESTORE_DEFAULT_OFF, also fires
+# on_turn_on/off): the switch just remembers the last command. Every command comes from HA (there is
+# no web server), and when HA comes back water_heater_control.yaml sends the desired state if it
+# differs from the switch (logged as `reassert`).
+# Reboots after 3 h without the API or without wifi (a wedged radio): harmless, since a boot touches
+# nothing.
 
 substitutions:
-  # How long without Home Assistant before the fallback. Must stay shorter than wifi's
-  # reboot_timeout below, or a node without wifi would reboot (restarting the timer) first.
+  # How long without Home Assistant before the fallback log line.
   fallback_delay: 15min
 
 esphome:
@@ -48,8 +48,7 @@ esphome:
   friendly_name: Water Heater
   on_boot:
     then:
-      - logger.log: "Applying from boot"
-      - script.execute: script_apply
+      # No apply at boot: the relays wait for a command from HA.
       # The HA-lost timer runs from every boot; it does nothing if HA is connected when it runs out.
       - script.execute: ha_lost_fallback
 
@@ -72,29 +71,7 @@ api:
   # viewer connecting can't cancel it.
 
 wifi:
-  reboot_timeout: 60min
-
-globals:
-  # Last state of binary_sensor.offgrid_active heard from HA (true = off-grid). Never heard counts
-  # as on-grid (the same rule as the IR nodes), so the water heater is left as it is.
-  - id: last_offgrid
-    type: bool
-    restore_value: true
-    initial_value: "false"
-
-binary_sensor:
-  - platform: homeassistant
-    id: offgrid_from_ha
-    entity_id: binary_sensor.offgrid_active
-    internal: true
-    # unavailable/unknown are ignored, so the last real state is kept.
-    trigger_on_initial_state: true
-    on_state:
-      - lambda: |-
-          if (id(last_offgrid) != x) {
-            ESP_LOGI("fallback", "Grid state from HA: %s", x ? "off-grid" : "on-grid");
-            id(last_offgrid) = x;
-          }
+  reboot_timeout: 3h
 
 one_wire:
   - platform: gpio
@@ -146,22 +123,34 @@ script:
     mode: queued
     then:
       if:
+        # Only with HA connected: without it (and at boot) the relays are never touched.
         condition:
-          switch.is_off: switch_power
+          not:
+            api.connected:
+              state_subscription_only: true
         then:
-          - logger.log: "Applying power OFF"
-          - switch.turn_on: relay_normal
-          - delay: 0.5s
-          - switch.turn_off: relay_normal
-          - delay: 0.5s
-          - switch.turn_on: relay_vacation
-          - delay: 0.5s
-          - switch.turn_off: relay_vacation
+          - logger.log:
+              level: WARN
+              format: "No Home Assistant: relays left alone (switch now %s)"
+              args: ['id(switch_power).state ? "normal" : "vacation"']
         else:
-          - logger.log: "Applying power ON"
-          - switch.turn_on: relay_normal
-          - delay: 0.5s
-          - switch.turn_off: relay_normal
+          if:
+            condition:
+              switch.is_off: switch_power
+            then:
+              - logger.log: "Applying power OFF"
+              - switch.turn_on: relay_normal
+              - delay: 0.5s
+              - switch.turn_off: relay_normal
+              - delay: 0.5s
+              - switch.turn_on: relay_vacation
+              - delay: 0.5s
+              - switch.turn_off: relay_vacation
+            else:
+              - logger.log: "Applying power ON"
+              - switch.turn_on: relay_normal
+              - delay: 0.5s
+              - switch.turn_off: relay_normal
 
   - id: ha_lost_fallback
     mode: restart
@@ -174,25 +163,14 @@ script:
           then:
             - logger.log: "Home Assistant connected; no fallback"
           else:
-            - if:
-                condition:
-                  lambda: return id(last_offgrid);
-                then:
-                  - logger.log:
-                      level: WARN
-                      format: "No Home Assistant for ${fallback_delay}, last known off-grid: vacation"
-                  # Already off: don't pulse the controller again.
-                  - if:
-                      condition:
-                        switch.is_on: switch_power
-                      then:
-                        - switch.turn_off: switch_power
-                else:
-                  - logger.log:
-                      level: WARN
-                      format: "No Home Assistant for ${fallback_delay}, last known on-grid: left as it is"
+            # Never touches the relays: the controller keeps its last mode.
+            - logger.log:
+                level: WARN
+                format: "No Home Assistant for ${fallback_delay}: water heater left as it is (last told %s)"
+                args: ['id(switch_power).state ? "normal" : "vacation"']
 
 interval:
+  # Daily re-sync of the last command (the controller is open loop); script_apply skips it without HA.
   - interval: 24h
     then:
       - logger.log: "Applying from interval"

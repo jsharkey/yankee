@@ -15,14 +15,14 @@ The owner's deployment checklist is [`ha_packages/HUMAN_TASKS.md`](ha_packages/H
 | file | what it does |
 |---|---|
 | `power.yaml` | grid import/export power and energy (existing) |
-| `hvac_cop.yaml` | heat-pump COP/BTU estimates, defrost detection and `binary_sensor.heat_pump_heating_mode` (existing) |
+| `hvac_cop.yaml` | heat-pump COP/BTU estimates (while the unit is requested HEAT: `binary_sensor.heat_pump_<unit>_heating`), defrost detection |
 | `offgrid_core.yaml` | the off-grid gate (read from the inverter), the off-grid load shed, the solar window, the spare-solar estimate |
 | `water_heater_model.yaml` | the hot water left in the tank, in gallons and showers |
 | `water_heater_control.yaml` | the off-grid hot-water share, the on-grid 4-9 PM block, and the one switch decision |
 | `hvac_settings.yaml` | each zone's target T and its on/off switch |
 | `hvac_control.yaml` | HEAT / COOL per area, setpoints per zone, the off-grid ladders, apply and reassert |
 | `hvac_probes.yaml` | the room temperature per zone (`sensor.temp_<zone>`): the mean of its probes, with stale, stuck and outlying probes dropped |
-| `hvac_watchdog.yaml` | alerts when a unit's real mode (UART) disagrees with what HA sent (IR) |
+| `hvac_watchdog.yaml` | alerts when a unit's real mode (UART, or XYE for the bedrooms) disagrees with what HA sent (IR) |
 | `alerts.yaml` | Pushover alerts for states that need a person (below) |
 | `cdale_log.yaml` | the decision log, the 10-minute snapshot, boot/reload records, the startup pass |
 
@@ -178,15 +178,20 @@ returns lasting 2 min are logged (controller `probes`); seconds-long blips (ZHA 
 
 ## When Home Assistant is lost (ESPHome)
 
-Each IR node and the water-heater node remember the last grid state HA told them
-(`binary_sensor.offgrid_active`, kept in flash; never heard counts as on-grid). **At boot** the IR
-nodes start in the fallback straight away, and HA re-applies its state when it connects. **After 15 min
-without HA:**
+Each IR node remembers the last grid state HA told it (`binary_sensor.offgrid_active`, kept in
+flash; never heard counts as on-grid). **At boot** the IR nodes start in the fallback straight away,
+and HA re-applies its state when it connects. **After 15 min without HA:**
 
 - **last known on-grid:** the house units go to AUTO 20 °C on their own sensor; the A-frame and
-  basement go off; the water heater is left as it is;
-- **last known off-grid:** every unit goes off and the water heater to vacation. Nothing runs from
-  the battery unattended.
+  basement go off;
+- **last known off-grid:** every unit goes off. Nothing runs from the battery unattended.
+
+**The water heater** is never touched without HA, on-grid or off-grid: its node pulses the
+controller's buttons only while HA is connected, so the controller stays in its last mode (normal or
+vacation), also through a reboot. The switch keeps the last command in flash, and the node reboots
+only after 3 h without the API or wifi. The tradeoff: an HA loss while off-grid with the heater in
+normal leaves it in normal; the inverter's load shed (`binary_sensor.offgrid_load_shed_water_heater`)
+needs HA too, so in that case only the controller's own thermostat and the battery's limits apply.
 
 Follow Me rides through 10 min without HA (an HA reboot or update, typically ~5 min) on the last good room temperature, then
 stops, so the unit uses its own thermistor. When HA comes
@@ -194,18 +199,21 @@ back it re-applies each zone; that's logged as `reassert`, not as a person's cha
 
 **The panels and the well:** a CYD panel with no Home Assistant for 10 min shows "Smart home system
 offline / Check network rack in battery room", bouncing like the away text, until HA is back. The
-well pump node keeps the pump as it is when HA is lost (after a power cut: its last state, else off)
-and doesn't reboot for a lost API.
+well pump node keeps the pump as it is when HA is lost. The pump state is kept in flash (written
+within a minute of a change, about once a week, so wear isn't a concern), so a reboot or power cut
+comes back to the last state; with nothing valid saved it boots off. It doesn't reboot for a lost API,
+and reboots after 3 h without wifi.
 
-**The watchdog:** four zones also have a UART node that reads the unit's real state. If a zone's UART
-mode and IR mode disagree for 5 min, HA sends one Pushover alert and logs it. It never writes to a
-UART entity.
+**The watchdog:** every zone has a read-only view of the unit's real mode: a UART node for four zones,
+and the XYE bus node (`midea/midea-xye.yaml`) for the two bedroom heads, counted only while its
+`Online` flag is on. If a zone's real mode and IR mode disagree for 5 min, HA sends a Pushover alert
+naming the source and logs it. It never writes to a UART entity.
 
 ## Alerts (Pushover)
 
 `alerts.yaml` sends a Pushover when an alert turns on (and logs it; clearing is only logged), then
 **again every 2 h while it stays on** ("still on after N h"). A new room or node joining an alert
-that's already on sends one more at once. The IR/UART watchdog and a lost room probe repeat the same
+that's already on sends one more at once. The IR mode watchdog and a lost room probe repeat the same
 way. The grid itself doesn't: off-grid for days sends only "grid lost" and "grid back". Thresholds are
 in `sensor.alert_tunables`.
 
@@ -251,7 +259,7 @@ File integration). It's never purged, and it's included in backups.
 - **water heater:** `vacant`, `load_shed`, `grid_unknown`, `offgrid_no_window`, `offgrid_share`,
   `peak_block`, `probe_release`, `estimate_release`, `no_data_release`, `ongrid_normal`, `off_peak`;
 - **window and spare solar:** `window_open`, `window_close`, `raise`, `hold`, `lower`, `cloud_ride` (the spare-solar phases are raise / hold / lower);
-- **watchdog:** `ir_uart_mismatch`, `ir_uart_agree`;
+- **watchdog:** `ir_uart_mismatch`, `ir_uart_agree`, `ir_xye_mismatch`, `ir_xye_agree`;
 - **alerts:** `alert_boiler_firing`, `alert_house_cold`, `alert_battery_low`, `alert_battery_heating`,
   `alert_well_running`, `alert_node_offline`, `alert_grid_unknown`, `alert_grid_disagree`,
   `alert_grid_change` (actions `alert`, `repeat`, `alert_more`, `cleared`, `grid_lost`, `grid_back`);

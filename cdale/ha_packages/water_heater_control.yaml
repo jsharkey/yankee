@@ -14,8 +14,8 @@
 #      probe_release / estimate_release / no_data_release
 #                          on-grid, occupied, 4-9 PM, the tank is running low -> on
 #      ongrid_normal       on-grid, occupied, otherwise -> on
-# The grid state is binary_sensor.offgrid_active (offgrid_core.yaml), computed from the inverter. It
-# has no value only while the inverter's own readings have none, so there is no stand-in: grid_unknown.
+# The grid state is binary_sensor.offgrid_active (offgrid_core.yaml): the inverter, or the Emporia grid
+# CTs while the inverter has no readings. It has no value only while neither reports: grid_unknown.
 # The load shed needs no grid state here: it is 0 whenever the raw inverter test says on-grid, and it
 # already acts in the first minute of an outage, inside the gate's 1-min debounce.
 #

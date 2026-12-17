@@ -28,8 +28,9 @@
 #     and SWITCH_GAP_MIN (2 h) since the last switch (`since`). After HA starts, `since` = the start,
 #     so the 2 h counts from the startup pass.
 #   - Starting mode: with no remembered mode (after every HA start) and the area between the
-#     triggers: HEAT if outdoors is colder than indoors (binary_sensor.heat_pump_heating_mode,
-#     hvac_cop.yaml; falls back to comparing sensor.temp_outdoor with sensor.temp_avg, then HEAT).
+#     triggers: HEAT if outdoors is colder than indoors (sensor.temp_outdoor vs sensor.temp_avg), else
+#     COOL; neither reading: HEAT. (binary_sensor.heat_pump_heating_mode, hvac_cop.yaml, now follows
+#     this controller's own decision, so it can't seed it.)
 #
 # OFF-GRID (the house areas; A-frame and basement off)
 #   Units run only while binary_sensor.offgrid_solar_window is on; window closed -> off, mode kept.
@@ -272,10 +273,7 @@ template:
                   {%- set m.event = 'enter' -%}
                   {%- set m.why = m.why ~ 'no remembered mode: entered ' ~ m.mode ~ '; ' -%}
                 {%- else -%}
-                  {%- if has_value('binary_sensor.heat_pump_heating_mode') -%}
-                    {%- set m.mode = 'heat' if is_state('binary_sensor.heat_pump_heating_mode', 'on') else 'cool' -%}
-                    {%- set src = 'heat_pump_heating_mode ' ~ states('binary_sensor.heat_pump_heating_mode') -%}
-                  {%- elif is_number(states('sensor.temp_outdoor')) and is_number(states('sensor.temp_avg')) -%}
+                  {%- if is_number(states('sensor.temp_outdoor')) and is_number(states('sensor.temp_avg')) -%}
                     {%- set m.mode = 'heat' if states('sensor.temp_outdoor') | float < states('sensor.temp_avg') | float else 'cool' -%}
                     {%- set src = 'outdoor ' ~ states('sensor.temp_outdoor') ~ ' vs indoor ' ~ states('sensor.temp_avg') -%}
                   {%- else -%}
