@@ -15,7 +15,7 @@
 #   ts          ISO time the record was written (local, with offset)
 #   schema      1
 #   ver         the policy version (sensor.cdale_policy_version) that produced it
-#   controller  hvac | water_heater | window | spare | targets | watchdog | human | startup | boot | snapshot
+#   controller  hvac | water_heater | window | spare | targets | watchdog | human | halt | startup | boot | snapshot
 #   rule        short stable slug (offgrid_window_heat, peak_block, probe_release, cloud_ride, load_shed,
 #               ladder_up, reassert, boot, reload, snapshot, ...; see cdale/README.md)
 #   action      what was done (set_mode, set_setpoint, set_cap, turn_on, turn_off, open, close, reset, alert, ...)
@@ -72,7 +72,7 @@ template:
       - name: "cdale Policy Version"
         unique_id: cdale_policy_version
         icon: mdi:tag-text-outline
-        state: "2026.12.17-3"
+        state: "2026.12.17-4"
         attributes:
           schema: "1"
 
@@ -176,7 +176,7 @@ script:
     mode: queued
     max: 5
     fields:
-      reason: {description: "startup (the HA start pass) or grid_known (the grid state arrived late)", required: true}
+      reason: {description: "startup (the HA start pass), grid_known (the grid state arrived late) or resume (the pass after a halt; everything re-sent)", required: true}
     sequence:
       # their apply automations fire only on a change, and a desired state that comes back as it was
       # before the restart isn't one; the apply script sends only what differs (no extra beeps)
@@ -205,32 +205,66 @@ automation:
     alias: "cdale: boot record and startup pass"
     description: >-
       At HA start: write `boot`, wait for the grid state, reset targets and zone switches from scratch,
-      apply every zone and the water heater, write `startup`.
-    mode: single
+      apply every zone and the water heater, write `startup`. The same pass runs when a person releases
+      input_boolean.cdale_halt_controls (cdale_halt.yaml), as if HA had just started (`resume`).
+      While controls are halted it does nothing but log.
+    mode: queued
+    max: 3
     triggers:
       - trigger: homeassistant
         event: start
+        id: start
+      - trigger: state
+        entity_id: input_boolean.cdale_halt_controls
+        from: "on"
+        to: "off"
+        id: resume
+    variables:
+      pass_reason: "{{ 'resume' if trigger.id == 'resume' else 'startup' }}"
     actions:
+      # a resume starts the decision sensors fresh, as the HA start does
+      - if:
+          - condition: template
+            value_template: "{{ pass_reason == 'resume' }}"
+        then:
+          - event: cdale_resume
       # let the template sensors render their start state first
       - delay: "00:00:20"
-      - action: script.cdale_log
-        data:
-          controller: boot
-          rule: boot
-          action: start
-          why: "Home Assistant started"
-          extra: &boot_extra >-
-            {{ {'ha_version': states('sensor.home_assistant_version'),
-                'policy': states('sensor.cdale_policy_version'),
-                'tunables': {
-                  'spare': state_attr('sensor.offgrid_spare_power', 'tunables'),
-                  'window': state_attr('binary_sensor.offgrid_solar_window', 'tunables'),
-                  'load_shed': state_attr('sensor.offgrid_load_shed_stage', 'tunables'),
-                  'water_heater': state_attr('sensor.water_heater_desired', 'tunables'),
-                  'hvac': state_attr('sensor.hvac_tunables', 'tunables'),
-                  'alerts': state_attr('sensor.alert_tunables', 'tunables'),
-                  'hot_water_share': states('input_number.offgrid_hot_water_share') | float(none),
-                  'watchdog_minutes': 5}} }}
+      - if:
+          - condition: template
+            value_template: "{{ pass_reason == 'startup' }}"
+        then:
+          - action: script.cdale_log
+            data:
+              controller: boot
+              rule: boot
+              action: start
+              why: "Home Assistant started"
+              extra: &boot_extra >-
+                {{ {'ha_version': states('sensor.home_assistant_version'),
+                    'policy': states('sensor.cdale_policy_version'),
+                    'tunables': {
+                      'spare': state_attr('sensor.offgrid_spare_power', 'tunables'),
+                      'window': state_attr('binary_sensor.offgrid_solar_window', 'tunables'),
+                      'load_shed': state_attr('sensor.offgrid_load_shed_stage', 'tunables'),
+                      'water_heater': state_attr('sensor.water_heater_desired', 'tunables'),
+                      'hvac': state_attr('sensor.hvac_tunables', 'tunables'),
+                      'alerts': state_attr('sensor.alert_tunables', 'tunables'),
+                      'hot_water_share': states('input_number.offgrid_hot_water_share') | float(none),
+                      'watchdog_minutes': 5}} }}
+      # Halt automated controls: leave everything as it is; releasing the halt runs this pass again.
+      - if:
+          - condition: state
+            entity_id: input_boolean.cdale_halt_controls
+            state: "on"
+        then:
+          - action: script.cdale_log
+            data:
+              controller: startup
+              rule: startup_halted
+              action: skip
+              why: "automated controls halted (input_boolean.cdale_halt_controls): nothing reset or applied"
+          - stop: "controls halted"
       # The grid state: the gate restores its last value but is unavailable until the 18kPV (or the
       # Emporia) reports, usually seconds after the restart.
       - variables:
@@ -256,21 +290,21 @@ automation:
                 again once the grid is known
       - action: script.hvac_targets_reset
         data:
-          reason: startup
+          reason: "{{ pass_reason }}"
         continue_on_error: true
       # let the controllers re-decide from the reset targets and switches
       - delay: "00:00:10"
       - action: script.cdale_apply_all
         data:
-          reason: startup
+          reason: "{{ pass_reason }}"
         continue_on_error: true
       - action: script.cdale_log
         data:
           controller: startup
-          rule: startup
+          rule: "{{ pass_reason }}"
           action: reset
           why: >-
-            fresh start ({{ 'off-grid' if is_state('binary_sensor.offgrid_active', 'on') else 'on-grid'
+            {{ 'halt released, ' if pass_reason == 'resume' else '' }}fresh start ({{ 'off-grid' if is_state('binary_sensor.offgrid_active', 'on') else 'on-grid'
             if is_state('binary_sensor.offgrid_active', 'off') else 'grid unknown' }},
             {{ 'occupied' if is_state('input_boolean.house_awake', 'on') else 'vacant' }}; grid state after
             {{ waited_s }} s): targets 70 °F, zone switches on{{ ' (A-frame and basement off: off-grid)'

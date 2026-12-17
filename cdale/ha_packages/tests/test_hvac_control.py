@@ -489,8 +489,9 @@ c.eq(v["cap_differs"], False, "same cap: nothing")
 v = apply_vars(w, "family", "upstairs_loft", "reassert", prev_cap=None)
 c.eq(v["cap_differs"], False, "reassert never logs a cap change")
 seq = scr["sequence"]
-c.true("cap_differs" in seq[0]["value_template"], "the gate includes cap changes")
-c.eq(seq[1]["if"][0]["value_template"], "{{ mode_differs or sp_differs }}", "the climate is touched only for mode/setpoint")
+c.true("cdale_halt_controls" in seq[0]["value_template"], "the halt gate first")
+c.true("cap_differs" in seq[1]["value_template"], "the gate includes cap changes")
+c.eq(seq[2]["if"][0]["value_template"], "{{ mode_differs or sp_differs }}", "the climate is touched only for mode/setpoint")
 
 # ---------------------------------------------------------------- the demand-cap sensors
 caps = {}

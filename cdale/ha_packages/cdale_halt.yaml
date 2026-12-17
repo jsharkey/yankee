@@ -1,0 +1,79 @@
+# Manual halt switches: a person's quick way to take the automation's hands off. Only a person
+# changes them: nothing in the packages or on the nodes turns one on or off, there is no timeout,
+# and HA restores each across a restart (no `initial`). Alerts and Pushover notifications are never
+# halted (alerts.yaml, hvac_watchdog.yaml and hvac_probes.yaml don't read these). Every change is
+# logged (controller `halt`).
+#
+# input_boolean.cdale_halt_controls  "Halt automated controls"
+#   The well, water-heater and HVAC controls stop mutating anything: switches, modes, setpoints,
+#   zone targets and zone switches are all left exactly as they are.
+#     - HA: script.hvac_apply_zone (every IR send: changes, reasserts, the startup sweep),
+#       script.hvac_targets_reset (occupied / startup resets), the grid-return zone switches
+#       (hvac_settings.yaml) and the water-heater apply (water_heater_control.yaml) do nothing.
+#       The decision sensors keep computing, so their `rule` / `why` still show what would be done.
+#     - The IR nodes (midea/midea-ir.yaml) skip their HA-lost / boot fallback, and the water-heater
+#       node (aosmith.yaml) skips its boot default, its HA-lost fallback and its daily re-sync. Both
+#       keep the halt in flash, so a reboot without HA still honours it.
+#     - The well: HA has no well automation, and well.yaml's fallback never switches the relay, so
+#       there is nothing to stop there today; any future well automation must check this switch.
+#   Released (on -> off): treated like an HA restart. cdale_log.yaml's startup pass runs again
+#   (reason `resume`): the decision sensors start fresh (event cdale_resume), targets and zone
+#   switches are reset, and every zone and the water heater are sent their decision even where it
+#   looks unchanged (a person may have used the remote or the controller while halted).
+#
+# input_boolean.cdale_halt_temperatures  "Halt automated temperatures"
+#   The IR nodes stop sending Follow Me (within about 30 s), so each unit regulates on its own
+#   thermistor. Modes and setpoints are still sent (unless controls are halted too). Note: a
+#   setpoint outside the unit's 17-30 °C range (the 55 °F vacant setpoint) relies on Follow Me's
+#   offset; without it the unit holds the nearest setpoint it accepts (17 °C, about 63 °F). The
+#   off-grid demand caps also act only through Follow Me, so they do nothing while this is on.
+#   The node keeps this in flash. Released: Follow Me resumes at the next room reading.
+#
+# input_boolean.cdale_halt_experiments  "Halt automated experiments"
+#   Contract for any experiment automation: it must not start, and must stop (and restore what it
+#   changed, unless controls are halted) while this is on: condition
+#   `{{ not is_state('input_boolean.cdale_halt_experiments', 'on') }}` plus a trigger on it turning on.
+
+input_boolean:
+  cdale_halt_controls:
+    name: "Halt automated controls"
+    icon: mdi:hand-back-left-off
+  cdale_halt_temperatures:
+    name: "Halt automated temperatures"
+    icon: mdi:thermometer-off
+  cdale_halt_experiments:
+    name: "Halt automated experiments"
+    icon: mdi:flask-off
+
+automation:
+  - id: cdale_halt_log
+    alias: "cdale: log halt switch changes"
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id:
+          - input_boolean.cdale_halt_controls
+          - input_boolean.cdale_halt_temperatures
+          - input_boolean.cdale_halt_experiments
+        from: ["on", "off"]
+        to: ["on", "off"]
+    actions:
+      - variables:
+          what: "{{ trigger.entity_id | replace('input_boolean.cdale_halt_', '') }}"
+          source: "{{ 'ui' if trigger.to_state.context.user_id else 'device' }}"
+      - action: script.cdale_log
+        data:
+          controller: halt
+          rule: "halt_{{ what }}"
+          action: "{{ 'halt' if trigger.to_state.state == 'on' else 'release' }}"
+          from: "{{ trigger.from_state.state }}"
+          to: "{{ trigger.to_state.state }}"
+          why: >-
+            {{ trigger.to_state.name }} turned {{ trigger.to_state.state }} by a person ({{ source }}){{
+            '; controls left as they are' if what == 'controls' and trigger.to_state.state == 'on' else
+            '; re-running the startup pass' if what == 'controls' else
+            '; IR nodes stop Follow Me, units on their own thermistors' if what == 'temperatures' and trigger.to_state.state == 'on' else
+            '' }}
+          extra:
+            source: "{{ source }}"

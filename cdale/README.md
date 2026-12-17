@@ -25,6 +25,7 @@ The owner's deployment checklist is [`ha_packages/HUMAN_TASKS.md`](ha_packages/H
 | `hvac_watchdog.yaml` | alerts when a unit's real mode (UART, or XYE for the bedrooms) disagrees with what HA sent (IR) |
 | `alerts.yaml` | Pushover alerts for states that need a person (below) |
 | `cdale_log.yaml` | the decision log, the 10-minute snapshot, boot/reload records, the startup pass |
+| `cdale_halt.yaml` | the manual halt switches: controls, temperatures, experiments (below) |
 
 Every controller follows one pattern. **A trigger-based template sensor decides**, with the decision and
 its reasons in attributes (`rule`, `why`). **A dumb automation applies it**, only when the desired
@@ -210,6 +211,30 @@ and the XYE bus node (`midea/midea-xye.yaml`) for the two bedroom heads, counted
 `Online` flag is on. If a zone's real mode and IR mode disagree for 5 min, HA sends a Pushover alert
 naming the source and logs it. It never writes to a UART entity.
 
+## Halt switches (`cdale_halt.yaml`)
+
+Three switches for a person to take the automation's hands off quickly. Only a person changes them:
+nothing turns them on or off, they never time out, and HA keeps them across a restart. **Alerts and
+Pushover notifications are never halted.** Every change is logged (controller `halt`).
+
+- **Halt automated controls** (`input_boolean.cdale_halt_controls`): the well, water-heater and HVAC
+  controls change nothing. Modes, setpoints, the water-heater switch, zone targets and zone switches
+  stay exactly as they are; the decision sensors keep computing, so their `why` still shows what would
+  be done. The IR and water-heater nodes also skip their own fallbacks (boot and HA-lost) and the
+  water heater's daily re-sync; they keep the halt in flash, so it holds through a reboot without HA.
+  (HA has no well automation, and the well node's fallback never switches the pump, so nothing there
+  needs stopping today.) **Released:** treated like an HA restart: the startup pass runs again
+  (`resume`), the decisions start fresh, targets and zone switches are reset, and every zone and the
+  water heater are re-sent their state, even where it looks unchanged.
+- **Halt automated temperatures** (`input_boolean.cdale_halt_temperatures`): the IR nodes stop
+  sending Follow Me (within about 30 s, no ride-through), so every unit runs on its own thermistor;
+  modes and setpoints are still sent. A setpoint outside the unit's 17-30 °C range (the 55 °F vacant
+  setpoint) then holds about 63 °F (17 °C), and the off-grid demand caps do nothing (they act through
+  Follow Me). The climate's current temperature reads unknown while halted. Released: Follow Me
+  resumes at once.
+- **Halt automated experiments** (`input_boolean.cdale_halt_experiments`): for experiment
+  automations, which must not start, and must stop, while it's on.
+
 ## Alerts (Pushover)
 
 `alerts.yaml` sends a Pushover when an alert turns on (and logs it; clearing is only logged), then
@@ -239,7 +264,7 @@ File integration). It's never purged, and it's included in backups.
 |---|---|
 | `ts` | when (local ISO time) |
 | `schema`, `ver` | the record format (1) and the policy version (`sensor.cdale_policy_version`) |
-| `controller` | `hvac`, `water_heater`, `window`, `spare`, `targets`, `watchdog`, `alert`, `probes`, `human`, `boot`, `startup`, `snapshot` |
+| `controller` | `hvac`, `water_heater`, `window`, `spare`, `targets`, `watchdog`, `alert`, `probes`, `human`, `halt`, `boot`, `startup`, `snapshot` |
 | `rule` | a short stable slug (below) |
 | `action`, `area`, `zone`, `from`, `to` | what changed, where, and from what to what |
 | `why` | a readable sentence with the numbers |
@@ -256,7 +281,7 @@ File integration). It's never purged, and it's included in backups.
 - **heat pumps:** `ongrid_occupied_heat`, `ongrid_occupied_cool`, `vacant_heat`, `offgrid_window_heat`,
   `offgrid_window_cool`, `offgrid_vacant_heat`, `offgrid_window_closed`, `starting_mode`, `zone_off`,
   `aux_off`, `load_shed`, `inputs_missing`, `ladder_up`, `ladder_down`, `ladder_floor`, `reassert`;
-- **targets:** `reset_occupied`, `reset_startup`, `grid_return`;
+- **targets:** `reset_occupied`, `reset_startup`, `reset_resume`, `grid_return`;
 - **water heater:** `vacant`, `load_shed`, `grid_unknown`, `offgrid_no_window`, `offgrid_share`,
   `peak_block`, `probe_release`, `estimate_release`, `no_data_release`, `ongrid_normal`, `off_peak`;
 - **window and spare solar:** `window_open`, `window_close`, `raise`, `hold`, `lower`, `cloud_ride` (the spare-solar phases are raise / hold / lower);
@@ -266,7 +291,8 @@ File integration). It's never purged, and it's included in backups.
   `alert_grid_change` (actions `alert`, `repeat`, `alert_more`, `cleared`, `grid_lost`, `grid_back`);
 - **room probes:** `probe_dropped`, `probe_restored`, `probe_all_lost`, `probe_back`;
 - **people:** `human_target`, `human_power`, `human_occupancy`, `human_share`, `human_climate`;
-- **bookkeeping:** `boot`, `reload`, `startup`, `startup_grid_unknown`, `startup_grid_known`, `snapshot`.
+- **halts:** `halt_controls`, `halt_temperatures`, `halt_experiments` (actions `halt`, `release`);
+- **bookkeeping:** `boot`, `reload`, `startup`, `resume` (the pass after a halt; its sends are logged with action `resume`), `startup_halted`, `startup_grid_unknown`, `startup_grid_known`, `snapshot`.
 
 **To summarise a season:**
 

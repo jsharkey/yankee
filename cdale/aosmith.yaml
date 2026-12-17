@@ -42,6 +42,9 @@
 #   - With HA connected, HA's commands decide; when HA comes back water_heater_control.yaml sends
 #     the desired state if it differs from the switch (logged as `reassert`).
 # Reboots after 3 h without the API or without wifi (a wedged radio); the boot applies the rule.
+# Halt automated controls (input_boolean.cdale_halt_controls, ha_packages/cdale_halt.yaml; kept here
+# in flash): no boot default, no HA-lost fallback and no daily re-sync; the relays are only pulsed
+# by a command from HA (and HA sends none while halted). Releasing it, HA re-sends its decision.
 
 substitutions:
   # How long without Home Assistant before the fallback.
@@ -53,18 +56,26 @@ esphome:
   on_boot:
     then:
       # The switch isn't restored: set it from the remembered grid / occupancy (this pulses the
-      # controller; HA's commands take over once it connects).
+      # controller; HA's commands take over once it connects). Not while controls are halted.
       - if:
           condition:
-            lambda: return id(last_ongrid) && id(last_occupied);
+            lambda: return id(halt_controls);
           then:
-            - logger.log: "Boot default: on (last heard on-grid and occupied)"
-            - switch.turn_on: switch_power
-          else:
             - logger.log:
-                format: "Boot default: off (last heard %s, %s)"
-                args: ['id(last_ongrid) ? "on-grid" : "off-grid or never"', 'id(last_occupied) ? "occupied" : "vacant or never"']
-            - switch.turn_off: switch_power
+                level: WARN
+                format: "Automated controls halted: no boot default, the controller is left as it is"
+          else:
+            - if:
+                condition:
+                  lambda: return id(last_ongrid) && id(last_occupied);
+                then:
+                  - logger.log: "Boot default: on (last heard on-grid and occupied)"
+                  - switch.turn_on: switch_power
+                else:
+                  - logger.log:
+                      format: "Boot default: off (last heard %s, %s)"
+                      args: ['id(last_ongrid) ? "on-grid" : "off-grid or never"', 'id(last_occupied) ? "occupied" : "vacant or never"']
+                  - switch.turn_off: switch_power
       # The HA-lost timer runs from every boot; it does nothing if HA is connected when it runs out.
       - script.execute: ha_lost_fallback
 
@@ -100,6 +111,11 @@ globals:
     type: bool
     restore_value: true
     initial_value: "false"
+  # input_boolean.cdale_halt_controls heard from HA (only a person changes it). Never heard: not halted.
+  - id: halt_controls
+    type: bool
+    restore_value: true
+    initial_value: "false"
 
 binary_sensor:
   # unavailable / unknown are ignored, so the last real state is kept.
@@ -124,6 +140,17 @@ binary_sensor:
           if (id(last_occupied) != x) {
             ESP_LOGI("fallback", "Occupancy from HA: %s", x ? "occupied" : "vacant");
             id(last_occupied) = x;
+          }
+  - platform: homeassistant
+    id: halt_controls_from_ha
+    entity_id: input_boolean.cdale_halt_controls
+    internal: true
+    trigger_on_initial_state: true
+    on_state:
+      - lambda: |-
+          if (id(halt_controls) != x) {
+            ESP_LOGW("halt", "Automated controls %s", x ? "HALTED: no fallback" : "released");
+            id(halt_controls) = x;
           }
 
 one_wire:
@@ -205,33 +232,45 @@ script:
           then:
             - logger.log: "Home Assistant connected; no fallback"
           else:
-            # Off when off-grid or vacant; on only when last heard on-grid and occupied.
             - if:
                 condition:
-                  lambda: return id(last_ongrid) && id(last_occupied);
+                  lambda: return id(halt_controls);
                 then:
                   - logger.log:
                       level: WARN
-                      format: "No Home Assistant for ${fallback_delay}, last heard on-grid and occupied: on"
-                  - if:
-                      condition:
-                        switch.is_off: switch_power
-                      then:
-                        - switch.turn_on: switch_power
+                      format: "No Home Assistant for ${fallback_delay}, but automated controls are halted: left as it is"
                 else:
-                  - logger.log:
-                      level: WARN
-                      format: "No Home Assistant for ${fallback_delay}, last heard %s, %s: off"
-                      args: ['id(last_ongrid) ? "on-grid" : "off-grid or never"', 'id(last_occupied) ? "occupied" : "vacant or never"']
+                  # Off when off-grid or vacant; on only when last heard on-grid and occupied.
                   - if:
                       condition:
-                        switch.is_on: switch_power
+                        lambda: return id(last_ongrid) && id(last_occupied);
                       then:
-                        - switch.turn_off: switch_power
+                        - logger.log:
+                            level: WARN
+                            format: "No Home Assistant for ${fallback_delay}, last heard on-grid and occupied: on"
+                        - if:
+                            condition:
+                              switch.is_off: switch_power
+                            then:
+                              - switch.turn_on: switch_power
+                      else:
+                        - logger.log:
+                            level: WARN
+                            format: "No Home Assistant for ${fallback_delay}, last heard %s, %s: off"
+                            args: ['id(last_ongrid) ? "on-grid" : "off-grid or never"', 'id(last_occupied) ? "occupied" : "vacant or never"']
+                        - if:
+                            condition:
+                              switch.is_on: switch_power
+                            then:
+                              - switch.turn_off: switch_power
 
 interval:
   # Daily re-sync of the switch's state to the controller (open loop).
   - interval: 24h
     then:
-      - logger.log: "Applying from interval"
-      - script.execute: script_apply
+      - if:
+          condition:
+            lambda: return !id(halt_controls);
+          then:
+            - logger.log: "Applying from interval"
+            - script.execute: script_apply

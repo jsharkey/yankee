@@ -122,6 +122,13 @@ units or sign), or give the right one.
       normal; set vacant (or off-grid), let the node hear it, stop HA, reboot: `Boot default: off`.
 - [ ] Check a CYD's offline page: stop HA (or unplug the panel's network) for 10 min; it should show
       the offline text bouncing, and return to the right page when HA is back.
+- [ ] **Halt switches** (`cdale_halt.yaml`): add `input_boolean.cdale_halt_controls`,
+      `input_boolean.cdale_halt_temperatures` and `input_boolean.cdale_halt_experiments` to a dashboard
+      where they're quick to reach. Flash the IR nodes and the water-heater node (they now read the
+      halts). Check once: turn on Halt automated controls, change a zone target or occupancy, and confirm
+      nothing is sent (no beep, no `hvac` records); turn it off and confirm a `resume` pass re-sends every
+      zone (one beep each) and the water heater. Turn on Halt automated temperatures: within ~30 s each
+      IR node logs `Follow Me stopped`; off again: Follow Me resumes. Alerts keep coming throughout.
 - [ ] After deploying, test-fire each alert (e.g. set a state in Developer Tools → States) and check
       the Pushover arrives and the log gets an `alert` record. Alerts now repeat every 2 h while on
       (`repeat` records); the grid lost / back messages don't.

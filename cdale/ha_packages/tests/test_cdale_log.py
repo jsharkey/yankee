@@ -92,7 +92,9 @@ c.true("binary_sensor.offgrid_active" in acts[iw]["wait_template"], "waits for t
 order = [a.get("action") for a in acts]
 c.true(order.index("script.hvac_targets_reset") > iw, "targets reset after the grid is known")
 c.true(order.index("script.cdale_apply_all") > order.index("script.hvac_targets_reset"), "apply after the reset")
-c.true(acts[1]["data"]["rule"] == "boot" and iw > 1, "boot record first")
+boot = acts[2]["then"][0]
+c.true(boot["data"]["rule"] == "boot" and iw > 2, "boot record first")
+c.true("startup" in acts[2]["if"][0]["value_template"], "boot record only on an HA start, not a resume")
 vv = acts[iw + 1]["variables"]
 t0 = w.now
 for gate, known in (("on", True), ("off", True), ("unknown", False), ("unavailable", False)):
@@ -100,18 +102,21 @@ for gate, known in (("on", True), ("off", True), ("unknown", False), ("unavailab
     c.eq(native(w.render(vv["grid_known"])), known, f"grid known: {gate}")
 w2 = World({"binary_sensor.offgrid_active": "off", "input_boolean.house_awake": "on"}, now=t0)
 c.eq(w2.value(vv["waited_s"], variables={"wait_from": (t0 - dt.timedelta(seconds=312)).isoformat()}), 312, "waited_s")
-rec = next(a for a in acts if a.get("action") == "script.cdale_log" and a["data"]["rule"] == "startup")
-why = " ".join(w2.render(rec["data"]["why"], variables={"waited_s": 312}).split())
+rec = next(a for a in acts if a.get("action") == "script.cdale_log" and "pass_reason" in a["data"]["rule"])
+c.eq(w2.render(rec["data"]["rule"], variables={"pass_reason": "startup"}), "startup", "startup rule")
+why = " ".join(w2.render(rec["data"]["why"], variables={"waited_s": 312, "pass_reason": "startup"}).split())
 c.true(why.startswith("fresh start (on-grid, occupied; grid state after 312 s)"), why)
 w2.s["binary_sensor.offgrid_active"], w2.s["input_boolean.house_awake"] = "on", "off"
-why = " ".join(w2.render(rec["data"]["why"], variables={"waited_s": 70}).split())
+why = " ".join(w2.render(rec["data"]["why"], variables={"waited_s": 70, "pass_reason": "startup"}).split())
+wr = " ".join(w2.render(rec["data"]["why"], variables={"waited_s": 70, "pass_reason": "resume"}).split())
+c.true(wr.startswith("halt released, fresh start"), wr)
 c.true("(off-grid, vacant;" in why and "A-frame and basement off" in why, why)
 late = acts[-1]
 c.true("not grid_known" in late["if"][0]["value_template"], "late grid: a second sweep")
 c.eq([a.get("action") for a in late["then"] if "action" in a], ["script.cdale_apply_all", "script.cdale_log"],
      "late sweep")
 c.eq(late["then"][-1]["data"]["rule"], "startup_grid_known", "late sweep logged")
-unk = next(a for a in acts if "if" in a and a["then"][0]["data"]["rule"] == "startup_grid_unknown")
+unk = next(a for a in acts if "if" in a and a["then"][0].get("data", {}).get("rule") == "startup_grid_unknown")
 c.true(unk["if"][0]["value_template"].strip() == "{{ not grid_known }}", "logs a grid that never came")
 # the sweep script: every zone, then the water heater
 aa = pkg.script("cdale_apply_all")["sequence"]

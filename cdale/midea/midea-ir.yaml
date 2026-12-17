@@ -21,6 +21,16 @@
 # Off-grid, HA may also cap the head's demand (sensor.hvac_cap_<zone>, see the
 # demand cap in yankee_midea_ir.h); the cap only shapes Follow Me, so it goes
 # when Follow Me does.
+#
+# Halt switches (ha_packages/cdale_halt.yaml), set only by a person in HA and
+# kept here in flash so a reboot without HA still honours them:
+#   - input_boolean.cdale_halt_controls on: no fallback at all (boot or
+#     HA-lost); the unit is left exactly as it is.
+#   - input_boolean.cdale_halt_temperatures on: no Follow Me. The room
+#     temperature reads NaN and the ride-through is set to 0, so the
+#     keepalive (every 30 s) stops Follow Me and the unit regulates on its
+#     own thermistor. Off again: the ride-through goes back to 10 min and the
+#     last reading from HA is re-published, so Follow Me resumes at once.
 
 substitutions:
   vertical_vane_supported: "false"
@@ -29,6 +39,9 @@ substitutions:
   # than wifi's reboot_timeout below, or a node without wifi would reboot
   # (restarting the timer) before it ever fell back.
   fallback_delay: 15min
+  # Follow Me ride-through (10 min); the temperature halt sets it to 0 and
+  # back to this.
+  follow_me_ride_through_ms: "600000"
 
 esphome:
   name: midea-ir-${zone}
@@ -40,6 +53,7 @@ esphome:
   on_boot:
     priority: -100
     then:
+      - script.execute: apply_halt_temps
       # Until Home Assistant says otherwise, the unit runs the fallback (no
       # wait at boot); HA re-applies its own state when it connects.
       - script.execute: apply_fallback
@@ -81,6 +95,18 @@ globals:
     restore_value: true
     storage: flash
     initial_value: "-1"
+  # The two halt switches heard from HA (cdale_halt.yaml), in flash too (a
+  # person changes them rarely). Never heard: not halted.
+  - id: halt_controls
+    type: bool
+    restore_value: true
+    storage: flash
+    initial_value: "false"
+  - id: halt_temps
+    type: bool
+    restore_value: true
+    storage: flash
+    initial_value: "false"
 
 binary_sensor:
   - platform: homeassistant
@@ -96,6 +122,29 @@ binary_sensor:
             ESP_LOGI("fallback", "Grid state from HA: %s", x ? "off-grid" : "on-grid");
             id(last_grid) = g;
           }
+  - platform: homeassistant
+    id: halt_controls_from_ha
+    entity_id: input_boolean.cdale_halt_controls
+    internal: true
+    trigger_on_initial_state: true
+    on_state:
+      - lambda: |-
+          if (id(halt_controls) != x) {
+            ESP_LOGW("halt", "Automated controls %s", x ? "HALTED: no fallback" : "released");
+            id(halt_controls) = x;
+          }
+  - platform: homeassistant
+    id: halt_temps_from_ha
+    entity_id: input_boolean.cdale_halt_temperatures
+    internal: true
+    trigger_on_initial_state: true
+    on_state:
+      - lambda: |-
+          if (id(halt_temps) != x) {
+            ESP_LOGW("halt", "Automated temperatures %s", x ? "HALTED: Follow Me stops" : "released");
+            id(halt_temps) = x;
+          }
+          id(apply_halt_temps).execute();
 
 script:
   # Started on every API disconnect: falls back if HA is still gone after
@@ -112,45 +161,68 @@ script:
             - logger.log: "Home Assistant connected; no fallback"
           else:
             - script.execute: apply_fallback
+  # Follow Me on/off for the temperature halt (also run at boot).
+  - id: apply_halt_temps
+    mode: queued
+    then:
+      - lambda: |-
+          if (id(halt_temps)) {
+            id(midea_climate).set_follow_me_ride_through(0);
+          } else {
+            id(midea_climate).set_follow_me_ride_through(${follow_me_ride_through_ms});
+          }
+          // re-run the last HA reading through the filter: NaN while halted, the
+          // real room temperature (Follow Me resumes) once released
+          const float raw = id(temp_from_ha).get_raw_state();
+          if (!std::isnan(raw))
+            id(temp_from_ha).publish_state(raw);
   # The fallback itself, also run straight away at boot.
   - id: apply_fallback
     mode: queued
     then:
       - if:
           condition:
-            lambda: |-
-              const std::string mode = "${fallback_mode}";
-              if (mode != "auto20" && mode != "off")
-                ESP_LOGE("fallback", "Unknown fallback_mode '%s'; using off", mode.c_str());
-              return id(last_grid) != 1 && mode == "auto20";
+            lambda: return id(halt_controls);
           then:
             - logger.log:
                 level: WARN
-                format: "No Home Assistant, last known %s: AUTO 20C"
-                args: ['id(last_grid) == 0 ? "on-grid" : "grid unknown (assumed on-grid)"']
+                format: "Automated controls halted: no fallback, the unit is left as it is"
+          else:
             - if:
                 condition:
                   lambda: |-
-                    return id(midea_climate).mode != climate::CLIMATE_MODE_HEAT_COOL ||
-                           id(midea_climate).target_temperature != 20.0f;
+                    const std::string mode = "${fallback_mode}";
+                    if (mode != "auto20" && mode != "off")
+                      ESP_LOGE("fallback", "Unknown fallback_mode '%s'; using off", mode.c_str());
+                    return id(last_grid) != 1 && mode == "auto20";
                 then:
-                  - climate.control:
-                      id: midea_climate
-                      mode: HEAT_COOL
-                      target_temperature: 20°C
-          else:
-            - logger.log:
-                level: WARN
-                format: "No Home Assistant, last known %s: OFF"
-                args: ['id(last_grid) == 1 ? "off-grid" : "on-grid"']
-            # Already off (for example after a wifi reboot): don't re-send.
-            - if:
-                condition:
-                  lambda: return id(midea_climate).mode != climate::CLIMATE_MODE_OFF;
-                then:
-                  - climate.control:
-                      id: midea_climate
-                      mode: "OFF"
+                  - logger.log:
+                      level: WARN
+                      format: "No Home Assistant, last known %s: AUTO 20C"
+                      args: ['id(last_grid) == 0 ? "on-grid" : "grid unknown (assumed on-grid)"']
+                  - if:
+                      condition:
+                        lambda: |-
+                          return id(midea_climate).mode != climate::CLIMATE_MODE_HEAT_COOL ||
+                                 id(midea_climate).target_temperature != 20.0f;
+                      then:
+                        - climate.control:
+                            id: midea_climate
+                            mode: HEAT_COOL
+                            target_temperature: 20°C
+                else:
+                  - logger.log:
+                      level: WARN
+                      format: "No Home Assistant, last known %s: OFF"
+                      args: ['id(last_grid) == 1 ? "off-grid" : "on-grid"']
+                  # Already off (for example after a wifi reboot): don't re-send.
+                  - if:
+                      condition:
+                        lambda: return id(midea_climate).mode != climate::CLIMATE_MODE_OFF;
+                      then:
+                        - climate.control:
+                            id: midea_climate
+                            mode: "OFF"
 
 remote_transmitter:
   id: ir_tx
@@ -176,7 +248,7 @@ climate:
     use_fahrenheit: false
     follow_me_interval: 30s
     follow_me_min_interval: 10s
-    follow_me_ride_through: 10min
+    follow_me_ride_through: ${follow_me_ride_through_ms}ms
     vertical_vane_supported: ${vertical_vane_supported}
     horizontal_vane_supported: ${horizontal_vane_supported}
 
@@ -192,7 +264,10 @@ sensor:
     # for the 10-min ride-through, then stops and the unit regulates on its
     # own thermistor. The node keeps no staleness timer of its own.
     filters:
-      - lambda: return (x - 32.0) * (5.0/9.0);
+      # Halt automated temperatures: NaN, so Follow Me stops (see the header).
+      - lambda: |-
+          if (id(halt_temps)) return NAN;
+          return (x - 32.0) * (5.0/9.0);
   - platform: homeassistant
     id: demand_cap_from_ha
     # Off-grid power ladder (hvac_control.yaml): whole degrees C the head's

@@ -87,7 +87,7 @@ script:
     max: 10
     fields:
       reason:
-        description: "occupied (vacant -> occupied) or startup (the HA start pass)"
+        description: "occupied (vacant -> occupied), startup (the HA start pass) or resume (the pass after a halt)"
         required: true
         example: occupied
     variables:
@@ -100,6 +100,9 @@ script:
       switches_on: "{{ house_on if offgrid else house_on + aux }}"
       switches_off: "{{ aux if offgrid else [] }}"
     sequence:
+      # Halt automated controls (cdale_halt.yaml): leave targets and zone switches as they are.
+      - condition: template
+        value_template: "{{ not is_state('input_boolean.cdale_halt_controls', 'on') }}"
       - action: input_number.set_value
         target:
           entity_id:
@@ -128,7 +131,7 @@ script:
           action: reset
           to: "{{ default_t }}"
           why: >-
-            {{ 'vacant -> occupied' if reason == 'occupied' else 'HA start' }}: every target to
+            {{ 'vacant -> occupied' if reason == 'occupied' else 'halt released' if reason == 'resume' else 'HA start' }}: every target to
             {{ default_t }} °F, zone switches on{{ ' except the A-frame and basement (off-grid)' if offgrid else '' }}
           extra:
             target_f: "{{ default_t }}"
@@ -160,6 +163,9 @@ automation:
       - condition: state
         entity_id: input_boolean.house_awake
         state: "on"
+      # Halt automated controls (cdale_halt.yaml)
+      - condition: template
+        value_template: "{{ not is_state('input_boolean.cdale_halt_controls', 'on') }}"
     actions:
       - action: input_boolean.turn_on
         target:
