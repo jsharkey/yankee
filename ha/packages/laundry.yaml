@@ -28,14 +28,19 @@
 # it is never wet.
 #
 # Alerts: once an hour after the load finished (1 h, 2 h, ... 8 h) while wet,
-# a Pushover notification plus a 10 s blue flash of the Andon lights. After the
+# a Pushover notification plus a 10 s flash of the Andon lights. After the
 # 8th alert the wet signal clears itself (by pressing input_button.laundry_clear_wet).
 # Press that button yourself when the clothes were hung up instead of dried.
 #
 # Andon lights: lights (Zigbee light groups) with the Home Assistant label
-# "Andon", on the entity or its device. Only lights that are on and take colour
-# are flashed, brightness is left alone, and afterwards each is put back as it
-# was, unless it was switched off during the flash.
+# "Andon", on the entity or its device, whether on or off. For 10 s:
+#   colour lights  go blue, at the brightness they already have (or had last,
+#                  if off)
+#   other lights   blink every 2 s between their own state and a flash level
+#                  (flash, own, flash, own, flash): 100 % if they are off or
+#                  below 50 %, 1 % if at 50 % or more; on/off-only lights just
+#                  switch the other way
+# Then every light is put back exactly as it was, off ones off again.
 
 input_boolean:
   washer_running:
@@ -238,63 +243,129 @@ automation:
 
 script:
   laundry_flash_andon:
-    alias: "Laundry: flash Andon lights blue"
-    description: "Flash the Andon lights that are on blue for 10 s, then put them back."
+    alias: "Laundry: flash Andon lights"
+    description: "Flash the Andon lights for 10 s (colour ones blue, others blink), then put them back."
     mode: single
     sequence:
       - variables:
           lights: >
             {% set ids = label_entities('Andon')
                          + (label_devices('Andon') | map('device_entities') | sum(start=[])) %}
-            {% set ns = namespace(on=[]) %}
-            {% for id in ids | select('match', 'light[.]') | unique
-                  if is_state(id, 'on')
-                  and (state_attr(id, 'supported_color_modes') or [])
-                      | select('in', ['hs', 'xy', 'rgb', 'rgbw', 'rgbww']) | list | count > 0 %}
-              {% set ns.on = ns.on + [id] %}
+            {{ ids | select('match', 'light[.]') | unique
+                   | select('is_state', ['on', 'off']) | list }}
+          rgb: >
+            {% set ns = namespace(ids=[]) %}
+            {% for id in lights
+                  if (state_attr(id, 'supported_color_modes') or [])
+                     | select('in', ['hs', 'xy', 'rgb', 'rgbw', 'rgbww']) | list | count > 0 %}
+              {% set ns.ids = ns.ids + [id] %}
             {% endfor %}
-            {{ ns.on }}
-          # Each light's state now, in the form scene.apply takes: brightness,
-          # colour mode and the colour setting that goes with that mode.
+            {{ ns.ids }}
+          # Lights without colour, by what their flash is: up to 100 %, down to
+          # 1 %, or (on/off only) switched the other way.
+          dim: >
+            {% set ns = namespace(up=[], down=[], toggle=[]) %}
+            {% for id in lights | reject('in', rgb) %}
+              {% set modes = state_attr(id, 'supported_color_modes') or [] %}
+              {% if modes | reject('eq', 'onoff') | list | count == 0 %}
+                {% set ns.toggle = ns.toggle + [id] %}
+              {% elif is_state(id, 'on') and (state_attr(id, 'brightness') or 0) >= 128 %}
+                {% set ns.down = ns.down + [id] %}
+              {% else %}
+                {% set ns.up = ns.up + [id] %}
+              {% endif %}
+            {% endfor %}
+            {{ {'up': ns.up, 'down': ns.down, 'toggle': ns.toggle} }}
+          # Each light's state now, in the form scene.apply takes: off, or on
+          # with brightness, colour mode and the colour setting for that mode.
           saved: >
             {% set COLOR = {'hs': 'hs_color', 'xy': 'xy_color', 'rgb': 'rgb_color',
                             'rgbw': 'rgbw_color', 'rgbww': 'rgbww_color',
                             'color_temp': 'color_temp_kelvin'} %}
             {% set ns = namespace(d={}) %}
             {% for id in lights %}
-              {% set mode = state_attr(id, 'color_mode') %}
-              {% set s = namespace(a={'state': 'on'}) %}
-              {% if state_attr(id, 'brightness') is not none %}
-                {% set s.a = dict(s.a, brightness=state_attr(id, 'brightness')) %}
-              {% endif %}
-              {% if mode %}
-                {% set s.a = dict(s.a, color_mode=mode) %}
-              {% endif %}
-              {% if mode in COLOR and state_attr(id, COLOR[mode]) is not none %}
-                {% set v = state_attr(id, COLOR[mode]) %}
-                {% set s.a = dict(s.a, **{COLOR[mode]: v if v is number else v | list}) %}
+              {% set s = namespace(a={'state': states(id)}) %}
+              {% if is_state(id, 'on') %}
+                {% set mode = state_attr(id, 'color_mode') %}
+                {% if state_attr(id, 'brightness') is not none %}
+                  {% set s.a = dict(s.a, brightness=state_attr(id, 'brightness')) %}
+                {% endif %}
+                {% if mode %}
+                  {% set s.a = dict(s.a, color_mode=mode) %}
+                {% endif %}
+                {% if mode in COLOR and state_attr(id, COLOR[mode]) is not none %}
+                  {% set v = state_attr(id, COLOR[mode]) %}
+                  {% set s.a = dict(s.a, **{COLOR[mode]: v if v is number else v | list}) %}
+                {% endif %}
               {% endif %}
               {% set ns.d = dict(ns.d, **{id: s.a}) %}
+            {% endfor %}
+            {{ ns.d }}
+          dim_saved: >
+            {% set ns = namespace(d={}) %}
+            {% for id, s in saved.items() if id not in rgb %}
+              {% set ns.d = dict(ns.d, **{id: s}) %}
             {% endfor %}
             {{ ns.d }}
       - condition: template
         value_template: "{{ lights | count > 0 }}"
       # No brightness given, so each light keeps its own.
-      - action: light.turn_on
-        target:
-          entity_id: "{{ lights }}"
-        data:
-          hs_color: [240, 100]
-      - delay: 10
-      - variables:
-          restore: >
-            {% set ns = namespace(d={}) %}
-            {% for id, s in saved.items() if is_state(id, 'on') %}
-              {% set ns.d = dict(ns.d, **{id: s}) %}
-            {% endfor %}
-            {{ ns.d }}
-      - condition: template
-        value_template: "{{ restore | count > 0 }}"
+      - if:
+          - condition: template
+            value_template: "{{ rgb | count > 0 }}"
+        then:
+          - action: light.turn_on
+            target:
+              entity_id: "{{ rgb }}"
+            data:
+              hs_color: [240, 100]
+            continue_on_error: true
+      # 5 steps of 2 s: flash, own state, flash, own state, flash.
+      - repeat:
+          count: 5
+          sequence:
+            - if:
+                - condition: template
+                  value_template: "{{ repeat.index is odd }}"
+              then:
+                - if:
+                    - condition: template
+                      value_template: "{{ dim.up | count > 0 }}"
+                  then:
+                    - action: light.turn_on
+                      target:
+                        entity_id: "{{ dim.up }}"
+                      data:
+                        brightness_pct: 100
+                      continue_on_error: true
+                - if:
+                    - condition: template
+                      value_template: "{{ dim.down | count > 0 }}"
+                  then:
+                    - action: light.turn_on
+                      target:
+                        entity_id: "{{ dim.down }}"
+                      data:
+                        brightness_pct: 1
+                      continue_on_error: true
+                - if:
+                    - condition: template
+                      value_template: "{{ dim.toggle | count > 0 }}"
+                  then:
+                    - action: light.toggle
+                      target:
+                        entity_id: "{{ dim.toggle }}"
+                      continue_on_error: true
+              else:
+                - if:
+                    - condition: template
+                      value_template: "{{ dim_saved | count > 0 }}"
+                  then:
+                    - action: scene.apply
+                      data:
+                        entities: "{{ dim_saved }}"
+                      continue_on_error: true
+            - delay: 2
       - action: scene.apply
         data:
-          entities: "{{ restore }}"
+          entities: "{{ saved }}"
