@@ -136,6 +136,11 @@ units or sign), or give the right one.
       for automations and dashboards. Reflash the IR nodes (`cdale/midea/midea-ir-*.yaml`); until then
       they keep reading `sensor.temp_<zone>` and work as before, except that the temperature halt
       doesn't reach them.
+- [ ] **Follow Me rounding hysteresis:** reflash the IR nodes (`cdale/midea/midea-ir-*.yaml`). The
+      whole-degree Follow Me value now only moves once the room (plus the setpoint offset) is
+      `follow_me_hysteresis` (0.25 °C, ~0.45 °F) past the halfway point, so noise near x.5 °C no longer
+      flips it every 10 s (which could flip the head's capacity band with it). A new setpoint still
+      applies at once. Check: the node's `Follow Me NC` debug lines should change only on real moves.
 - [ ] After deploying, test-fire each alert (e.g. set a state in Developer Tools → States) and check
       the Pushover arrives and the log gets an `alert` record. Alerts now repeat every 2 h while on
       (`repeat` records); the grid lost / back messages don't.

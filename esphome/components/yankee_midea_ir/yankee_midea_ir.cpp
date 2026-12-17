@@ -263,9 +263,11 @@ void YankeeMideaIR::dump_config() {
                 "  Unit range: %u-%uC\n"
                 "  Follow Me: %s\n"
                 "  Follow Me interval: %" PRIu32 " ms (min %" PRIu32 " ms)\n"
-                "  Follow Me ride-through: %" PRIu32 " ms",
+                "  Follow Me ride-through: %" PRIu32 " ms\n"
+                "  Follow Me hysteresis: %.2fC",
                 MIDEA_TEMPC_MIN, MIDEA_TEMPC_MAX, this->sensor_ != nullptr ? "from sensor" : "off",
-                this->follow_me_interval_, this->follow_me_min_interval_, this->follow_me_ride_through_);
+                this->follow_me_interval_, this->follow_me_min_interval_, this->follow_me_ride_through_,
+                this->follow_me_hysteresis_);
   LOG_SELECT("  ", "Vertical vane", this->vertical_vane_);
   LOG_SELECT("  ", "Horizontal vane", this->horizontal_vane_);
 }
@@ -347,12 +349,25 @@ void YankeeMideaIR::send_follow_me_() {
                this->transmitted_target());
       this->follow_me_active_ = false;
     }
+    this->have_rounded_ = false;  // the next start rounds afresh
     return;
   }
   const float room = this->room_c_;
   const float offset = this->follow_me_offset();
-  // FollowMeData carries whole degrees C, 0-37.
-  long t = lroundf(room + offset);
+  // FollowMeData carries whole degrees C, 0-37. Round with hysteresis: keep
+  // the last value until room + offset is more than half a degree plus
+  // follow_me_hysteresis away from it. A changed target rounds afresh.
+  const float v = room + offset;
+  long t;
+  if (this->have_rounded_ && this->rounded_for_target_ == this->target_temperature &&
+      fabsf(v - static_cast<float>(this->last_rounded_)) < 0.5f + this->follow_me_hysteresis_) {
+    t = this->last_rounded_;
+  } else {
+    t = lroundf(v);
+  }
+  this->have_rounded_ = true;
+  this->last_rounded_ = t;
+  this->rounded_for_target_ = this->target_temperature;
   // Demand cap: report the room no colder (HEAT) / no warmer (COOL) than the
   // setpoint the unit holds plus the cap, so the head's capacity request
   // stays in that band or below.

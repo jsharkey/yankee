@@ -20,6 +20,12 @@
 // A reading that merely hasn't changed is never treated as stale: Home
 // Assistant judges its probes' staleness and sends NaN (unavailable) when it
 // has no good one left, so a steady room keeps Follow Me going.
+// Follow Me carries whole degrees C, so the room (plus offset) is rounded with
+// hysteresis (follow_me_hysteresis): the value sent only changes once the room
+// is that far past the halfway point to the next degree. Without it, a room
+// sitting near x.5C flips the frame between two degrees on sensor noise, and
+// the unit's capacity bands (1C apart, each with 1C of hysteresis) can flip
+// with it. A new setpoint skips the hysteresis, so its offset applies at once.
 //
 // Also different: a demand cap (set_demand_cap), for power control. The unit
 // is multi-zone: each head asks the outdoor unit for capacity from its own
@@ -106,6 +112,7 @@ class YankeeMideaIR final : public climate_ir::ClimateIR {
   void set_follow_me_interval(uint32_t ms) { this->follow_me_interval_ = ms; }
   void set_follow_me_min_interval(uint32_t ms) { this->follow_me_min_interval_ = ms; }
   void set_follow_me_ride_through(uint32_t ms) { this->follow_me_ride_through_ = ms; }
+  void set_follow_me_hysteresis(float c) { this->follow_me_hysteresis_ = c; }
   /// Demand cap (C, relative to the setpoint the unit is sent); NaN for none.
   void set_demand_cap(float cap_c);
   float demand_cap() const { return this->demand_cap_; }
@@ -161,6 +168,7 @@ class YankeeMideaIR final : public climate_ir::ClimateIR {
   uint32_t follow_me_interval_{30000};
   uint32_t follow_me_min_interval_{10000};
   uint32_t follow_me_ride_through_{10 * 60 * 1000};
+  float follow_me_hysteresis_{0.25f};  // C past the halfway point before the rounded value moves
   bool have_room_{false};
   float room_c_{NAN};             // last good room temperature
   uint32_t last_healthy_ms_{0};   // last time the sensor had a value with HA connected
@@ -170,6 +178,11 @@ class YankeeMideaIR final : public climate_ir::ClimateIR {
   bool follow_me_active_{false};  // for logging when Follow Me starts/stops
   uint32_t last_follow_me_ms_{0};
   int last_follow_me_temp_{-1};
+  // Rounding hysteresis state: the last rounded room + offset (before the
+  // demand cap) and the target it was rounded for. Cleared when Follow Me stops.
+  bool have_rounded_{false};
+  long last_rounded_{0};
+  float rounded_for_target_{NAN};
 };
 
 }  // namespace esphome::yankee_midea_ir

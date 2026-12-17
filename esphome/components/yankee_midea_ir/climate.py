@@ -9,6 +9,7 @@ AUTO_LOAD = ["climate_ir", "coolix", "select"]
 CONF_FOLLOW_ME_INTERVAL = "follow_me_interval"
 CONF_FOLLOW_ME_MIN_INTERVAL = "follow_me_min_interval"
 CONF_FOLLOW_ME_RIDE_THROUGH = "follow_me_ride_through"
+CONF_FOLLOW_ME_HYSTERESIS = "follow_me_hysteresis"
 CONF_VERTICAL_VANE_SUPPORTED = "vertical_vane_supported"
 CONF_HORIZONTAL_VANE_SUPPORTED = "horizontal_vane_supported"
 # Filled in by _add_vane_selects from the *_supported flags.
@@ -70,6 +71,12 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(
                 CONF_FOLLOW_ME_RIDE_THROUGH, default="10min"
             ): cv.positive_time_period_milliseconds,
+            # Follow Me sends whole degrees C; the value sent only moves once the
+            # room is this far (C) past the halfway point to the next degree, so
+            # sensor noise near x.5C can't flip it back and forth. 0 is plain rounding.
+            cv.Optional(CONF_FOLLOW_ME_HYSTERESIS, default=0.25): cv.float_range(
+                min=0.0, max=0.5
+            ),
             # For units whose remote sends standalone Coolix vane commands: adds
             # a "Vertical Vane" / "Horizontal Vane" select, and switches swing to
             # the same commands.
@@ -91,6 +98,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_follow_me_interval(config[CONF_FOLLOW_ME_INTERVAL]))
     cg.add(var.set_follow_me_min_interval(config[CONF_FOLLOW_ME_MIN_INTERVAL]))
     cg.add(var.set_follow_me_ride_through(config[CONF_FOLLOW_ME_RIDE_THROUGH]))
+    cg.add(var.set_follow_me_hysteresis(config[CONF_FOLLOW_ME_HYSTERESIS]))
 
     for key, axis, options, setter in (
         (CONF_VERTICAL_VANE, VaneAxis.VERTICAL, VERTICAL_VANE_OPTIONS, "set_vertical_vane"),

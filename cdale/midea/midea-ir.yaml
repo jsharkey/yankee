@@ -177,6 +177,8 @@ climate:
     follow_me_interval: 30s
     follow_me_min_interval: 10s
     follow_me_ride_through: 10min
+    # Rounding hysteresis (C) for the whole-degree Follow Me value.
+    follow_me_hysteresis: 0.25
     vertical_vane_supported: ${vertical_vane_supported}
     horizontal_vane_supported: ${horizontal_vane_supported}
 
