@@ -318,7 +318,7 @@ class World:
         e.tests.update(is_number=_num, is_state=is_state, has_value=has_value,
                        match=lambda v, p: __import__("re").match(p, str(v)) is not None,
                        search=lambda v, p: __import__("re").search(p, str(v)) is not None,
-                       contains=lambda seq, v: v in seq)
+                       contains=lambda seq, v: v in seq, list=lambda v: isinstance(v, list))
         return e
 
     def render(self, template, this=None, variables=None):

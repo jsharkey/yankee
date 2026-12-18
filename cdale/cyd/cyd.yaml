@@ -24,6 +24,15 @@
 # the awake/asleep pages; when Home Assistant is back, panel_update returns to
 # the page house_awake calls for. ha_check (every second) owns the
 # connection state; panel_update owns the pages.
+# Notifications (ha/packages/panel_notify.yaml): the head of Home Assistant's queue
+# (sensor.panel_notifications, attribute `panel`) is shown over every page in a
+# box on LVGL's top layer: the message, scrollable when long, and one to three
+# buttons (OK when the message has no actions). A tap answers for the whole
+# house (script.panel_notify_respond) and the next message, if any, follows.
+# Shown only while the house is awake and Home Assistant isn't lost; while it
+# shows, the backlight stays at 100%. ESPHome's own msgbox isn't used: it needs
+# a title (a header bar) and, without the close button, closes on any tap
+# outside the box.
 
 esphome:
   name: cyd-${zone}
@@ -52,7 +61,11 @@ font:
     id: font_small
     size: 18
     bpp: 4
-    glyphs: "!\"%&()+=,-_.:°0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZÅÄÖ abcdefghijklmnopqrstuvwxyzåäö"
+    # Printable ASCII and a few common marks, for notification text (anything
+    # else draws nothing).
+    glyphs:
+      - " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+      - "°±×÷–—‘’“”…•€£éèêëáàâçñüöäåÖÄÅ"
     extras:
       - file:
           type: gfonts
@@ -127,6 +140,59 @@ text_sensor:
     entity_id: ${zone_right}
     internal: true
     on_value:
+      - script.execute: panel_update
+
+  # The head of the notification queue (ha/packages/panel_notify.yaml): the
+  # message's id, up to three "action<TAB>title" lines, an empty line, then the
+  # message; "" when the queue is empty. Parsed here into the notify_* globals
+  # and the box's labels; panel_update decides whether the box shows.
+  - platform: homeassistant
+    id: notify_panel
+    entity_id: sensor.panel_notifications
+    attribute: panel
+    internal: true
+    on_value:
+      - lambda: |-
+          const std::string &s = x;
+          std::string nid, body;
+          std::vector<std::string> acts, titles;
+          const size_t nl = s.find('\n');
+          if (!s.empty() && nl != std::string::npos) {
+            nid = s.substr(0, nl);
+            const size_t start = nl + 1;
+            const size_t end = s.find("\n\n", nl);
+            const std::string btns = (end == std::string::npos || end < start) ? "" : s.substr(start, end - start);
+            body = end == std::string::npos ? s.substr(start) : s.substr(end + 2);
+            size_t p = 0;
+            while (p < btns.size() && acts.size() < 3) {
+              size_t q = btns.find('\n', p);
+              if (q == std::string::npos) q = btns.size();
+              const std::string line = btns.substr(p, q - p);
+              const size_t tab = line.find('\t');
+              if (tab != std::string::npos) {
+                acts.push_back(line.substr(0, tab));
+                titles.push_back(line.substr(tab + 1));
+              }
+              p = q + 1;
+            }
+          }
+          if (!nid.empty() && acts.empty()) {
+            acts.push_back("");  // OK: dismiss
+            titles.push_back("OK");
+          }
+          id(notify_id) = nid;
+          id(notify_actions) = acts;
+          if (nid.empty()) return;
+          lv_label_set_text(id(notify_text), body.c_str());
+          lv_obj_scroll_to_y(id(notify_body), 0, LV_ANIM_OFF);
+          lv_obj_t *labels[3] = {id(notify_label_0), id(notify_label_1), id(notify_label_2)};
+          for (size_t i = 0; i < acts.size(); i++) lv_label_set_text(labels[i], titles[i].c_str());
+      - lvgl.widget.update:
+          id: notify_button_1
+          hidden: !lambda "return id(notify_actions).size() < 2;"
+      - lvgl.widget.update:
+          id: notify_button_2
+          hidden: !lambda "return id(notify_actions).size() < 3;"
       - script.execute: panel_update
 
 sensor:
@@ -290,6 +356,134 @@ lvgl:
   buffer_size: 25%
   displays:
     - cyd
+  # The notification box, over every page (see the header). The backdrop
+  # takes every touch, so nothing underneath is pressed by accident.
+  top_layer:
+    widgets:
+      - obj:
+          id: notify_backdrop
+          hidden: true
+          width: 100%
+          height: 100%
+          bg_color: black
+          bg_opa: 70%
+          radius: 0
+          border_width: 0
+          pad_all: 8
+          scrollable: false
+          widgets:
+            - obj:
+                width: 100%
+                height: 100%
+                bg_color: 0x202020
+                bg_opa: COVER
+                border_color: 0x606060
+                border_width: 1
+                radius: 8
+                pad_all: 8
+                scrollable: false
+                layout:
+                  type: flex
+                  flex_flow: column
+                  pad_row: 8
+                widgets:
+                  # The message; scrolls (drag) when it's longer than the box.
+                  - obj:
+                      id: notify_body
+                      width: 100%
+                      flex_grow: 1
+                      bg_opa: TRANSP
+                      border_width: 0
+                      pad_all: 0
+                      scroll_dir: VER
+                      scrollbar_mode: AUTO
+                      widgets:
+                        - label:
+                            id: notify_text
+                            width: 100%
+                            long_mode: WRAP
+                            text: ""
+                            text_font: font_small
+                            text_color: white
+                  # Up to three buttons, 60 px (~11 mm) tall: easy to hit. A long
+                  # title wraps to two lines, then ends in an ellipsis.
+                  - obj:
+                      width: 100%
+                      height: 60
+                      bg_opa: TRANSP
+                      border_width: 0
+                      pad_all: 0
+                      scrollable: false
+                      layout:
+                        type: flex
+                        flex_flow: row
+                        pad_column: 8
+                      widgets:
+                        - button:
+                            id: notify_button_0
+                            flex_grow: 1
+                            height: 100%
+                            pad_all: 4
+                            bg_color: 0x1E6FD9
+                            widgets:
+                              - label:
+                                  id: notify_label_0
+                                  align: CENTER
+                                  width: 100%
+                                  max_height: 44
+                                  long_mode: DOT
+                                  text: "OK"
+                                  text_font: font_small
+                                  text_color: white
+                                  text_align: CENTER
+                            on_click:
+                              - script.execute:
+                                  id: notify_answer
+                                  index: 0
+                        - button:
+                            id: notify_button_1
+                            hidden: true
+                            flex_grow: 1
+                            height: 100%
+                            pad_all: 4
+                            bg_color: 0x484848
+                            widgets:
+                              - label:
+                                  id: notify_label_1
+                                  align: CENTER
+                                  width: 100%
+                                  max_height: 44
+                                  long_mode: DOT
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: white
+                                  text_align: CENTER
+                            on_click:
+                              - script.execute:
+                                  id: notify_answer
+                                  index: 1
+                        - button:
+                            id: notify_button_2
+                            hidden: true
+                            flex_grow: 1
+                            height: 100%
+                            pad_all: 4
+                            bg_color: 0x484848
+                            widgets:
+                              - label:
+                                  id: notify_label_2
+                                  align: CENTER
+                                  width: 100%
+                                  max_height: 44
+                                  long_mode: DOT
+                                  text: ""
+                                  text_font: font_small
+                                  text_color: white
+                                  text_align: CENTER
+                            on_click:
+                              - script.execute:
+                                  id: notify_answer
+                                  index: 2
   pages:
     - id: page_asleep
       bg_color: black
@@ -689,7 +883,22 @@ globals:
   - id: ha_offline
     type: bool
     initial_value: "false"
+  # The notification shown (from notify_panel): its id ("" for none) and each
+  # button's action ID ("" for OK). notify_answered is the last one a button
+  # here answered: it stays hidden until Home Assistant sends the next.
+  - id: notify_id
+    type: std::string
+  - id: notify_actions
+    type: std::vector<std::string>
+  - id: notify_answered
+    type: std::string
   # What panel_update decided; read by its show/hide steps.
+  - id: show_notify
+    type: bool
+    initial_value: "false"
+  - id: notify_changed
+    type: bool
+    initial_value: "false"
   - id: show_offgrid
     type: bool
   - id: show_showers
@@ -704,6 +913,28 @@ globals:
     type: bool
 
 script:
+  # A notification button: answers for the whole house, then hides the box at
+  # once (Home Assistant sends the next message, or none). Ignored without a
+  # Home Assistant connection, so a tap is never lost silently.
+  - id: notify_answer
+    mode: single
+    parameters:
+      index: int
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return global_api_server->is_connected(true) && id(show_notify)
+                     && index < (int) id(notify_actions).size();
+          then:
+            - homeassistant.action:
+                action: script.panel_notify_respond
+                data:
+                  id: !lambda "return id(notify_id);"
+                  action: !lambda "return id(notify_actions)[index];"
+                  panel: ${zone_friendly}
+            - lambda: "id(notify_answered) = id(notify_id);"
+            - script.execute: panel_update
   # Tracks the Home Assistant connection. Polled rather than driven by
   # api: on_client_connected, which fires before the client subscribes to
   # states (so api.connected with state_subscription_only is still false
@@ -743,11 +974,19 @@ script:
                                 || id(zone_left_mode).state == "off";
           const bool right_off = (id(zone_right_power).has_state() && !id(zone_right_power).state)
                                  || id(zone_right_mode).state == "off";
-          const bool right_zone = !${zone_right_hidden};
+          // The substitution is a YAML bool, which ESPHome may write as "False"
+          // (not C++), so compare it as text.
+          const bool right_zone = strcasecmp("${zone_right_hidden}", "true") != 0;
           id(show_left_power) = !offgrid && left_off;
           id(show_left_buttons) = !offgrid && !left_off;
           id(show_right_power) = !offgrid && right_off;
           id(show_right_buttons) = right_zone && !offgrid && !right_off;
+          // The notification box: over the awake page only (hidden while the house
+          // is asleep, shown once it's woken) and never while Home Assistant is lost.
+          const bool was_notify = id(show_notify);
+          id(show_notify) = !id(ha_offline) && id(house_awake).has_state() && id(house_awake).state
+                            && !id(notify_id).empty() && id(notify_id) != id(notify_answered);
+          id(notify_changed) = was_notify != id(show_notify);
       # The page: offline over everything; else awake/asleep from house_awake
       # (with no house_awake state the page is left alone, except that coming
       # back from offline goes to the away page, the boot page).
@@ -830,6 +1069,20 @@ script:
             - lvgl.widget.show: text_grid
           else:
             - lvgl.widget.hide: text_grid
+      # The backlight stays at 100% while the box shows (backlight_idle won't
+      # dim it), and dims as usual once it's gone.
+      - if:
+          condition:
+            lambda: return id(notify_changed) && id(show_notify);
+          then:
+            - lvgl.widget.show: notify_backdrop
+            - script.execute: backlight_on
+      - if:
+          condition:
+            lambda: return id(notify_changed) && !id(show_notify);
+          then:
+            - lvgl.widget.hide: notify_backdrop
+            - script.execute: backlight_idle
       - if:
           condition:
             lambda: return id(show_showers);
@@ -858,9 +1111,13 @@ script:
     mode: restart
     then:
       - delay: 5s
-      - light.turn_on:
-          id: backlight
-          brightness: 50%
+      - if:
+          condition:
+            lambda: return !id(show_notify);
+          then:
+            - light.turn_on:
+                id: backlight
+                brightness: 50%
 
 touchscreen:
   platform: xpt2046
