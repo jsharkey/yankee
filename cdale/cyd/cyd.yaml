@@ -38,7 +38,7 @@ esphome:
   friendly_name: ${zone_friendly} Thermostat Panel
   # A suggestion Home Assistant applies when it first adds the device.
   area: ${zone_friendly}
-  # ryg_ramp(): the smooth red/yellow/green of the status text.
+  # color_ramp() and the Material 500 palette (MD_*) of the status text.
   includes:
     - color_ramp.h
   # The notification box's look beyond what msgboxes: sets (after LVGL has
@@ -299,9 +299,9 @@ sensor:
             snprintf(buf, sizeof(buf), "\U0000ec0f %.0fkW", ((float) id(pv_power).state) / 1000);
             return buf;
           text_color: !lambda |-
-            // grey with no solar, then yellow fading to green at 6 kW
-            if (!(id(pv_power).state > 0)) return lv_color_hex(0x888888);
-            return lv_color_hex(ryg_ramp(id(pv_power).state, 0, 0, 6000));
+            // grey at 0 kW to green at 6 kW and over
+            static const RampStop stops[] = {{0, MD_GREY_500}, {6000, MD_GREEN_500}};
+            return lv_color_hex(color_ramp(id(pv_power).state, stops));
   - platform: homeassistant
     id: battery_soc
     entity_id: sensor.18kpv_battery_soc
@@ -322,8 +322,9 @@ sensor:
             }
             return buf;
           text_color: !lambda |-
-            // red at 25% and under, yellow at 50%, green at 75% and over
-            return lv_color_hex(ryg_ramp(id(battery_soc).state, 25, 50, 75));
+            // red at 20% and under, yellow at 60%, green at 100%
+            static const RampStop stops[] = {{20, MD_RED_500}, {60, MD_YELLOW_500}, {100, MD_GREEN_500}};
+            return lv_color_hex(color_ramp(id(battery_soc).state, stops));
   - platform: homeassistant
     id: showers_left
     entity_id: sensor.hot_water_left
@@ -592,7 +593,7 @@ lvgl:
                         pad_bottom: 30
                         text: "\U0000e316"
                         text_font: icon_big
-                        text_color: 0xFF0000
+                        text_color: 0xF44336  # Material Red 500
                   on_short_click:
                     - if:
                         condition:
@@ -624,7 +625,7 @@ lvgl:
                         pad_top: 30
                         text: "\U0000e313"
                         text_font: icon_big
-                        text_color: 0x0000FF
+                        text_color: 0x2196F3  # Material Blue 500
                   on_short_click:
                     - if:
                         condition:
@@ -714,7 +715,7 @@ lvgl:
                         pad_bottom: 30
                         text: "\U0000e316"
                         text_font: icon_big
-                        text_color: 0xFF0000
+                        text_color: 0xF44336  # Material Red 500
                   on_short_click:
                     - if:
                         condition:
@@ -745,7 +746,7 @@ lvgl:
                         pad_top: 30
                         text: "\U0000e313"
                         text_font: icon_big
-                        text_color: 0x0000FF
+                        text_color: 0x2196F3  # Material Blue 500
                   on_short_click:
                     - if:
                         condition:
@@ -782,6 +783,13 @@ lvgl:
                     pad_column: 0
                   widgets:
                     - label:
+                        id: text_grid
+                        hidden: true
+                        text: "\U0000e646 No Grid"
+                        text_font: font_small
+                        text_color: 0xF44336  # Material Red 500
+                        text_align: CENTER
+                    - label:
                         id: text_solar
                         text: ""
                         text_font: font_small
@@ -792,13 +800,6 @@ lvgl:
                         text: ""
                         text_font: font_small
                         text_color: white
-                        text_align: CENTER
-                    - label:
-                        id: text_grid
-                        hidden: true
-                        text: "\U0000e646 No Grid"
-                        text_font: font_small
-                        text_color: red
                         text_align: CENTER
                     - label:
                         id: text_showers
@@ -1080,7 +1081,8 @@ script:
                   return buf;
                 text_color: !lambda |-
                   // red at 0.5 and under, yellow at 1, green at 1.5 and over
-                  return lv_color_hex(ryg_ramp(id(showers_left).state, 0.5f, 1.0f, 1.5f));
+                  static const RampStop stops[] = {{0.5f, MD_RED_500}, {1.0f, MD_YELLOW_500}, {1.5f, MD_GREEN_500}};
+                  return lv_color_hex(color_ramp(id(showers_left).state, stops));
             - lvgl.widget.show: text_showers
           else:
             - lvgl.widget.hide: text_showers

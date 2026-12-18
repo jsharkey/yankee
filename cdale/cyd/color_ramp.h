@@ -1,31 +1,36 @@
 #pragma once
-// Smooth red -> yellow -> green colour for the panel's status text, as 0xRRGGBB
-// for lv_color_hex(). red_at, yellow_at and green_at are the values that get
-// pure red, yellow and green; in between the colour is blended linearly in RGB
-// (red -> orange -> yellow keeps red at full, yellow -> lime -> green keeps green
-// at full, so it never goes dark or muddy), and outside them it holds the end
-// colour. The anchors may run either way (green_at below red_at for a value
-// where lower is better). Give red_at == yellow_at for a yellow -> green ramp.
+// Smooth colours for the panel's status text, as 0xRRGGBB for lv_color_hex().
+// color_ramp() blends linearly in RGB between stops (value, colour), given in
+// rising order of value; below the first stop and above the last it holds the
+// end colour. The palette is Material Design's, at 500 unless noted.
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 
-inline uint32_t ryg_ramp(float v, float red_at, float yellow_at, float green_at) {
-  if (std::isnan(v)) return 0x888888;
-  const bool up = green_at >= red_at;
-  auto past = [up](float a, float b) { return up ? a >= b : a <= b; };
-  uint32_t r = 255, g = 255;
-  if (past(v, green_at)) {
-    r = 0;
-  } else if (past(v, yellow_at)) {
-    // yellow -> green: red fades out
-    const float t = (v - yellow_at) / (green_at - yellow_at);
-    r = (uint32_t) lroundf(255.0f * (1.0f - t));
-  } else if (past(v, red_at) && yellow_at != red_at) {
-    // red -> yellow: green fades in
-    const float t = (v - red_at) / (yellow_at - red_at);
-    g = (uint32_t) lroundf(255.0f * t);
-  } else {
-    g = 0;
+static constexpr uint32_t MD_RED_500 = 0xF44336;
+static constexpr uint32_t MD_YELLOW_500 = 0xFFEB3B;
+static constexpr uint32_t MD_GREEN_500 = 0x4CAF50;
+static constexpr uint32_t MD_BLUE_500 = 0x2196F3;
+static constexpr uint32_t MD_GREY_500 = 0x9E9E9E;
+
+struct RampStop {
+  float at;
+  uint32_t rgb;
+};
+
+template <size_t N>
+inline uint32_t color_ramp(float v, const RampStop (&s)[N]) {
+  if (std::isnan(v)) return MD_GREY_500;
+  if (v <= s[0].at) return s[0].rgb;
+  for (size_t i = 1; i < N; i++) {
+    if (v >= s[i].at) continue;
+    const float t = (v - s[i - 1].at) / (s[i].at - s[i - 1].at);
+    uint32_t out = 0;
+    for (int sh = 0; sh <= 16; sh += 8) {
+      const float a = (s[i - 1].rgb >> sh) & 0xFF, b = (s[i].rgb >> sh) & 0xFF;
+      out |= (uint32_t) lroundf(a + (b - a) * t) << sh;
+    }
+    return out;
   }
-  return (r << 16) | (g << 8);
+  return s[N - 1].rgb;
 }

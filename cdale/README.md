@@ -86,8 +86,9 @@ outdoors than indoors, else COOL.
 - **On-grid:** warmer and cooler change the zone's T. A long press turns the zone's switch off; tapping
   the power icon turns it back on. The panel shows the zone's T (e.g. 70 °F), not the unit's setpoint (e.g. heat 68).
 - **Off-grid:** the buttons are hidden ("limp" mode) and the panel shows the hot water left as showers:
-  a smooth ramp from red at 0.5 and under, through yellow at 1, to green at 1.5 and over. The battery
-  ramps the same way from 25% to 75%, and solar from yellow just above 0 to green at 6 kW (grey at 0).
+  a smooth ramp from red at 0.5 and under, through yellow at 1, to green at 1.5 and over, under the
+  "No Grid" warning. The battery ramps the same way from red at 20% through yellow at 60% to green at
+  100%, and solar from grey at 0 kW to green at 6 kW. The colours are Material Design's, at 500.
 
 ## Off-grid: the gate and the load shed
 
