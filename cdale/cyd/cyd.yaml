@@ -15,8 +15,8 @@
 # Off-grid (binary_sensor.offgrid_active on): warmer, cooler and power are
 # hidden; T is still shown, plain (empty while the unit is off);
 # the showers of hot water left are shown (sensor.hot_water_left, attribute
-# showers) as a shower icon and the number, coloured red under 0.5, yellow
-# 0.5-1.5 and green from 1.5.
+# showers) as a shower icon and the number, coloured on a smooth ramp: red at
+# 0.5 and under, yellow at 1, green at 1.5 and over (color_ramp.h).
 # All show/hide is done by one script, panel_update, which every input calls.
 # Home Assistant lost: once the panel has had no Home Assistant connection
 # (one subscribed to states, so a log viewer doesn't count) for 10 min, from
@@ -38,6 +38,9 @@ esphome:
   friendly_name: ${zone_friendly} Thermostat Panel
   # A suggestion Home Assistant applies when it first adds the device.
   area: ${zone_friendly}
+  # ryg_ramp(): the smooth red/yellow/green of the status text.
+  includes:
+    - color_ramp.h
   # The notification box's look beyond what msgboxes: sets (after LVGL has
   # built it): white text, font_small_bold for the title and font_small for
   # the message; a header in the box's own colour; a footer as tall as its
@@ -296,9 +299,9 @@ sensor:
             snprintf(buf, sizeof(buf), "\U0000ec0f %.0fkW", ((float) id(pv_power).state) / 1000);
             return buf;
           text_color: !lambda |-
-            if (id(pv_power).state > 6000) return lv_color_hex(0x00FF00);
-            if (id(pv_power).state > 0) return lv_color_hex(0xFFFF00);
-            return lv_color_hex(0x888888);
+            // grey with no solar, then yellow fading to green at 6 kW
+            if (!(id(pv_power).state > 0)) return lv_color_hex(0x888888);
+            return lv_color_hex(ryg_ramp(id(pv_power).state, 0, 0, 6000));
   - platform: homeassistant
     id: battery_soc
     entity_id: sensor.18kpv_battery_soc
@@ -319,9 +322,8 @@ sensor:
             }
             return buf;
           text_color: !lambda |-
-            if (id(battery_soc).state > 75) return lv_color_hex(0x00FF00);
-            if (id(battery_soc).state > 25) return lv_color_hex(0xFFFF00);
-            return lv_color_hex(0xFF0000);
+            // red at 25% and under, yellow at 50%, green at 75% and over
+            return lv_color_hex(ryg_ramp(id(battery_soc).state, 25, 50, 75));
   - platform: homeassistant
     id: showers_left
     entity_id: sensor.hot_water_left
@@ -1077,10 +1079,8 @@ script:
                   snprintf(buf, sizeof(buf), "\U0000f061 %.1f", id(showers_left).state);
                   return buf;
                 text_color: !lambda |-
-                  const float n = id(showers_left).state;
-                  if (n < 0.5f) return lv_color_hex(0xFF0000);
-                  if (n < 1.5f) return lv_color_hex(0xFFFF00);
-                  return lv_color_hex(0x00FF00);
+                  // red at 0.5 and under, yellow at 1, green at 1.5 and over
+                  return lv_color_hex(ryg_ramp(id(showers_left).state, 0.5f, 1.0f, 1.5f));
             - lvgl.widget.show: text_showers
           else:
             - lvgl.widget.hide: text_showers
