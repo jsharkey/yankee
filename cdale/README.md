@@ -10,6 +10,10 @@ decision is written to an append-only log, so a season can be replayed and the t
 
 The owner's deployment checklist is [`ha_packages/HUMAN_TASKS.md`](ha_packages/HUMAN_TASKS.md).
 
+Shared with the other houses, from [`../ha/packages/`](../ha/packages/): `panel_notify.yaml` (`script.house_notify`:
+Pushover, and the phones, the CYD panels' message queue and the Andon lights, whichever a house has; any
+panel or phone answers for everyone).
+
 ## Packages (`ha_packages/`)
 
 | file | what it does |

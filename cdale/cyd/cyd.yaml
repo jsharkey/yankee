@@ -24,12 +24,50 @@
 # the awake/asleep pages; when Home Assistant is back, panel_update returns to
 # the page house_awake calls for. ha_check (every second) owns the
 # connection state; panel_update owns the pages.
+# Notifications (ha/packages/panel_notify.yaml): the head of Home Assistant's queue
+# (sensor.panel_notifications, attribute `panel`) is shown over every page in a
+# message box (ESPHome's msgbox, without its close button): the title in bold,
+# the message (scrollable when long) and one to three buttons (OK when the
+# message has no actions). A tap answers for the whole house
+# (script.panel_notify_respond) and the next message, if any, follows. Shown only while
+# the house is awake and Home Assistant isn't lost; while it shows, the
+# backlight stays at 100%.
 
 esphome:
   name: cyd-${zone}
   friendly_name: ${zone_friendly} Thermostat Panel
   # A suggestion Home Assistant applies when it first adds the device.
   area: ${zone_friendly}
+  # The notification box's look beyond what msgboxes: sets (after LVGL has
+  # built it): white text, font_small_bold for the title and font_small for
+  # the message; a header in the box's own colour; a footer as tall as its
+  # 60 px buttons, which share its width evenly; button titles that wrap to
+  # two lines then end in "…"; and a backdrop that ignores taps.
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          lv_obj_t *box = id(notify_box);
+          lv_obj_t *header = lv_msgbox_get_header(box);
+          lv_obj_set_style_bg_opa(header, LV_OPA_TRANSP, 0);
+          lv_obj_t *title = lv_msgbox_get_title(box);
+          lv_obj_t *body = lv_obj_get_child(lv_msgbox_get_content(box), 0);
+          lv_obj_set_style_text_font(title, id(font_small_bold), 0);
+          lv_obj_set_style_text_font(body, id(font_small), 0);
+          lv_obj_set_style_text_color(title, lv_color_white(), 0);
+          lv_obj_set_style_text_color(body, lv_color_white(), 0);
+          lv_obj_set_height(lv_msgbox_get_footer(box), LV_SIZE_CONTENT);
+          lv_obj_t *buttons[3] = {id(notify_button_0), id(notify_button_1), id(notify_button_2)};
+          for (lv_obj_t *b : buttons) {
+            lv_obj_set_flex_grow(b, 1);
+            lv_obj_t *label = lv_obj_get_child(b, 0);
+            lv_obj_set_width(label, lv_pct(100));
+            lv_obj_set_style_max_height(label, 44, 0);
+            lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+            lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+          }
+          // the backdrop's tap-outside-to-close (its only event): taps there do nothing
+          lv_obj_remove_event(lv_obj_get_parent(box), 0);
 
 esp32:
   board: esp32dev
@@ -52,7 +90,11 @@ font:
     id: font_small
     size: 18
     bpp: 4
-    glyphs: "!\"%&()+=,-_.:°0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZÅÄÖ abcdefghijklmnopqrstuvwxyzåäö"
+    # Printable ASCII and a few common marks, for notification text (anything
+    # else draws nothing).
+    glyphs: &text_glyphs
+      - " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+      - "°±×÷–—‘’“”…•€£éèêëáàâçñüöäåÖÄÅ"
     extras:
       - file:
           type: gfonts
@@ -69,6 +111,15 @@ font:
           "\U0000f16f", # mode_off_on
           "\U0000f061", # shower
           ]
+  # The notification box's title.
+  - file:
+      type: gfonts
+      family: Roboto+Condensed
+      weight: 700
+    id: font_small_bold
+    size: 18
+    bpp: 4
+    glyphs: *text_glyphs
   - file:
       type: gfonts
       family: Roboto+Condensed
@@ -127,6 +178,69 @@ text_sensor:
     entity_id: ${zone_right}
     internal: true
     on_value:
+      - script.execute: panel_update
+
+  # The head of the notification queue (ha/packages/panel_notify.yaml), one
+  # field a line: the message's id, its title, up to three "action<TAB>title"
+  # lines, an empty line, then the message; "" when the queue is empty. Parsed
+  # here into the notify_* globals and the box's labels; panel_update decides
+  # whether the box shows.
+  - platform: homeassistant
+    id: notify_panel
+    entity_id: sensor.panel_notifications
+    attribute: panel
+    internal: true
+    on_value:
+      - lambda: |-
+          const std::string &s = x;
+          std::string nid, title, body;
+          std::vector<std::string> acts, titles;
+          // id, title, then button lines up to an empty line; the rest is the message
+          size_t p = 0;
+          int n = 0;
+          while (p <= s.size()) {
+            size_t q = s.find('\n', p);
+            if (q == std::string::npos) q = s.size();
+            const std::string line = s.substr(p, q - p);
+            if (n == 0) {
+              nid = line;
+            } else if (n == 1) {
+              title = line;
+            } else if (line.empty()) {
+              if (q < s.size()) body = s.substr(q + 1);
+              break;
+            } else {
+              const size_t tab = line.find('\t');
+              if (tab != std::string::npos && acts.size() < 3) {
+                acts.push_back(line.substr(0, tab));
+                titles.push_back(line.substr(tab + 1));
+              }
+            }
+            n++;
+            p = q + 1;
+          }
+          if (n < 2) nid.clear();  // not even an id and a title: nothing to show
+          if (!nid.empty() && acts.empty()) {
+            acts.push_back("");  // OK: dismiss
+            titles.push_back("OK");
+          }
+          id(notify_id) = nid;
+          id(notify_actions) = acts;
+          if (nid.empty()) return;
+          lv_obj_t *box = id(notify_box);
+          lv_label_set_text(lv_msgbox_get_title(box), title.c_str());
+          lv_obj_t *content = lv_msgbox_get_content(box);
+          lv_label_set_text(lv_obj_get_child(content, 0), body.c_str());
+          lv_obj_scroll_to_y(content, 0, LV_ANIM_OFF);
+          lv_obj_t *buttons[3] = {id(notify_button_0), id(notify_button_1), id(notify_button_2)};
+          for (size_t i = 0; i < acts.size(); i++)
+            lv_label_set_text(lv_obj_get_child(buttons[i], 0), titles[i].c_str());
+      - lvgl.widget.update:
+          id: notify_button_1
+          hidden: !lambda "return id(notify_actions).size() < 2;"
+      - lvgl.widget.update:
+          id: notify_button_2
+          hidden: !lambda "return id(notify_actions).size() < 3;"
       - script.execute: panel_update
 
 sensor:
@@ -290,6 +404,68 @@ lvgl:
   buffer_size: 25%
   displays:
     - cyd
+  # The notification box, over every page (see the header): ESPHome's msgbox,
+  # whose backdrop takes every touch, so nothing underneath is pressed by
+  # accident. The rest of its look (fonts, footer height, button labels) is
+  # set up once at boot (esphome: on_boot).
+  msgboxes:
+    - id: notify_box
+      # No close button: a message goes by its buttons (or OK) only. Without
+      # one, ESPHome would close the box on any tap outside it; that's undone
+      # at boot.
+      close_button: false
+      width: 95%
+      height: 93%
+      bg_color: 0x212121
+      border_color: 0x616161
+      border_width: 1
+      radius: 8
+      pad_all: 8
+      # Filled in by notify_panel; their font and colour are set at boot (this
+      # ESPHome doesn't apply styles given here). The message scrolls (drag)
+      # when it's longer than the box.
+      title:
+        text: ""
+      body:
+        text: ""
+      # Up to three buttons, 60 px (~11 mm) tall: easy to hit. A long title
+      # wraps to two lines, then ends in an ellipsis.
+      buttons:
+        - id: notify_button_0
+          text: ""
+          height: 60
+          pad_all: 4
+          bg_color: 0x1976D2
+          text_font: font_small
+          text_color: white
+          on_click:
+            - script.execute:
+                id: notify_answer
+                index: 0
+        - id: notify_button_1
+          text: ""
+          hidden: true
+          height: 60
+          pad_all: 4
+          bg_color: 0x424242
+          text_font: font_small
+          text_color: white
+          on_click:
+            - script.execute:
+                id: notify_answer
+                index: 1
+        - id: notify_button_2
+          text: ""
+          hidden: true
+          height: 60
+          pad_all: 4
+          bg_color: 0x424242
+          text_font: font_small
+          text_color: white
+          on_click:
+            - script.execute:
+                id: notify_answer
+                index: 2
   pages:
     - id: page_asleep
       bg_color: black
@@ -689,7 +865,22 @@ globals:
   - id: ha_offline
     type: bool
     initial_value: "false"
+  # The notification shown (from notify_panel): its id ("" for none) and each
+  # button's action ID ("" for OK). notify_answered is the last one a button
+  # here answered: it stays hidden until Home Assistant sends the next.
+  - id: notify_id
+    type: std::string
+  - id: notify_actions
+    type: std::vector<std::string>
+  - id: notify_answered
+    type: std::string
   # What panel_update decided; read by its show/hide steps.
+  - id: show_notify
+    type: bool
+    initial_value: "false"
+  - id: notify_changed
+    type: bool
+    initial_value: "false"
   - id: show_offgrid
     type: bool
   - id: show_showers
@@ -704,6 +895,29 @@ globals:
     type: bool
 
 script:
+  # A notification button (index 0-2): answers for the whole house, then
+  # hides the box at once (Home Assistant sends the next message, or none).
+  # Ignored without a Home Assistant connection, so a tap is never lost
+  # silently.
+  - id: notify_answer
+    mode: single
+    parameters:
+      index: int
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return global_api_server->is_connected(true) && id(show_notify)
+                     && index < (int) id(notify_actions).size();
+          then:
+            - homeassistant.action:
+                action: script.panel_notify_respond
+                data:
+                  id: !lambda "return id(notify_id);"
+                  action: !lambda "return id(notify_actions)[index];"
+                  panel: ${zone_friendly}
+            - lambda: "id(notify_answered) = id(notify_id);"
+            - script.execute: panel_update
   # Tracks the Home Assistant connection. Polled rather than driven by
   # api: on_client_connected, which fires before the client subscribes to
   # states (so api.connected with state_subscription_only is still false
@@ -743,11 +957,19 @@ script:
                                 || id(zone_left_mode).state == "off";
           const bool right_off = (id(zone_right_power).has_state() && !id(zone_right_power).state)
                                  || id(zone_right_mode).state == "off";
-          const bool right_zone = !${zone_right_hidden};
+          // The substitution is a YAML bool, which ESPHome may write as "False"
+          // (not C++), so compare it as text.
+          const bool right_zone = strcasecmp("${zone_right_hidden}", "true") != 0;
           id(show_left_power) = !offgrid && left_off;
           id(show_left_buttons) = !offgrid && !left_off;
           id(show_right_power) = !offgrid && right_off;
           id(show_right_buttons) = right_zone && !offgrid && !right_off;
+          // The notification box: over the awake page only (hidden while the house
+          // is asleep, shown once it's woken) and never while Home Assistant is lost.
+          const bool was_notify = id(show_notify);
+          id(show_notify) = !id(ha_offline) && id(house_awake).has_state() && id(house_awake).state
+                            && !id(notify_id).empty() && id(notify_id) != id(notify_answered);
+          id(notify_changed) = was_notify != id(show_notify);
       # The page: offline over everything; else awake/asleep from house_awake
       # (with no house_awake state the page is left alone, except that coming
       # back from offline goes to the away page, the boot page).
@@ -830,6 +1052,20 @@ script:
             - lvgl.widget.show: text_grid
           else:
             - lvgl.widget.hide: text_grid
+      # The backlight stays at 100% while the box shows (backlight_idle won't
+      # dim it), and dims as usual once it's gone.
+      - if:
+          condition:
+            lambda: return id(notify_changed) && id(show_notify);
+          then:
+            - lvgl.widget.show: notify_box
+            - script.execute: backlight_on
+      - if:
+          condition:
+            lambda: return id(notify_changed) && !id(show_notify);
+          then:
+            - lvgl.widget.hide: notify_box
+            - script.execute: backlight_idle
       - if:
           condition:
             lambda: return id(show_showers);
@@ -858,9 +1094,13 @@ script:
     mode: restart
     then:
       - delay: 5s
-      - light.turn_on:
-          id: backlight
-          brightness: 50%
+      - if:
+          condition:
+            lambda: return !id(show_notify);
+          then:
+            - light.turn_on:
+                id: backlight
+                brightness: 50%
 
 touchscreen:
   platform: xpt2046

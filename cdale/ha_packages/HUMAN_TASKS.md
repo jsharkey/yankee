@@ -75,6 +75,9 @@ units or sign), or give the right one.
 - [ ] `sensor.emporia_monitor_boiler_power` and `sensor.emporia_monitor_well_power` (`alerts.yaml`): the
       unit (W or kW), and that the boiler reads about 135 W firing and near 0 W idle.
 - [ ] `notify.cdale_decisions`, `notify.pushover`, `sensor.home_assistant_version` (above).
+- [ ] **House notifications** (`ha/packages/panel_notify.yaml`): they go to `notify.pushover` (as
+      above) and the phones, which are found by themselves (every companion-app device; label a device
+      "No notify" to leave it out, e.g. one without push).
 - [ ] **XYE (bedroom heads), `hvac_watchdog.yaml`:** `sensor.upstairs_bedrooms_heat_pump_xye_mode`,
       `binary_sensor.upstairs_bedrooms_heat_pump_xye_online` and the `downstairs_bedrooms` pair (from the
       XYE node's device names plus "Mode" / "Online"). Once, check that a bedroom head set to HEAT over
@@ -141,6 +144,16 @@ units or sign), or give the right one.
       `follow_me_hysteresis` (0.25 °C, ~0.45 °F) past the halfway point, so noise near x.5 °C no longer
       flips it every 10 s (which could flip the head's capacity band with it). A new setpoint still
       applies at once. Check: the node's `Follow Me NC` debug lines should change only on real moves.
+- [ ] **Panel notifications:** copy `ha/packages/panel_notify.yaml` into HA's packages folder and flash
+      the CYD panels. The panels need
+      "Allow the device to perform Home Assistant actions" on (already on for the zone buttons). Check, in
+      Developer Tools → Actions, with the house awake:
+      `script.house_notify` with `message: Test` and `title: Hello` (in the box's title bar), then OK on
+      one panel: every panel and phone clears.
+      With `data: {actions: [{action: T_YES, title: "Yes"}, {action: T_NO, title: "No"}]}`: Developer
+      Tools → Events, listening to `mobile_app_notification_action`, shows `T_YES` with `panel: <zone>`
+      when Yes is tapped on a panel. While a message shows the backlight stays at 100%; with the house
+      asleep it waits and shows once the house is woken. `sensor.panel_notifications` is the queue.
 - [ ] After deploying, test-fire each alert (e.g. set a state in Developer Tools → States) and check
       the Pushover arrives and the log gets an `alert` record. Alerts now repeat every 2 h while on
       (`repeat` records); the grid lost / back messages don't.

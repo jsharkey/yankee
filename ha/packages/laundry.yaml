@@ -27,20 +27,13 @@
 # the dryer starts again. A load still in the washer has no new finish time, so
 # it is never wet.
 #
-# Alerts: once an hour after the load finished (1 h, 2 h, ... 8 h) while wet,
-# a Pushover notification plus a 10 s flash of the Andon lights. After the
-# 8th alert the wet signal clears itself (by pressing input_button.laundry_clear_wet).
-# Press that button yourself when the clothes were hung up instead of dried.
-#
-# Andon lights: lights (Zigbee light groups) with the Home Assistant label
-# "Andon", on the entity or its device, whether on or off. For 10 s:
-#   colour lights  go blue, at the brightness they already have (or had last,
-#                  if off)
-#   other lights   blink every 2 s between their own state and a flash level
-#                  (flash, own, flash, own, flash): 100 % if they are off or
-#                  below 50 %, 1 % if at 50 % or more; on/off-only lights just
-#                  switch the other way
-# Then every light is put back exactly as it was, off ones off again.
+# Notification (panel_notify.yaml, which must be installed too): once the clothes have been wet for 1 h
+# after the load finished, one script.house_notify (tag laundry_wet): the phones, Pushover and the CYD
+# panels, with the Andon lights flashing blue (then every 30 min while it waits) and a "Washer emptied"
+# button that presses input_button.laundry_clear_wet. It isn't repeated. When the clothes stop being wet
+# for any reason (the dryer starts, the button, the notification's button), the notification is
+# recalled from the phones and panels. Press input_button.laundry_clear_wet yourself when the clothes
+# were hung up instead of dried.
 
 input_boolean:
   washer_running:
@@ -64,15 +57,6 @@ input_datetime:
     has_date: true
     has_time: true
 
-input_number:
-  laundry_wet_alerts:
-    name: "Wet laundry alerts sent"
-    icon: mdi:bell-ring
-    min: 0
-    max: 100
-    step: 1
-    mode: box
-
 input_button:
   laundry_clear_wet:
     name: "Clear wet laundry"
@@ -90,7 +74,6 @@ template:
           {{ done > 0 and done > dried and done > cleared }}
         attributes:
           finished: "{{ states('input_datetime.washer_finished') }}"
-          alerts_sent: "{{ states('input_number.laundry_wet_alerts') | int(0) }}"
 
 automation:
   - id: laundry_washer_start
@@ -143,11 +126,6 @@ automation:
           entity_id: input_boolean.washer_running
       - condition: template
         value_template: "{{ finished - started >= 10 * 60 }}"
-      - action: input_number.set_value
-        target:
-          entity_id: input_number.laundry_wet_alerts
-        data:
-          value: 0
       - action: input_datetime.set_datetime
         target:
           entity_id: input_datetime.washer_finished
@@ -199,173 +177,58 @@ automation:
         target:
           entity_id: input_boolean.dryer_running
 
-  - id: laundry_wet_alert
+  # One notification per wet load, 1 h after it finished. A template trigger fires on the change to
+  # true, so once; a new load finishing while still wet starts the hour again (and replaces it, by tag).
+  # If HA was down at the 1 h mark it isn't sent (HA's restart drops the panels' queue anyway).
+  - id: laundry_wet_notify
     alias: "Laundry: wet clothes left in the washer"
-    description: "Hourly while wet, up to 8 alerts, then clears the wet signal."
     mode: single
     triggers:
-      - trigger: time_pattern
-        minutes: "/1"
-    variables:
-      max_alerts: 8
-      finished: "{{ state_attr('input_datetime.washer_finished', 'timestamp') | float(0) }}"
-      hours: "{{ ((now().timestamp() - finished) // 3600) | int }}"
-      sent: "{{ states('input_number.laundry_wet_alerts') | int(0) }}"
-    conditions:
-      - condition: state
-        entity_id: binary_sensor.washer_wet_clothes
-        state: "on"
-      - condition: template
-        value_template: "{{ hours >= 1 and hours > sent }}"
+      - trigger: template
+        value_template: >-
+          {{ is_state('binary_sensor.washer_wet_clothes', 'on')
+             and now().timestamp() - state_attr('input_datetime.washer_finished', 'timestamp') | float(0) >= 3600 }}
     actions:
-      - action: input_number.set_value
-        target:
-          entity_id: input_number.laundry_wet_alerts
-        data:
-          value: "{{ hours }}"
-      - action: notify.pushover
+      - action: script.house_notify
         data:
           title: "Wet laundry in the washer"
           message: >-
-            Washer finished {{ hours }} h ago ({{ finished | timestamp_custom('%-I:%M %p') }})
-            and the dryer hasn't been started since.
-            {{- ' Last reminder.' if hours >= max_alerts else '' }}
-        continue_on_error: true
-      - action: script.laundry_flash_andon
-        continue_on_error: true
-      - if:
-          - condition: template
-            value_template: "{{ hours >= max_alerts }}"
-        then:
-          - action: input_button.press
-            target:
-              entity_id: input_button.laundry_clear_wet
+            The washer finished at {{ state_attr('input_datetime.washer_finished', 'timestamp')
+            | float(0) | timestamp_custom('%-I:%M %p') }} and the dryer hasn't been started since.
+          andon: blue
+          data:
+            tag: laundry_wet
+            actions:
+              # a fixed ID (not per message), so the button works even after HA restarts
+              - action: LAUNDRY_WASHER_EMPTIED
+                title: "Washer emptied"
 
-script:
-  laundry_flash_andon:
-    alias: "Laundry: flash Andon lights"
-    description: "Flash the Andon lights for 10 s (colour ones blue, others blink), then put them back."
+  # The notification's button, from a panel or a phone.
+  - id: laundry_washer_emptied
+    alias: "Laundry: washer emptied (from the notification)"
     mode: single
-    sequence:
-      - variables:
-          lights: >
-            {% set ids = label_entities('Andon')
-                         + (label_devices('Andon') | map('device_entities') | sum(start=[])) %}
-            {{ ids | select('match', 'light[.]') | unique
-                   | select('is_state', ['on', 'off']) | list }}
-          rgb: >
-            {% set ns = namespace(ids=[]) %}
-            {% for id in lights
-                  if (state_attr(id, 'supported_color_modes') or [])
-                     | select('in', ['hs', 'xy', 'rgb', 'rgbw', 'rgbww']) | list | count > 0 %}
-              {% set ns.ids = ns.ids + [id] %}
-            {% endfor %}
-            {{ ns.ids }}
-          # Lights without colour, by what their flash is: up to 100 %, down to
-          # 1 %, or (on/off only) switched the other way.
-          dim: >
-            {% set ns = namespace(up=[], down=[], toggle=[]) %}
-            {% for id in lights | reject('in', rgb) %}
-              {% set modes = state_attr(id, 'supported_color_modes') or [] %}
-              {% if modes | reject('eq', 'onoff') | list | count == 0 %}
-                {% set ns.toggle = ns.toggle + [id] %}
-              {% elif is_state(id, 'on') and (state_attr(id, 'brightness') or 0) >= 128 %}
-                {% set ns.down = ns.down + [id] %}
-              {% else %}
-                {% set ns.up = ns.up + [id] %}
-              {% endif %}
-            {% endfor %}
-            {{ {'up': ns.up, 'down': ns.down, 'toggle': ns.toggle} }}
-          # Each light's state now, in the form scene.apply takes: off, or on
-          # with brightness, colour mode and the colour setting for that mode.
-          saved: >
-            {% set COLOR = {'hs': 'hs_color', 'xy': 'xy_color', 'rgb': 'rgb_color',
-                            'rgbw': 'rgbw_color', 'rgbww': 'rgbww_color',
-                            'color_temp': 'color_temp_kelvin'} %}
-            {% set ns = namespace(d={}) %}
-            {% for id in lights %}
-              {% set s = namespace(a={'state': states(id)}) %}
-              {% if is_state(id, 'on') %}
-                {% set mode = state_attr(id, 'color_mode') %}
-                {% if state_attr(id, 'brightness') is not none %}
-                  {% set s.a = dict(s.a, brightness=state_attr(id, 'brightness')) %}
-                {% endif %}
-                {% if mode %}
-                  {% set s.a = dict(s.a, color_mode=mode) %}
-                {% endif %}
-                {% if mode in COLOR and state_attr(id, COLOR[mode]) is not none %}
-                  {% set v = state_attr(id, COLOR[mode]) %}
-                  {% set s.a = dict(s.a, **{COLOR[mode]: v if v is number else v | list}) %}
-                {% endif %}
-              {% endif %}
-              {% set ns.d = dict(ns.d, **{id: s.a}) %}
-            {% endfor %}
-            {{ ns.d }}
-          dim_saved: >
-            {% set ns = namespace(d={}) %}
-            {% for id, s in saved.items() if id not in rgb %}
-              {% set ns.d = dict(ns.d, **{id: s}) %}
-            {% endfor %}
-            {{ ns.d }}
-      - condition: template
-        value_template: "{{ lights | count > 0 }}"
-      # No brightness given, so each light keeps its own.
-      - if:
-          - condition: template
-            value_template: "{{ rgb | count > 0 }}"
-        then:
-          - action: light.turn_on
-            target:
-              entity_id: "{{ rgb }}"
-            data:
-              hs_color: [240, 100]
-            continue_on_error: true
-      # 5 steps of 2 s: flash, own state, flash, own state, flash.
-      - repeat:
-          count: 5
-          sequence:
-            - if:
-                - condition: template
-                  value_template: "{{ repeat.index is odd }}"
-              then:
-                - if:
-                    - condition: template
-                      value_template: "{{ dim.up | count > 0 }}"
-                  then:
-                    - action: light.turn_on
-                      target:
-                        entity_id: "{{ dim.up }}"
-                      data:
-                        brightness_pct: 100
-                      continue_on_error: true
-                - if:
-                    - condition: template
-                      value_template: "{{ dim.down | count > 0 }}"
-                  then:
-                    - action: light.turn_on
-                      target:
-                        entity_id: "{{ dim.down }}"
-                      data:
-                        brightness_pct: 1
-                      continue_on_error: true
-                - if:
-                    - condition: template
-                      value_template: "{{ dim.toggle | count > 0 }}"
-                  then:
-                    - action: light.toggle
-                      target:
-                        entity_id: "{{ dim.toggle }}"
-                      continue_on_error: true
-              else:
-                - if:
-                    - condition: template
-                      value_template: "{{ dim_saved | count > 0 }}"
-                  then:
-                    - action: scene.apply
-                      data:
-                        entities: "{{ dim_saved }}"
-                      continue_on_error: true
-            - delay: 2
-      - action: scene.apply
+    triggers:
+      - trigger: event
+        event_type: mobile_app_notification_action
+        event_data:
+          action: LAUNDRY_WASHER_EMPTIED
+    actions:
+      - action: input_button.press
+        target:
+          entity_id: input_button.laundry_clear_wet
+
+  # No longer wet, however (the dryer started, a button): recall the notification everywhere.
+  - id: laundry_wet_recall
+    alias: "Laundry: recall the wet-clothes notification"
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.washer_wet_clothes
+        from: "on"
+        to: "off"
+    actions:
+      - action: script.house_notify
         data:
-          entities: "{{ saved }}"
+          message: clear_notification
+          data:
+            tag: laundry_wet
