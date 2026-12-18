@@ -169,22 +169,22 @@ def test_panel_notify():
     # the Andon: its colour data, and the 30-min repeat counted from when the message was first queued
     af = pkg.script("andon_flash")
     cd = af["sequence"][0]["variables"]["colour_data"]
-    BLUE = {"rgb_color": [48, 79, 254]}  # Material indigo A700
-    for col, want in (("blue", BLUE), ("RED", {"rgb_color": [213, 0, 0]}), ("white", {"rgb_color": [255, 255, 255]}),
+    BLUE = {"hs_color": [240, 100]}
+    for col, want in (("blue", BLUE), ("RED", {"hs_color": [0, 100]}), ("white", {"hs_color": [0, 0]}),
                       ("nope", BLUE), (None, BLUE), ([300, -4, 12], {"rgb_color": [255, 0, 12]}), ([1, 2], BLUE)):
         c.eq(World().value(cd, variables={"colour": col}), want, f"andon colour {col!r}")
     c.eq(af["mode"], "single", "a flash in progress isn't restarted")
     # the dimmers swing between the extremes, six steps, starting with the one farther away
     loop = [t for t in af["sequence"] if "repeat" in t][0]["repeat"]
-    c.eq(loop["count"], 6, "six 2-s steps")
+    c.eq(loop["count"], 5, "five 2-s steps")
     lv = loop["sequence"][0]["variables"]
     dim = {"up": ["light.low"], "down": ["light.high"], "toggle": ["light.plain"]}
     steps = []
-    for i in range(1, 7):
+    for i in range(1, 6):
         v = {"dim": dim, "repeat": {"index": i}}
         steps.append((World().value(lv["high"], variables=v), World().value(lv["low"], variables=v)))
-    c.eq(steps, [(["light.low"], ["light.high"]), (["light.high"], ["light.low"])] * 3,
-         "below 50 %: 100, 1, 100, 1, 100, 1; at 50 % or more: 1, 100, ...")
+    c.eq(steps, ([(["light.low"], ["light.high"]), (["light.high"], ["light.low"])] * 3)[:5],
+         "below 50 %: 100, 1, 100, 1, 100; at 50 % or more: 1, 100, 1, 100, 1")
     acts = [b["then"][0] for b in loop["sequence"][1:4]]
     c.eq([(a["action"], a["target"]["entity_id"], a.get("data")) for a in acts],
          [("light.turn_on", "{{ high }}", {"brightness_pct": 100}), ("light.turn_on", "{{ low }}", {"brightness_pct": 1}),

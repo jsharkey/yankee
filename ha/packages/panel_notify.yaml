@@ -51,10 +51,10 @@
 # panel_notify_sync then clears it (by tag) from every phone, so whoever answers first answers for all.
 # script.house_notify gives every message a tag (`house_<ms>`) when it has none, for that.
 #
-# The Andon (script.andon_flash, 12 s): colour lights go the colour at the brightness they already have
-# (or had last, if off); other lights swing between the extremes every 2 s, six steps, starting with the
-# one farther from where they are: 1 %, 100 %, 1 %, 100 %, 1 %, 100 % if at 50 % or more, else 100 %, 1 %,
-# ...; on/off-only lights the same with off and on. Then every light is put back exactly as it was, off
+# The Andon (script.andon_flash, 10 s): colour lights go the colour at the brightness they already have
+# (or had last, if off); other lights swing between the extremes every 2 s, five steps, starting with the
+# one farther from where they are: 1 %, 100 %, 1 %, 100 %, 1 % if at 50 % or more, else 100 %, 1 %, ...;
+# on/off-only lights the same with off and on. Then every light is put back exactly as it was, off
 # ones off again. A message with
 # `andon` flashes when it's queued and every ANDON_REPEAT_MIN (30) after, counted from when it was first
 # queued (a replacement by tag keeps that), until it goes; with several waiting, the first in the queue
@@ -68,11 +68,10 @@
 #     <empty line>
 #     <message>
 # or "" when the queue is empty. A panel hides the message while its house is asleep and shows it once
-# someone wakes the house. Its close button (X) dismisses, as OK does.
+# someone wakes the house.
 #
 # Tunables: QUEUE_MAX 20, RECENT_MAX 10 (removed messages remembered for panel_notify_sync), the 1-min tick,
-# ANDON_REPEAT_MIN 30, ANDON_PALETTE (red orange yellow green cyan blue purple pink white: Material
-# Design colours, as the panels use).
+# ANDON_REPEAT_MIN 30, ANDON_PALETTE (red orange yellow green cyan blue purple pink white).
 
 template:
   - triggers:
@@ -409,11 +408,11 @@ script:
                             if act != '' else 'OK' -%}
             "{{ title }}" on the {{ where }} panel: {{ item.message | truncate(80) }}
 
-  # Flash the Andon lights for 12 s in a colour, then put them back (see the header). Nothing to do in a
+  # Flash the Andon lights for 10 s in a colour, then put them back (see the header). Nothing to do in a
   # house without lights labelled "Andon". A flash already running isn't restarted.
   andon_flash:
     alias: "Andon: flash"
-    description: "Flash the lights labelled Andon for 12 s (colour ones in the colour, others blink), then put them back."
+    description: "Flash the lights labelled Andon for 10 s (colour ones in the colour, others blink), then put them back."
     mode: single
     max_exceeded: silent
     fields:
@@ -424,20 +423,19 @@ script:
           text:
     sequence:
       - variables:
-          # Material Design colours (A700 where there is one, else the nearest shade to a full-strength
-          # hue). Unknown names are blue, so a typo still flashes (and never fails half-way).
+          # Pure hues (hs), the clearest on a light. Unknown names are blue, so a typo still flashes (and
+          # never fails half-way).
           colour_data: >-
-            {%- set ANDON_PALETTE = {'red': [213, 0, 0], 'orange': [245, 124, 0], 'yellow': [255, 234, 0],
-                                     'green': [0, 200, 83], 'cyan': [24, 255, 255], 'blue': [48, 79, 254],
-                                     'purple': [170, 0, 255], 'pink': [240, 98, 146],
-                                     'white': [255, 255, 255]} -%}
+            {%- set ANDON_PALETTE = {'red': [0, 100], 'orange': [30, 100], 'yellow': [55, 100],
+                                     'green': [120, 100], 'cyan': [180, 100], 'blue': [240, 100],
+                                     'purple': [280, 100], 'pink': [320, 70], 'white': [0, 0]} -%}
             {%- set c = colour | default('blue', true) -%}
             {%- if c is list and c | count == 3 and c | select('is_number') | list | count == 3 -%}
               {%- set ns = namespace(v=[]) -%}
               {%- for x in c -%}{%- set ns.v = ns.v + [[[x | int(0), 0] | max, 255] | min] -%}{%- endfor -%}
               {{ {'rgb_color': ns.v} }}
             {%- else -%}
-              {{ {'rgb_color': ANDON_PALETTE.get(c | string | trim | lower, ANDON_PALETTE.blue)} }}
+              {{ {'hs_color': ANDON_PALETTE.get(c | string | trim | lower, ANDON_PALETTE.blue)} }}
             {%- endif -%}
           lights: >
             {% set ids = label_entities('Andon')
@@ -505,11 +503,11 @@ script:
               entity_id: "{{ rgb }}"
             data: "{{ colour_data }}"
             continue_on_error: true
-      # 6 steps of 2 s, each light from one extreme to the other: `up` lights
+      # 5 steps of 2 s, each light from one extreme to the other: `up` lights
       # 100 % on odd steps and 1 % on even ones, `down` lights the reverse,
       # on/off-only lights switched every step.
       - repeat:
-          count: 6
+          count: 5
           sequence:
             - variables:
                 high: "{{ dim.up if repeat.index is odd else dim.down }}"

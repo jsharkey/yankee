@@ -149,7 +149,7 @@ units or sign), or give the right one.
       "Allow the device to perform Home Assistant actions" on (already on for the zone buttons). Check, in
       Developer Tools → Actions, with the house awake:
       `script.house_notify` with `message: Test` and `title: Hello` (in the box's title bar), then OK on
-      one panel: every panel and phone clears. The close button (X) does the same as OK.
+      one panel: every panel and phone clears.
       With `data: {actions: [{action: T_YES, title: "Yes"}, {action: T_NO, title: "No"}]}`: Developer
       Tools → Events, listening to `mobile_app_notification_action`, shows `T_YES` with `panel: <zone>`
       when Yes is tapped on a panel. While a message shows the backlight stays at 100%; with the house
