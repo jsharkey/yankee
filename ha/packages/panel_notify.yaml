@@ -1,9 +1,9 @@
 # House notifications: one call for every way this house has of telling people something, shared by
-# every house (copied into each HA instance's packages). Whatever this house has, it uses; what it doesn't
-# have is skipped without errors:
+# every house (copied into each HA instance's packages). Pushover is always there; of the rest, whatever
+# this house has, it uses, and what it doesn't have is skipped without errors:
+#   - Pushover    notify.pushover
 #   - phones      every companion-app (mobile_app) device, as notify.mobile_app_<device name>, except
 #                 devices labelled "No notify" (e.g. a wall tablet, or one registered without push)
-#   - Pushover    the action named in input_text.house_notify_pushover (e.g. notify.pushover; empty: none)
 #   - CYD panels  the queue below (sensor.panel_notifications), shown one at a time by every CYD panel
 #                 (cdale/cyd/cyd.yaml); with no panels the queue is just never shown
 #   - Andon       lights with the label "Andon" (on the entity or its device), flashed in a colour
@@ -11,7 +11,7 @@
 #   - action: script.house_notify
 #     data:
 #       message: "The well pump has run for 20 min. Shut it off?"
-#       title: "Well"                     # phones and Pushover; the panels show the message only
+#       title: "Well"                     # optional; phones, Pushover, and the panels' title bar
 #       andon: red                        # optional: flash the Andon lights now and every 30 min while
 #                                         #   the message is still waiting (ANDON_PALETTE, or [r, g, b])
 #       data:                             # companion-app notification data, passed to the phones as is
@@ -32,12 +32,11 @@
 # app; Pushover can't recall, so it isn't sent there). script.panel_notify takes the same fields and goes
 # to the panels (and the Andon) only.
 #
-# Why the phones and Pushover are found this way: a template can't tell whether an action exists, and
-# continue_on_error doesn't cover a missing one. Phones are listed from the device registry; Pushover has
-# no entity or device to find, so the house names its action once (input_text.house_notify_pushover, set
-# in the UI, kept across restarts). Each phone and Pushover is sent to by script.house_notify_send, started
-# without waiting, so a target that fails (a phone registered without push, a mistyped action) logs one
-# error there and the others still go (label such a device "No notify" to skip it).
+# Why the phones are found this way: a template can't tell whether an action exists, and
+# continue_on_error doesn't cover a missing one, so they're listed from the device registry. Each phone
+# and Pushover is sent to by script.house_notify_send, started without waiting, so a target that fails
+# (a phone registered without push, Pushover down) logs one error there and the others still go (label
+# such a device "No notify" to skip it).
 #
 # The queue: sensor.panel_notifications (state = how many are waiting, attribute `queue`), in HA only.
 # High priority first, then oldest first; at most QUEUE_MAX (20): a push past that drops the oldest of the
@@ -52,10 +51,11 @@
 # panel_notify_sync then clears it (by tag) from every phone, so whoever answers first answers for all.
 # script.house_notify gives every message a tag (`house_<ms>`) when it has none, for that.
 #
-# The Andon (script.andon_flash, 10 s): colour lights go the colour at the brightness they already have
-# (or had last, if off); other lights blink every 2 s between their own state and a flash level (flash,
-# own, flash, own, flash): 100 % if off or below 50 %, 1 % if at 50 % or more; on/off-only lights switch
-# the other way. Then every light is put back exactly as it was, off ones off again. A message with
+# The Andon (script.andon_flash, 12 s): colour lights go the colour at the brightness they already have
+# (or had last, if off); other lights swing between the extremes every 2 s, six steps, starting with the
+# one farther from where they are: 1 %, 100 %, 1 %, 100 %, 1 %, 100 % if at 50 % or more, else 100 %, 1 %,
+# ...; on/off-only lights the same with off and on. Then every light is put back exactly as it was, off
+# ones off again. A message with
 # `andon` flashes when it's queued and every ANDON_REPEAT_MIN (30) after, counted from when it was first
 # queued (a replacement by tag keeps that), until it goes; with several waiting, the first in the queue
 # gives the colour.
@@ -63,21 +63,16 @@
 # What the panels read: attribute `panel`, the head of the queue as plain lines (not JSON: HA would parse
 # a JSON-looking attribute into a dict, and ESPHome receives str() of it):
 #     <id>
+#     <title>                         (may be empty)
 #     <action id>\t<button title>     (0-3 lines; URI and REPLY actions are dropped, a panel can't do them)
 #     <empty line>
 #     <message>
 # or "" when the queue is empty. A panel hides the message while its house is asleep and shows it once
-# someone wakes the house.
+# someone wakes the house. Its close button (X) dismisses, as OK does.
 #
 # Tunables: QUEUE_MAX 20, RECENT_MAX 10 (removed messages remembered for panel_notify_sync), the 1-min tick,
-# ANDON_REPEAT_MIN 30, ANDON_PALETTE (red orange yellow green cyan blue purple pink white).
-
-input_text:
-  house_notify_pushover:
-    name: "Pushover action for house notifications"
-    icon: mdi:message-arrow-right-outline
-    max: 100
-    # no initial: set in the UI (e.g. notify.pushover), kept across restarts; empty = no Pushover
+# ANDON_REPEAT_MIN 30, ANDON_PALETTE (red orange yellow green cyan blue purple pink white: Material
+# Design colours, as the panels use).
 
 template:
   - triggers:
@@ -161,7 +156,7 @@ template:
       panel: >-
         {%- if queue | count > 0 -%}
           {%- set h = queue[0] -%}
-          {%- set ns = namespace(s=h.id ~ '\n') -%}
+          {%- set ns = namespace(s=h.id ~ '\n' ~ (h.title | replace('\t', ' ') | replace('\n', ' ')) ~ '\n') -%}
           {%- for a in h.actions[:3] -%}{%- set ns.s = ns.s ~ a.action ~ '\t' ~ a.title ~ '\n' -%}{%- endfor -%}
           {{ ns.s ~ '\n' ~ h.message }}
         {%- endif -%}
@@ -179,7 +174,7 @@ script:
   # Every target this house has; see the header.
   house_notify:
     alias: "House notify"
-    description: "Tell the household: phones, Pushover, CYD panels and Andon lights, whichever this house has."
+    description: "Tell the household: Pushover, and the phones, CYD panels and Andon lights this house has."
     mode: queued
     max: 20
     fields:
@@ -218,9 +213,6 @@ script:
               {%- if name -%}{%- set ns.s = ns.s + [('mobile_app_' ~ name) | slugify] -%}{%- endif -%}
             {%- endfor -%}
             {{ ns.s | unique | map('regex_replace', '^', 'notify.') | list }}
-          pushover: >-
-            {%- set p = states('input_text.house_notify_pushover') | trim -%}
-            {{ p if p is match('notify\.[a-z0-9_]+$') else '' }}
       - action: script.panel_notify
         data:
           message: "{{ message }}"
@@ -242,14 +234,14 @@ script:
       # Pushover: text only (no buttons, no recall); priority 1 for high
       - if:
           - condition: template
-            value_template: "{{ pushover != '' and not recall }}"
+            value_template: "{{ not recall }}"
         then:
           - action: script.turn_on
             target:
               entity_id: script.house_notify_send
             data:
               variables:
-                notify_action: "{{ pushover }}"
+                notify_action: notify.pushover
                 notify_data: >-
                   {%- set m = dict(message=message, title=heading) if heading != '' else dict(message=message) -%}
                   {%- set push = payload.get('push', {}) if payload.get('push', {}) is mapping else {} -%}
@@ -287,7 +279,7 @@ script:
           text:
             multiline: true
       title:
-        description: "Kept for parity with phones; the panels don't show it."
+        description: "Shown in the panels' title bar."
         selector:
           text:
       andon:
@@ -417,11 +409,11 @@ script:
                             if act != '' else 'OK' -%}
             "{{ title }}" on the {{ where }} panel: {{ item.message | truncate(80) }}
 
-  # Flash the Andon lights for 10 s in a colour, then put them back (see the header). Nothing to do in a
+  # Flash the Andon lights for 12 s in a colour, then put them back (see the header). Nothing to do in a
   # house without lights labelled "Andon". A flash already running isn't restarted.
   andon_flash:
     alias: "Andon: flash"
-    description: "Flash the lights labelled Andon for 10 s (colour ones in the colour, others blink), then put them back."
+    description: "Flash the lights labelled Andon for 12 s (colour ones in the colour, others blink), then put them back."
     mode: single
     max_exceeded: silent
     fields:
@@ -432,18 +424,20 @@ script:
           text:
     sequence:
       - variables:
-          # unknown names are blue, so a typo still flashes (and never fails half-way)
+          # Material Design colours (A700 where there is one, else the nearest shade to a full-strength
+          # hue). Unknown names are blue, so a typo still flashes (and never fails half-way).
           colour_data: >-
-            {%- set ANDON_PALETTE = {'red': [0, 100], 'orange': [30, 100], 'yellow': [55, 100],
-                                     'green': [120, 100], 'cyan': [180, 100], 'blue': [240, 100],
-                                     'purple': [280, 100], 'pink': [320, 70], 'white': [0, 0]} -%}
+            {%- set ANDON_PALETTE = {'red': [213, 0, 0], 'orange': [245, 124, 0], 'yellow': [255, 234, 0],
+                                     'green': [0, 200, 83], 'cyan': [24, 255, 255], 'blue': [48, 79, 254],
+                                     'purple': [170, 0, 255], 'pink': [240, 98, 146],
+                                     'white': [255, 255, 255]} -%}
             {%- set c = colour | default('blue', true) -%}
             {%- if c is list and c | count == 3 and c | select('is_number') | list | count == 3 -%}
               {%- set ns = namespace(v=[]) -%}
               {%- for x in c -%}{%- set ns.v = ns.v + [[[x | int(0), 0] | max, 255] | min] -%}{%- endfor -%}
               {{ {'rgb_color': ns.v} }}
             {%- else -%}
-              {{ {'hs_color': ANDON_PALETTE.get(c | string | trim | lower, ANDON_PALETTE.blue)} }}
+              {{ {'rgb_color': ANDON_PALETTE.get(c | string | trim | lower, ANDON_PALETTE.blue)} }}
             {%- endif -%}
           lights: >
             {% set ids = label_entities('Andon')
@@ -458,8 +452,8 @@ script:
               {% set ns.ids = ns.ids + [id] %}
             {% endfor %}
             {{ ns.ids }}
-          # Lights without colour, by what their flash is: up to 100 %, down to
-          # 1 %, or (on/off only) switched the other way.
+          # Lights without colour, by where their flash starts: 100 % (off or
+          # below 50 %), 1 % (at 50 % or more), or (on/off only) switched.
           dim: >
             {% set ns = namespace(up=[], down=[], toggle=[]) %}
             {% for id in lights | reject('in', rgb) %}
@@ -499,12 +493,6 @@ script:
               {% set ns.d = dict(ns.d, **{id: s.a}) %}
             {% endfor %}
             {{ ns.d }}
-          dim_saved: >
-            {% set ns = namespace(d={}) %}
-            {% for id, s in saved.items() if id not in rgb %}
-              {% set ns.d = dict(ns.d, **{id: s}) %}
-            {% endfor %}
-            {{ ns.d }}
       - condition: template
         value_template: "{{ lights | count > 0 }}"
       # No brightness given, so each light keeps its own.
@@ -517,51 +505,43 @@ script:
               entity_id: "{{ rgb }}"
             data: "{{ colour_data }}"
             continue_on_error: true
-      # 5 steps of 2 s: flash, own state, flash, own state, flash.
+      # 6 steps of 2 s, each light from one extreme to the other: `up` lights
+      # 100 % on odd steps and 1 % on even ones, `down` lights the reverse,
+      # on/off-only lights switched every step.
       - repeat:
-          count: 5
+          count: 6
           sequence:
+            - variables:
+                high: "{{ dim.up if repeat.index is odd else dim.down }}"
+                low: "{{ dim.down if repeat.index is odd else dim.up }}"
             - if:
                 - condition: template
-                  value_template: "{{ repeat.index is odd }}"
+                  value_template: "{{ high | count > 0 }}"
               then:
-                - if:
-                    - condition: template
-                      value_template: "{{ dim.up | count > 0 }}"
-                  then:
-                    - action: light.turn_on
-                      target:
-                        entity_id: "{{ dim.up }}"
-                      data:
-                        brightness_pct: 100
-                      continue_on_error: true
-                - if:
-                    - condition: template
-                      value_template: "{{ dim.down | count > 0 }}"
-                  then:
-                    - action: light.turn_on
-                      target:
-                        entity_id: "{{ dim.down }}"
-                      data:
-                        brightness_pct: 1
-                      continue_on_error: true
-                - if:
-                    - condition: template
-                      value_template: "{{ dim.toggle | count > 0 }}"
-                  then:
-                    - action: light.toggle
-                      target:
-                        entity_id: "{{ dim.toggle }}"
-                      continue_on_error: true
-              else:
-                - if:
-                    - condition: template
-                      value_template: "{{ dim_saved | count > 0 }}"
-                  then:
-                    - action: scene.apply
-                      data:
-                        entities: "{{ dim_saved }}"
-                      continue_on_error: true
+                - action: light.turn_on
+                  target:
+                    entity_id: "{{ high }}"
+                  data:
+                    brightness_pct: 100
+                  continue_on_error: true
+            - if:
+                - condition: template
+                  value_template: "{{ low | count > 0 }}"
+              then:
+                - action: light.turn_on
+                  target:
+                    entity_id: "{{ low }}"
+                  data:
+                    brightness_pct: 1
+                  continue_on_error: true
+            - if:
+                - condition: template
+                  value_template: "{{ dim.toggle | count > 0 }}"
+              then:
+                - action: light.toggle
+                  target:
+                    entity_id: "{{ dim.toggle }}"
+                  continue_on_error: true
             - delay: 2
       - action: scene.apply
         data:

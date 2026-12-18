@@ -56,13 +56,16 @@ def test_panel_notify():
     push(w, "Well on 20 min. Off?", "well", actions=[("OFF", "Shut off"), ("LEAVE", "Leave it")])
     h = queue(w)[0]
     c.true(h["id"].startswith("n") and h["seq"] > 0, "id and seq assigned")
-    c.eq(w.a[(S, "panel")], h["id"] + "\nOFF\tShut off\nLEAVE\tLeave it\n\nWell on 20 min. Off?", "panel line format")
+    c.eq(w.a[(S, "panel")], h["id"] + "\n\nOFF\tShut off\nLEAVE\tLeave it\n\nWell on 20 min. Off?",
+         "panel line format (an empty title line)")
     c.true(isinstance(w.a[(S, "panel")], str), "panel stays a string (not parsed as a literal)")
 
     push(w, "Grid back", "grid")
-    push(w, "Battery low", "batt", rank=0)
+    w.now += dt.timedelta(milliseconds=5)
+    fire(w, "push", {"item": dict(item("Battery low", "batt", rank=0), title="Power\tbank\nlow")})
     c.eq([i["tag"] for i in queue(w)], ["batt", "well", "grid"], "high priority first, then oldest")
-    c.eq(w.a[(S, "panel")].split("\n")[1:], ["", "Battery low"], "no actions: just the id, an empty line, the message")
+    c.eq(w.a[(S, "panel")].split("\n")[1:], ["Power bank low", "", "Battery low"],
+         "no actions: the id, the title (tabs and newlines flattened), an empty line, the message")
 
     # same tag: replaced in place with a new id
     old = [i for i in queue(w) if i["tag"] == "well"][0]
@@ -157,20 +160,36 @@ def test_panel_notify():
     c.true(w.value(hn["sequence"][0]["variables"]["payload"], variables=v)["tag"].startswith("house_"), "house_notify adds a tag")
     v = {"message": "m", "title": "", "data": {"tag": "mine"}}
     c.eq(w.value(hn["sequence"][0]["variables"]["payload"], variables=v), {"tag": "mine"}, "keeps a given tag")
-    hv = hn["sequence"][0]["variables"]
-    for val, want in (("notify.pushover", "notify.pushover"), (" notify.pushover_home ", "notify.pushover_home"),
-                      ("", ""), ("unknown", ""), ("pushover", ""), ("notify.bad name", "")):
-        c.eq(World({"input_text.house_notify_pushover": val}).value(hv["pushover"]), want, f"pushover from {val!r}")
+    po = [t for t in hn["sequence"] if "if" in t][0]
+    c.eq(po["then"][0]["data"]["variables"]["notify_action"], "notify.pushover", "Pushover: always notify.pushover")
+    c.eq(po["if"][0]["value_template"], "{{ not recall }}", "Pushover: everything but a recall")
+    c.true("input_text" not in pkg.doc, "no Pushover helper to set")
     c.true(all(t.get("action") != "notify.house_phones" for t in hn["sequence"]), "no fixed phones group")
 
     # the Andon: its colour data, and the 30-min repeat counted from when the message was first queued
     af = pkg.script("andon_flash")
     cd = af["sequence"][0]["variables"]["colour_data"]
-    for col, want in (("blue", {"hs_color": [240, 100]}), ("RED", {"hs_color": [0, 100]}), ("nope", {"hs_color": [240, 100]}),
-                      (None, {"hs_color": [240, 100]}), ([300, -4, 12], {"rgb_color": [255, 0, 12]}),
-                      ([1, 2], {"hs_color": [240, 100]})):
+    BLUE = {"rgb_color": [48, 79, 254]}  # Material indigo A700
+    for col, want in (("blue", BLUE), ("RED", {"rgb_color": [213, 0, 0]}), ("white", {"rgb_color": [255, 255, 255]}),
+                      ("nope", BLUE), (None, BLUE), ([300, -4, 12], {"rgb_color": [255, 0, 12]}), ([1, 2], BLUE)):
         c.eq(World().value(cd, variables={"colour": col}), want, f"andon colour {col!r}")
     c.eq(af["mode"], "single", "a flash in progress isn't restarted")
+    # the dimmers swing between the extremes, six steps, starting with the one farther away
+    loop = [t for t in af["sequence"] if "repeat" in t][0]["repeat"]
+    c.eq(loop["count"], 6, "six 2-s steps")
+    lv = loop["sequence"][0]["variables"]
+    dim = {"up": ["light.low"], "down": ["light.high"], "toggle": ["light.plain"]}
+    steps = []
+    for i in range(1, 7):
+        v = {"dim": dim, "repeat": {"index": i}}
+        steps.append((World().value(lv["high"], variables=v), World().value(lv["low"], variables=v)))
+    c.eq(steps, [(["light.low"], ["light.high"]), (["light.high"], ["light.low"])] * 3,
+         "below 50 %: 100, 1, 100, 1, 100, 1; at 50 % or more: 1, 100, ...")
+    acts = [b["then"][0] for b in loop["sequence"][1:4]]
+    c.eq([(a["action"], a["target"]["entity_id"], a.get("data")) for a in acts],
+         [("light.turn_on", "{{ high }}", {"brightness_pct": 100}), ("light.turn_on", "{{ low }}", {"brightness_pct": 1}),
+          ("light.toggle", "{{ dim.toggle }}", None)], "high to 100 %, low to 1 %, on/off ones switched every step")
+    c.eq(af["sequence"][-1]["action"], "scene.apply", "then put back")
     rep = pkg.automation("panel_notify_andon")
     t0 = dt.datetime(2026, 12, 15, 12, 0, 20, tzinfo=dt.timezone.utc)
     q = [dict(item("plain", "p"), id="n1", seq=t0.timestamp() - 3600),
