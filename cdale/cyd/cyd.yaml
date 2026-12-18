@@ -483,7 +483,7 @@ lvgl:
                   id: text_asleep
                   text: "House in Away Mode\nTouch & Hold to Wake"
                   text_font: font_small
-                  text_color: grey
+                  text_color: 0x9E9E9E  # Material Grey 500
                   text_align: CENTER
             on_long_press:
               - homeassistant.action:
@@ -504,7 +504,7 @@ lvgl:
             id: text_offline
             text: "Smart home system offline\nCheck network rack in battery room"
             text_font: font_small
-            text_color: grey
+            text_color: 0x9E9E9E  # Material Grey 500
             text_align: CENTER
     - id: page_awake
       bg_color: black
@@ -575,7 +575,7 @@ lvgl:
                         id: text_left_current
                         text: ""
                         text_font: font_small
-                        text_color: grey
+                        text_color: 0x9E9E9E  # Material Grey 500
                         text_align: CENTER
               - button:
                   id: button_left_warmer
@@ -698,7 +698,7 @@ lvgl:
                         id: text_right_current
                         text: ""
                         text_font: font_small
-                        text_color: grey
+                        text_color: 0x9E9E9E  # Material Grey 500
                         text_align: CENTER
               - button:
                   id: button_right_warmer
