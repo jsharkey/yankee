@@ -1,12 +1,21 @@
 # House notifications: one call for every way this house has of telling people something, shared by
-# every house (copied into each HA instance's packages). Pushover is always there; of the rest, whatever
-# this house has, it uses, and what it doesn't have is skipped without errors:
-#   - Pushover    notify.pushover
+# every house (copied into each HA instance's packages). Whatever this house has, it uses, and what it
+# doesn't have is skipped without errors:
+#   - Pushover    notify.pushover, only while input_boolean.house_notify_pushover ("Pushover configured",
+#                 defined here) is on: turn it on in a house that has the Pushover integration set up
+#                 (it starts off, and keeps its state across restarts)
 #   - phones      every companion-app (mobile_app) device, as notify.mobile_app_<device name>, except
 #                 devices labelled "No notify" (e.g. a wall tablet, or one registered without push)
 #   - CYD panels  the queue below (sensor.panel_notifications), shown one at a time by every CYD panel
 #                 (cdale/cyd/cyd.yaml); with no panels the queue is just never shown
 #   - Andon       lights with the label "Andon" (on the entity or its device), flashed in a colour
+#
+# Who gets what (script.house_notify):
+#   - phones and Pushover: always.
+#   - the CYD panels and the Andon: only for a message that asks for an Andon colour, and only while the
+#     house is awake (input_boolean.house_awake not off; a house without that helper counts as awake).
+#     A message without `andon`, or one sent while the house is asleep, never reaches the panels.
+#   - a recall (clear_notification) goes to the phones and the panels, whatever the house is doing.
 #
 #   - action: script.house_notify
 #     data:
@@ -30,7 +39,7 @@
 #
 # `message: clear_notification` with data.tag recalls it from the panels and the phones (as the companion
 # app; Pushover can't recall, so it isn't sent there). script.panel_notify takes the same fields and goes
-# to the panels (and the Andon) only.
+# to the panels (and the Andon) only, with or without an Andon colour and whether or not anyone is awake.
 #
 # Why the phones are found this way: a template can't tell whether an action exists, and
 # continue_on_error doesn't cover a missing one, so they're listed from the device registry. Each phone
@@ -58,7 +67,8 @@
 # ones off again. A message with
 # `andon` flashes when it's queued and every ANDON_REPEAT_MIN (30) after, counted from when it was first
 # queued (a replacement by tag keeps that), until it goes; with several waiting, the first in the queue
-# gives the colour.
+# gives the colour. The repeats skip while the house is asleep (the message stays queued, and the
+# repeats pick up again once it's awake).
 #
 # What the panels read: attribute `panel`, the head of the queue as plain lines (not JSON: HA would parse
 # a JSON-looking attribute into a dict, and ESPHome receives str() of it):
@@ -72,6 +82,12 @@
 #
 # Tunables: QUEUE_MAX 20, RECENT_MAX 10 (removed messages remembered for panel_notify_sync), the 1-min tick,
 # ANDON_REPEAT_MIN 30, ANDON_PALETTE (red orange yellow green cyan blue purple pink white).
+
+input_boolean:
+  # On in a house with the Pushover integration (notify.pushover); off, Pushover is skipped.
+  house_notify_pushover:
+    name: "Pushover configured"
+    icon: mdi:cellphone-message
 
 template:
   - triggers:
@@ -173,7 +189,7 @@ script:
   # Every target this house has; see the header.
   house_notify:
     alias: "House notify"
-    description: "Tell the household: Pushover, and the phones, CYD panels and Andon lights this house has."
+    description: "Tell the household: the phones and Pushover, plus (with an Andon colour, while the house is awake) the CYD panels and Andon lights."
     mode: queued
     max: 20
     fields:
@@ -187,7 +203,7 @@ script:
         selector:
           text:
       andon:
-        description: "Flash the Andon lights in this colour, now and every 30 min while it waits."
+        description: "Flash the Andon lights in this colour, now and every 30 min while it waits. Without it the message skips the panels and the Andon."
         example: blue
         selector:
           text:
@@ -203,6 +219,13 @@ script:
             {{ dict(d, tag=tag if tag != '' else 'house_' ~ ((now().timestamp() * 1000) | int)) }}
           heading: "{{ (title | default('', true)) | string }}"
           recall: "{{ message == 'clear_notification' }}"
+          colour: >-
+            {%- set a = andon | default('', true) -%}
+            {{ a if a is list else a | string | trim | lower }}
+          # the panels and the Andon: a recall always; otherwise an Andon colour, with the house awake
+          to_panels: >-
+            {{ recall or (colour not in ['', [], none] and not is_state('input_boolean.house_awake', 'off')) }}
+          to_pushover: "{{ not recall and is_state('input_boolean.house_notify_pushover', 'on') }}"
           phones: &phones >-
             {%- set ns = namespace(s=[]) -%}
             {%- set skip = label_devices('No notify') -%}
@@ -212,12 +235,16 @@ script:
               {%- if name -%}{%- set ns.s = ns.s + [('mobile_app_' ~ name) | slugify] -%}{%- endif -%}
             {%- endfor -%}
             {{ ns.s | unique | map('regex_replace', '^', 'notify.') | list }}
-      - action: script.panel_notify
-        data:
-          message: "{{ message }}"
-          title: "{{ heading }}"
-          andon: "{{ andon | default('', true) }}"
-          data: "{{ payload }}"
+      - if:
+          - condition: template
+            value_template: "{{ to_panels }}"
+        then:
+          - action: script.panel_notify
+            data:
+              message: "{{ message }}"
+              title: "{{ heading }}"
+              andon: "{{ colour }}"
+              data: "{{ payload }}"
       - repeat:
           for_each: "{{ phones }}"
           sequence:
@@ -230,10 +257,10 @@ script:
                   notify_data: >-
                     {{ dict(message=message, title=heading, data=payload) if heading != ''
                        else dict(message=message, data=payload) }}
-      # Pushover: text only (no buttons, no recall); priority 1 for high
+      # Pushover, when this house has it: text only (no buttons, no recall); priority 1 for high
       - if:
           - condition: template
-            value_template: "{{ not recall }}"
+            value_template: "{{ to_pushover }}"
         then:
           - action: script.turn_on
             target:
@@ -600,7 +627,7 @@ automation:
                       tag: "{{ tag }}"
 
   # The Andon repeat: every ANDON_REPEAT_MIN while a message that asked for it is still queued (the first
-  # flash is when it's queued, by script.panel_notify).
+  # flash is when it's queued, by script.panel_notify), and not while the house is asleep.
   - id: panel_notify_andon
     alias: "Panel notify: repeat the Andon"
     mode: single
@@ -624,6 +651,8 @@ automation:
     conditions:
       - condition: template
         value_template: "{{ colour not in ['', []] }}"
+      - condition: template
+        value_template: "{{ not is_state('input_boolean.house_awake', 'off') }}"
     actions:
       - action: script.andon_flash
         data:

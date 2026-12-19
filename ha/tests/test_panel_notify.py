@@ -160,10 +160,34 @@ def test_panel_notify():
     c.true(w.value(hn["sequence"][0]["variables"]["payload"], variables=v)["tag"].startswith("house_"), "house_notify adds a tag")
     v = {"message": "m", "title": "", "data": {"tag": "mine"}}
     c.eq(w.value(hn["sequence"][0]["variables"]["payload"], variables=v), {"tag": "mine"}, "keeps a given tag")
-    po = [t for t in hn["sequence"] if "if" in t][0]
-    c.eq(po["then"][0]["data"]["variables"]["notify_action"], "notify.pushover", "Pushover: always notify.pushover")
-    c.eq(po["if"][0]["value_template"], "{{ not recall }}", "Pushover: everything but a recall")
-    c.true("input_text" not in pkg.doc, "no Pushover helper to set")
+    ifs = [t for t in hn["sequence"] if "if" in t]
+    c.eq([t["if"][0]["value_template"] for t in ifs], ["{{ to_panels }}", "{{ to_pushover }}"], "panels, then Pushover, gated")
+    c.eq(ifs[0]["then"][0]["action"], "script.panel_notify", "the panels (and the Andon) through panel_notify")
+    c.eq(ifs[1]["then"][0]["data"]["variables"]["notify_action"], "notify.pushover", "Pushover: notify.pushover")
+    c.true("house_notify_pushover" in pkg.doc.get("input_boolean", {}), "the Pushover helper is defined here")
+    c.true("initial" not in pkg.doc["input_boolean"]["house_notify_pushover"], "and restored, not reset at start")
+    hv = hn["sequence"][0]["variables"]
+
+    def gates(message="m", andon=None, awake="on", pushover="on"):
+        w = World()
+        for e, st in (("input_boolean.house_awake", awake), ("input_boolean.house_notify_pushover", pushover)):
+            if st is not None:
+                w.s[e] = st
+        v = {"message": message, "title": None, "data": {}, "andon": andon}
+        for k in ("recall", "colour", "to_panels", "to_pushover"):
+            v[k] = w.value(hv[k], variables=v)
+        return v["to_panels"], v["to_pushover"]
+
+    c.eq(gates(andon="blue"), (True, True), "awake, with an Andon: panels and Pushover")
+    c.eq(gates(andon=" Blue "), (True, True), "the colour is normalised as panel_notify does")
+    c.eq(gates(andon=[255, 0, 0]), (True, True), "an rgb Andon counts")
+    c.eq(gates(), (False, True), "no Andon asked: phones and Pushover only")
+    c.eq(gates(andon=""), (False, True), "an empty Andon is no Andon")
+    c.eq(gates(andon="blue", awake="off"), (False, True), "asleep: no panels or Andon, Pushover still")
+    c.eq(gates(andon="blue", awake=None), (True, True), "a house without house_awake counts as awake")
+    c.eq(gates(andon="blue", pushover="off"), (True, False), "Pushover not configured: skipped")
+    c.eq(gates(andon="blue", pushover=None), (True, False), "no Pushover helper state: skipped")
+    c.eq(gates("clear_notification", awake="off"), (True, False), "a recall: the panels always, never Pushover")
     c.true(all(t.get("action") != "notify.house_phones" for t in hn["sequence"]), "no fixed phones group")
 
     # the Andon: its colour data, and the 30-min repeat counted from when the message was first queued
@@ -203,6 +227,8 @@ def test_panel_notify():
             hits.append((minute, col))
     c.eq(hits, [(31, "blue"), (41, "red"), (61, "blue"), (71, "red"), (91, "blue")],
          "every 30 min per message (on the first tick after), first in queue wins")
+    c.eq([x["value_template"] for x in rep["conditions"]][-1], "{{ not is_state('input_boolean.house_awake', 'off') }}",
+         "no repeats while the house is asleep")
 
     rs = pkg.script("panel_notify_respond")
     q = [{"id": "n5", "tag": "t", "title": "", "message": "m", "actions": [{"action": "A", "title": "Yes"}]}]

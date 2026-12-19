@@ -1,13 +1,21 @@
 # Wet laundry left in the washer (binary_sensor.washer_wet_clothes)
 #
-# Power plugs:
-#   washer  sensor.tze284_81yrt3lo_ts0601_laundry_power_2
+# Power plugs, by well-known entity IDs (in watts), so this file is the same in every house:
+#   washer  sensor.washer_power
 #           350-600 W peaks while running. When the final spin ends it drops to
 #           ~8 W for ~2 min (done, door unlocked), then to 0 W as it switches
 #           itself off. Mid-cycle it dips below 10 W too, but never for more
 #           than ~45 s.
-#   dryer   sensor.tze284_81yrt3lo_ts0601_laundry_power
+#   dryer   sensor.dryer_power
 #           ~230 W tumbling, ~3000 W heating, ~3.5 W standby.
+#
+# To use them, rename each plug's power entity in HA (Settings > Entities > the entity > settings: Entity
+# ID), e.g. sensor.tze284_81yrt3lo_ts0601_laundry_power_2 -> sensor.washer_power and
+# sensor.tze284_81yrt3lo_ts0601_laundry_power -> sensor.dryer_power. Renaming an entity ID in the UI keeps
+# its history and long-term statistics (the recorder moves them to the new ID). If the plug is Zigbee2MQTT,
+# rename the entity in HA, not the device in Z2M (that can re-create the entities under new IDs). A plug
+# that can't be renamed (e.g. one in YAML without a unique_id) can be wrapped in a template sensor with
+# that name instead, starting its history fresh.
 #
 # A washer load starts when power goes above 15 W and is done once it stays
 # below 10 W for 1 min. The done time recorded is the start of that minute,
@@ -28,9 +36,9 @@
 # it is never wet.
 #
 # Notification (panel_notify.yaml, which must be installed too): once the clothes have been wet for 1 h
-# after the load finished, one script.house_notify (tag laundry_wet): the phones, Pushover and the CYD
-# panels, with the Andon lights flashing blue (then every 30 min while it waits) and a "Washer emptied"
-# button that presses input_button.laundry_clear_wet. It isn't repeated. When the clothes stop being wet
+# after the load finished, one script.house_notify (tag laundry_wet): the phones and Pushover (where
+# configured), and, while the house is awake, the CYD panels with the Andon lights flashing blue (then
+# every 30 min while it waits); a "Washer emptied" button that presses input_button.laundry_clear_wet. It isn't repeated. When the clothes stop being wet
 # for any reason (the dryer starts, the button, the notification's button), the notification is
 # recalled from the phones and panels. Press input_button.laundry_clear_wet yourself when the clothes
 # were hung up instead of dried.
@@ -81,7 +89,7 @@ automation:
     mode: queued
     triggers:
       - trigger: numeric_state
-        entity_id: sensor.tze284_81yrt3lo_ts0601_laundry_power_2
+        entity_id: sensor.washer_power
         above: 15
     conditions:
       - condition: state
@@ -102,7 +110,7 @@ automation:
     mode: queued
     triggers:
       - trigger: numeric_state
-        entity_id: sensor.tze284_81yrt3lo_ts0601_laundry_power_2
+        entity_id: sensor.washer_power
         below: 10
         for: "00:01:00"
         id: idle
@@ -115,7 +123,7 @@ automation:
         entity_id: input_boolean.washer_running
         state: "on"
       - condition: numeric_state
-        entity_id: sensor.tze284_81yrt3lo_ts0601_laundry_power_2
+        entity_id: sensor.washer_power
         below: 10
     actions:
       - variables:
@@ -137,7 +145,7 @@ automation:
     mode: queued
     triggers:
       - trigger: numeric_state
-        entity_id: sensor.tze284_81yrt3lo_ts0601_laundry_power
+        entity_id: sensor.dryer_power
         above: 50
         for: "00:03:00"
     # Already running: the plug dropped out and came back mid-run.
@@ -160,7 +168,7 @@ automation:
     mode: queued
     triggers:
       - trigger: numeric_state
-        entity_id: sensor.tze284_81yrt3lo_ts0601_laundry_power
+        entity_id: sensor.dryer_power
         below: 10
         for: "00:01:00"
       - trigger: homeassistant
@@ -170,7 +178,7 @@ automation:
         entity_id: input_boolean.dryer_running
         state: "on"
       - condition: numeric_state
-        entity_id: sensor.tze284_81yrt3lo_ts0601_laundry_power
+        entity_id: sensor.dryer_power
         below: 10
     actions:
       - action: input_boolean.turn_off

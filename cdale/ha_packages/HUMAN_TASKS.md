@@ -75,9 +75,11 @@ units or sign), or give the right one.
 - [ ] `sensor.emporia_monitor_boiler_power` and `sensor.emporia_monitor_well_power` (`alerts.yaml`): the
       unit (W or kW), and that the boiler reads about 135 W firing and near 0 W idle.
 - [ ] `notify.cdale_decisions`, `notify.pushover`, `sensor.home_assistant_version` (above).
-- [ ] **House notifications** (`ha/packages/panel_notify.yaml`): they go to `notify.pushover` (as
-      above) and the phones, which are found by themselves (every companion-app device; label a device
-      "No notify" to leave it out, e.g. one without push).
+- [ ] **House notifications** (`ha/packages/panel_notify.yaml`): they go to the phones, which are
+      found by themselves (every companion-app device; label a device "No notify" to leave it out, e.g.
+      one without push), and to `notify.pushover` (as above) once **Pushover configured**
+      (`input_boolean.house_notify_pushover`, new, starts off) is turned on. The CYD panels and the Andon
+      only get messages that ask for an Andon colour, and only while `input_boolean.house_awake` is on.
 - [ ] **XYE (bedroom heads), `hvac_watchdog.yaml`:** `sensor.upstairs_bedrooms_heat_pump_xye_mode`,
       `binary_sensor.upstairs_bedrooms_heat_pump_xye_online` and the `downstairs_bedrooms` pair (from the
       XYE node's device names plus "Mode" / "Online"). Once, check that a bedroom head set to HEAT over
@@ -148,7 +150,8 @@ units or sign), or give the right one.
       the CYD panels. The panels need
       "Allow the device to perform Home Assistant actions" on (already on for the zone buttons). Check, in
       Developer Tools → Actions, with the house awake:
-      `script.house_notify` with `message: Test` and `title: Hello` (in the box's title bar), then OK on
+      `script.house_notify` with `message: Test`, `title: Hello` (in the box's title bar) and
+      `andon: blue` (without an Andon colour a message skips the panels), then OK on
       one panel: every panel and phone clears.
       With `data: {actions: [{action: T_YES, title: "Yes"}, {action: T_NO, title: "No"}]}`: Developer
       Tools → Events, listening to `mobile_app_notification_action`, shows `T_YES` with `panel: <zone>`
