@@ -1,4 +1,4 @@
-"""Read the cdale decision log (JSON Lines from cdale/ha_packages/cdale_log.yaml) into pandas and print
+"""Read the cdale decision log (JSON Lines from cdale/ha/packages/cdale_log.yaml) into pandas and print
 a season summary: a timeline, counts per rule, time in each mode, heat/cool switches per day, and
 water-heater kWh in the 4-9 PM window.
 

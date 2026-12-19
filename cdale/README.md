@@ -8,13 +8,13 @@ battery and solar), and either **occupied** or **vacant** (`input_boolean.house_
 **Home Assistant decides; the nodes execute; each node has a simple fallback if HA disappears.** Every
 decision is written to an append-only log, so a season can be replayed and the thresholds tuned.
 
-The owner's deployment checklist is [`ha_packages/HUMAN_TASKS.md`](ha_packages/HUMAN_TASKS.md).
+The owner's deployment checklist is [`HUMAN_TASKS.md`](HUMAN_TASKS.md).
 
-Shared with the other houses, from [`../ha/packages/`](../ha/packages/): `panel_notify.yaml` (`script.house_notify`:
-Pushover, and the phones, the CYD panels' message queue and the Andon lights, whichever a house has; any
-panel or phone answers for everyone).
+Shared with the other houses, from [`../common/ha/packages/`](../common/ha/packages/): `panel_notify.yaml` (`script.house_notify`:
+the phones and Pushover, where configured; the CYD panels' message queue and the Andon lights for a message
+that asks for an Andon colour, while the house is awake; any panel or phone answers for everyone).
 
-## Packages (`ha_packages/`)
+## Packages (`ha/packages/`)
 
 | file | what it does |
 |---|---|
@@ -36,7 +36,7 @@ its reasons in attributes (`rule`, `why`). **A dumb automation applies it**, onl
 state differs from the actual one, and calls `script.cdale_log`. IR is sent on change only, never on
 a timer (each frame makes the unit beep). The decision templates are tested with plain jinja2:
 
-    python3 -I cdale/ha_packages/tests/run_all.py
+    python3 -I cdale/ha/packages/tests/run_all.py
 
 **After a restart nothing is remembered.** On every HA start (`cdale_startup`) each area's mode is picked
 afresh, the off-grid ladders start at rung 0 and the water-heater credit at 0. The pass then waits for
@@ -214,7 +214,7 @@ comes back to the last state; with nothing valid saved it boots off. It doesn't 
 and reboots after 3 h without wifi.
 
 **The watchdog:** every zone has a read-only view of the unit's real mode: a UART node for four zones,
-and the XYE bus node (`midea/midea-xye.yaml`) for the two bedroom heads, counted only while its
+and the XYE bus node (`esphome/midea/midea-xye.yaml`) for the two bedroom heads, counted only while its
 `Online` flag is on. If a zone's real mode and IR mode disagree for 5 min, HA sends a Pushover alert
 naming the source and logs it. It never writes to a UART entity.
 

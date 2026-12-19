@@ -1,0 +1,70 @@
+# Read-only stats from two Midea units on one XYE (RS-485) bus.
+#
+# Polls each unit with the C0/C4 query commands only (no control commands)
+# and publishes temperatures, mode, fan, compressor/defrost state, fault flags
+# and the raw reply frames. See common/esphome/components/yankee_midea_xye.
+#
+# Wiring: D1 mini -> auto-direction RS-485 board (no DE/RE pin needed)
+#   D1 (GPIO5) -> board TXD/DI
+#   D2 (GPIO4) <- board RXD/RO
+#   board A/B  -> unit XYE X/Y (E = ground/shield)
+# Using software serial on D1/D2 keeps the boot ROM's output on the hardware
+# UART off the bus, and leaves USB serial free for logs.
+#
+# Each unit shows up in Home Assistant as its own device, named like its IR
+# controller ("Upstairs Bedrooms Heat Pump (IR)" -> "... (XYE)") and placed in
+# the same area. "via" marks each unit as its own device reached through
+# this ESP.
+#
+# Give each unit its own address on the bus and set it below.
+
+substitutions:
+  up_beds_address: "0x00"
+  down_beds_address: "0x01"
+
+esphome:
+  name: midea-xye
+  friendly_name: Midea XYE Bridge
+  areas:
+    - id: area_up_beds
+      name: Upstairs Bedrooms
+    - id: area_down_beds
+      name: Downstairs Bedrooms
+  devices:
+    - id: up_beds
+      name: Upstairs Bedrooms Heat Pump (XYE)
+      area_id: area_up_beds
+      relation: via
+    - id: down_beds
+      name: Downstairs Bedrooms Heat Pump (XYE)
+      area_id: area_down_beds
+      relation: via
+
+esp8266:
+  board: d1_mini
+
+packages:
+  common: !include ../common.yaml
+
+logger:
+
+external_components:
+  - source:
+      type: local
+      path: ../../../common/esphome/components
+    components: [yankee_midea_xye]
+
+uart:
+  id: xye_bus
+  tx_pin: GPIO5
+  rx_pin: GPIO4
+  baud_rate: 4800
+
+yankee_midea_xye:
+  uart_id: xye_bus
+  update_interval: 60s
+  units:
+    - address: ${up_beds_address}
+      device_id: up_beds
+    - address: ${down_beds_address}
+      device_id: down_beds

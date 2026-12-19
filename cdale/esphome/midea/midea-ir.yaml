@@ -1,0 +1,207 @@
+# Base for Midea units driven over IR. A zone file (midea-ir-<zone>.yaml)
+# sets `zone`, dashed like the file name, `zone_friendly`, and the vane flags
+# if the unit has vanes, and `fallback_mode`, then includes this.
+#
+# HA-lost fallback: at boot, and when the node has had no Home Assistant
+# connection for `fallback_delay`, it acts on the last grid state it heard
+# from HA (`binary_sensor.offgrid_active`, kept in `last_grid` in flash):
+#   - last known on-grid, or never heard: `fallback_mode`, which each zone
+#     file sets: `auto20` (the house zones: AUTO at 20C, inside the unit's
+#     17-30C range so there's no Follow Me offset) or `off` (the A-frame and
+#     basement);
+#   - last known off-grid: OFF on every unit. The heat pumps must never run
+#     from the battery unattended; the boiler at 40F is the backstop.
+# Follow Me rides through 10 min (follow_me_ride_through) of a missing room
+# temperature or a lost API, sending the last good reading (an HA reboot or
+# update, typically ~5 min), then stops (yankee_midea_ir.h), so the unit holds
+# the fallback on its own thermistor. Staleness is HA's call: a reading that
+# just hasn't changed keeps Follow Me going; when HA has timed out or dropped
+# every probe for the zone, sensor.hvac_temp_<zone> goes unavailable (NaN here) and
+# Follow Me stops after the ride-through. When HA comes back it re-applies every area's desired state.
+# Off-grid, HA may also cap the head's demand (sensor.hvac_cap_<zone>, see the
+# demand cap in yankee_midea_ir.h); the cap only shapes Follow Me, so it goes
+# when Follow Me does.
+
+substitutions:
+  vertical_vane_supported: "false"
+  horizontal_vane_supported: "false"
+  # How long without Home Assistant before the fallback. Must stay shorter
+  # than wifi's reboot_timeout below, or a node without wifi would reboot
+  # (restarting the timer) before it ever fell back.
+  fallback_delay: 15min
+
+esphome:
+  name: midea-ir-${zone}
+  # The climate is unnamed and shows as the device; its entity ID is the one
+  # that name gives (climate.upstairs_bedrooms_heat_pump_ir). `area` is a
+  # suggestion Home Assistant applies when it first adds the device.
+  friendly_name: ${zone_friendly} Heat Pump (IR)
+  area: ${zone_friendly}
+  on_boot:
+    priority: -100
+    then:
+      # Until Home Assistant says otherwise, the unit runs the fallback (no
+      # wait at boot); HA re-applies its own state when it connects.
+      - script.execute: apply_fallback
+
+esp8266:
+  board: esp12e
+  framework:
+    version: recommended
+
+packages:
+  common: !include ../common.yaml
+
+logger:
+  baud_rate: 0
+
+api:
+  # The defaults (15min) would reboot the node before the fallback timer ran
+  # out, and restart it. HA being gone is what the fallback handles; wifi
+  # still reboots a node that can't reconnect, well after the fallback.
+  reboot_timeout: 0s
+  on_client_disconnected:
+    - logger.log:
+        format: "API client disconnected; fallback in ${fallback_delay} unless Home Assistant is back"
+    - script.execute: ha_lost_fallback
+  # No stop on connect: the script checks the connection again when its
+  # delay runs out, so a log viewer connecting can't cancel it.
+
+wifi:
+  reboot_timeout: 60min
+
+globals:
+  # Last state of binary_sensor.offgrid_active heard from HA: 0 on-grid,
+  # 1 off-grid, -1 never heard (treated as on-grid). Only this global goes to
+  # flash, so it survives a power cut; it's written only when the grid state
+  # changes. The climate's own state (mode, setpoint) stays in RTC memory and
+  # is never written to flash.
+  - id: last_grid
+    type: int8_t
+    restore_value: true
+    storage: flash
+    initial_value: "-1"
+
+binary_sensor:
+  - platform: homeassistant
+    id: offgrid_from_ha
+    entity_id: binary_sensor.offgrid_active
+    internal: true
+    # unavailable/unknown are ignored, so the last real state is kept.
+    trigger_on_initial_state: true
+    on_state:
+      - lambda: |-
+          const int8_t g = x ? 1 : 0;
+          if (id(last_grid) != g) {
+            ESP_LOGI("fallback", "Grid state from HA: %s", x ? "off-grid" : "on-grid");
+            id(last_grid) = g;
+          }
+
+script:
+  # Started on every API disconnect: falls back if HA is still gone after
+  # fallback_delay.
+  - id: ha_lost_fallback
+    mode: restart
+    then:
+      - delay: ${fallback_delay}
+      - if:
+          condition:
+            api.connected:
+              state_subscription_only: true
+          then:
+            - logger.log: "Home Assistant connected; no fallback"
+          else:
+            - script.execute: apply_fallback
+  # The fallback itself, also run straight away at boot.
+  - id: apply_fallback
+    mode: queued
+    then:
+      - if:
+          condition:
+            lambda: |-
+              const std::string mode = "${fallback_mode}";
+              if (mode != "auto20" && mode != "off")
+                ESP_LOGE("fallback", "Unknown fallback_mode '%s'; using off", mode.c_str());
+              return id(last_grid) != 1 && mode == "auto20";
+          then:
+            - logger.log:
+                level: WARN
+                format: "No Home Assistant, last known %s: AUTO 20C"
+                args: ['id(last_grid) == 0 ? "on-grid" : "grid unknown (assumed on-grid)"']
+            - if:
+                condition:
+                  lambda: |-
+                    return id(midea_climate).mode != climate::CLIMATE_MODE_HEAT_COOL ||
+                           id(midea_climate).target_temperature != 20.0f;
+                then:
+                  - climate.control:
+                      id: midea_climate
+                      mode: HEAT_COOL
+                      target_temperature: 20°C
+          else:
+            - logger.log:
+                level: WARN
+                format: "No Home Assistant, last known %s: OFF"
+                args: ['id(last_grid) == 1 ? "off-grid" : "on-grid"']
+            # Already off (for example after a wifi reboot): don't re-send.
+            - if:
+                condition:
+                  lambda: return id(midea_climate).mode != climate::CLIMATE_MODE_OFF;
+                then:
+                  - climate.control:
+                      id: midea_climate
+                      mode: "OFF"
+
+remote_transmitter:
+  id: ir_tx
+  pin: GPIO4
+  carrier_duty_percent: 50%
+
+external_components:
+  # Our fork of ESPHome's midea_ir (see the header of yankee_midea_ir.h).
+  # The path is relative to the zone file that includes this one.
+  - source:
+      type: local
+      path: ../../../common/esphome/components
+    components: [yankee_midea_ir]
+
+climate:
+  - platform: yankee_midea_ir
+    id: midea_climate
+    # Unnamed: the climate is the device's main entity, named after it.
+    name: None
+    # Shown as the current temperature and sent to the unit as Follow Me,
+    # offset when the setpoint is outside the unit's 17-30C range.
+    sensor: temp_from_ha
+    use_fahrenheit: false
+    follow_me_interval: 30s
+    follow_me_min_interval: 10s
+    follow_me_ride_through: 10min
+    # Rounding hysteresis (C) for the whole-degree Follow Me value.
+    follow_me_hysteresis: 0.25
+    vertical_vane_supported: ${vertical_vane_supported}
+    horizontal_vane_supported: ${horizontal_vane_supported}
+
+sensor:
+  - platform: homeassistant
+    id: temp_from_ha
+    # Home Assistant entity IDs use underscores.
+    entity_id: sensor.hvac_temp_${ zone | replace('-', '_') }
+    internal: true
+    # NaN is let through on purpose: when HA has no good room probe left (all
+    # stale, stuck, missing or outliers: hvac_probes.yaml makes
+    # sensor.hvac_temp_<zone> unavailable), Follow Me keeps the last good reading
+    # for the 10-min ride-through, then stops and the unit regulates on its
+    # own thermistor. The node keeps no staleness timer of its own.
+    filters:
+      - lambda: return (x - 32.0) * (5.0/9.0);
+  - platform: homeassistant
+    id: demand_cap_from_ha
+    # Off-grid power ladder (hvac_control.yaml): whole degrees C the head's
+    # Follow Me temperature is held above (HEAT) / below (COOL) the setpoint,
+    # which caps the capacity it asks the outdoor unit for. Unavailable (NaN,
+    # the usual state: on-grid, or the head uncapped) means no cap.
+    entity_id: sensor.hvac_cap_${ zone | replace('-', '_') }
+    internal: true
+    on_value:
+      - lambda: id(midea_climate).set_demand_cap(x);
