@@ -213,38 +213,7 @@ def test_panel_notify():
     c.eq([(a["action"], a["target"]["entity_id"], a.get("data")) for a in acts],
          [("light.turn_on", "{{ high }}", {"brightness_pct": 100}), ("light.turn_on", "{{ low }}", {"brightness_pct": 1}),
           ("light.toggle", "{{ dim.toggle }}", None)], "high to 100 %, low to 1 %, on/off ones switched every step")
-    # then put back, and any light that isn't back is sent it again
-    back = af["sequence"][-1]["repeat"]["sequence"]
-    c.eq((back[1]["then"][0]["action"], back[1]["then"][0]["data"]["entities"]), ("scene.apply", "{{ todo }}"), "then put back")
-    L, OFF = "light.lamp", "light.off"
-    modes = ["color_temp", "xy"]
-
-    def light(state="on", **a):
-        return World({L: state, OFF: "off"}, attrs={(L, k): v for k, v in dict(a, supported_color_modes=modes).items()})
-
-    def saved_of(w):
-        return w.value(af["sequence"][0]["variables"]["saved"], variables={"lights": [L, OFF], "rgb": [L, OFF]})
-
-    white = dict(brightness=120, color_mode="color_temp", color_temp_kelvin=2700)
-    was = saved_of(light(**white))
-    c.eq(was, {L: dict(white, state="on"), OFF: {"state": "off"}}, "saved: on with its colour, and off")
-    c.eq(saved_of(light(brightness=120, color_mode="color_temp", color_temp_kelvin=None))[L], dict(white, state="on"),
-         "colour not known: a plain white, not the flash colour")
-
-    def todo(w, i=2):
-        return sorted(w.value(back[0]["variables"]["todo"], variables={"saved": was, "repeat": {"index": i}}))
-    c.eq(todo(light(**white), 1), [L, OFF], "first every light, whatever HA thinks")
-    c.eq(todo(light(**white)), [], "back: done")
-    c.eq(todo(light(brightness=118, color_mode="color_temp", color_temp_kelvin=2710)), [], "rounding is fine")
-    c.eq(todo(light(brightness=120, color_mode="xy", xy_color=(0.14, 0.05))), [L], "still blue: again")
-    c.eq(todo(light("unavailable")), [L], "unavailable: again")
-    w = light(**white)
-    c.eq(sorted(w.value(back[0]["variables"]["todo"], variables={"saved": {L: {"state": "off"}}, "repeat": {"index": 2}})), [L],
-         "was off, still on: again")
-    xy = {L: {"state": "on", "color_mode": "xy", "xy_color": [0.5, 0.4]}}
-    for now_xy, want in (((0.51, 0.4), []), ((0.14, 0.05), [L])):
-        w = light(color_mode="xy", xy_color=now_xy)
-        c.eq(sorted(w.value(back[0]["variables"]["todo"], variables={"saved": xy, "repeat": {"index": 3}})), want, f"xy {now_xy}")
+    c.eq(af["sequence"][-1]["action"], "scene.apply", "then put back")
     rep = pkg.automation("panel_notify_andon")
     t0 = dt.datetime(2026, 12, 15, 12, 0, 20, tzinfo=dt.timezone.utc)
     q = [dict(item("plain", "p"), id="n1", seq=t0.timestamp() - 3600),

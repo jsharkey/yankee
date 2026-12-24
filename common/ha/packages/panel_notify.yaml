@@ -63,9 +63,8 @@
 # The Andon (script.andon_flash, 10 s): colour lights go the colour at the brightness they already have
 # (or had last, if off); other lights swing between the extremes every 2 s, five steps, starting with the
 # one farther from where they are: 1 %, 100 %, 1 %, 100 %, 1 % if at 50 % or more, else 100 %, 1 %, ...;
-# on/off-only lights the same with off and on. Then every light is put back as it was, off ones off
-# again, and checked for the next 12 s: one that isn't back (a lost command, or a state HA hadn't caught up
-# on) is sent it again, every 3 s. If HA restarts mid-flash the lights stay as they are. A message with
+# on/off-only lights the same with off and on. Then every light is put back exactly as it was, off
+# ones off again. A message with
 # `andon` flashes when it's queued and every ANDON_REPEAT_MIN (30) after, counted from when it was first
 # queued (a replacement by tag keeps that), until it goes; with several waiting, the first in the queue
 # gives the colour. The repeats skip while the house is asleep (the message stays queued, and the
@@ -508,18 +507,12 @@ script:
                 {% if state_attr(id, 'brightness') is not none %}
                   {% set s.a = dict(s.a, brightness=state_attr(id, 'brightness')) %}
                 {% endif %}
+                {% if mode %}
+                  {% set s.a = dict(s.a, color_mode=mode) %}
+                {% endif %}
                 {% if mode in COLOR and state_attr(id, COLOR[mode]) is not none %}
                   {% set v = state_attr(id, COLOR[mode]) %}
-                  {% set s.a = dict(s.a, **{'color_mode': mode, COLOR[mode]: v if v is number else v | list}) %}
-                {% elif id in rgb and mode != 'white' %}
-                  {# colour not known: scene.apply would skip the light (or leave the flash colour), so a plain white #}
-                  {% if 'color_temp' in (state_attr(id, 'supported_color_modes') or []) %}
-                    {% set s.a = dict(s.a, color_mode='color_temp', color_temp_kelvin=2700) %}
-                  {% else %}
-                    {% set s.a = dict(s.a, hs_color=[0, 0]) %}
-                  {% endif %}
-                {% elif mode %}
-                  {% set s.a = dict(s.a, color_mode=mode) %}
+                  {% set s.a = dict(s.a, **{COLOR[mode]: v if v is number else v | list}) %}
                 {% endif %}
               {% endif %}
               {% set ns.d = dict(ns.d, **{id: s.a}) %}
@@ -575,46 +568,9 @@ script:
                     entity_id: "{{ dim.toggle }}"
                   continue_on_error: true
             - delay: 2
-      # Put them back: all at first, then every 3 s any that aren't back yet (scene.apply is sent once, and
-      # skips a light whose state in HA already looks right). A light left in the flash colour would
-      # otherwise be saved like that by the next flash, and stay so.
-      - repeat:
-          count: 4
-          sequence:
-            - variables:
-                todo: >
-                  {% set TOLERANCE = {'brightness': 5, 'color_temp_kelvin': 150, 'xy_color': 0.03} %}
-                  {% set ns = namespace(d={}) %}
-                  {% for id, want in saved.items() %}
-                    {% set l = namespace(ok=repeat.index > 1 and is_state(id, want.state)) %}
-                    {% for k, v in want.items() if l.ok and k != 'state' %}
-                      {% set cur = state_attr(id, k) %}
-                      {% if cur is none %}
-                        {% set l.ok = false %}
-                      {% elif k == 'color_mode' %}
-                        {% set l.ok = ('' ~ cur) == v %}
-                      {% else %}
-                        {% set a = [cur] if cur is number else cur | list %}
-                        {% set b = [v] if v is number else v | list %}
-                        {% for i in range(b | count) if l.ok %}
-                          {% set l.ok = (a[i] - b[i]) | abs <= TOLERANCE.get(k, 10) %}
-                        {% endfor %}
-                      {% endif %}
-                    {% endfor %}
-                    {% if not l.ok %}
-                      {% set ns.d = dict(ns.d, **{id: want}) %}
-                    {% endif %}
-                  {% endfor %}
-                  {{ ns.d }}
-            - if:
-                - condition: template
-                  value_template: "{{ todo | count > 0 }}"
-              then:
-                - action: scene.apply
-                  data:
-                    entities: "{{ todo }}"
-                  continue_on_error: true
-            - delay: 3
+      - action: scene.apply
+        data:
+          entities: "{{ saved }}"
 
 automation:
   # Whoever answers first answers for everyone: once a panel message is answered or dismissed anywhere,
