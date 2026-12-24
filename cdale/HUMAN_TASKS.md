@@ -129,7 +129,8 @@ units or sign), or give the right one.
 - [ ] Check a CYD's offline page: stop HA (or unplug the panel's network) for 10 min; it should show
       the offline text bouncing, and return to the right page when HA is back.
 - [ ] **Halt switches** (`cdale_halt.yaml`): add `input_boolean.cdale_halt_controls`,
-      `input_boolean.cdale_halt_temperatures` and `input_boolean.cdale_halt_experiments` to a dashboard
+      `input_boolean.cdale_halt_temperatures`, `input_boolean.cdale_halt_follow_me_tweaks` and
+      `input_boolean.cdale_halt_experiments` to a dashboard
       where they're quick to reach (HA only; nothing to flash). Check once: turn on Halt automated
       controls, change a zone target or occupancy, and confirm nothing is sent (no beep, no `hvac`
       records); turn it off and confirm a `resume` pass re-sends every zone (one beep each) and the water
@@ -146,17 +147,17 @@ units or sign), or give the right one.
       `follow_me_hysteresis` (0.25 °C, ~0.45 °F) past the halfway point, so noise near x.5 °C no longer
       flips it every 10 s (which could flip the head's capacity band with it). A new setpoint still
       applies at once. Check: the node's `Follow Me NC` debug lines should change only on real moves.
-- [ ] **Demand lift** (`hvac_control.yaml`; off until switched on). Reload the packages and reflash the IR
-      nodes (`cdale/esphome/midea/midea-ir-*.yaml`). Then, on a cold day with the house stalled short of its
+- [ ] **Demand lift** (`hvac_control.yaml`; on by default). Reload the packages and reflash the IR
+      nodes (`cdale/esphome/midea/midea-ir-*.yaml`): a node starts lifting as soon as it's flashed. Then, on a cold day with the house stalled short of its
       setpoint:
       1. **First, if the outdoor board is safely reachable** (mains voltage inside: touch nothing but the
          SW1 button), read its display. SW1 presses: 8 and 9 the two heads' capacity demand codes, 13 the
          total, 14 and 15 the frequency before and after limits, 22 and 23 the room temperatures it has,
          42 what's limiting it. Low codes mean the lift should help; a limit on 42 means it may not.
-      2. Turn on `input_boolean.hvac_demand_lift_bedrooms`. After 30 min `sensor.hvac_lift_up_beds` goes to 1,
+      2. After 30 min `sensor.hvac_lift_up_beds` goes to 1,
          the node logs `Demand lift 1C`, and the unit's watts should rise.
-      3. If that works, try the kitchen and loft (`input_boolean.hvac_demand_lift_family`). That unit is the
-         less certain one: its taper didn't fit the bedrooms' pattern.
+      3. Watch the kitchen and loft unit too. It's the less certain one: its taper didn't fit the
+         bedrooms' pattern. If anything misbehaves, `input_boolean.cdale_halt_follow_me_tweaks` stops it.
 - [ ] **Panel notifications:** copy `common/ha/packages/panel_notify.yaml` into HA's packages folder and flash
       the CYD panels. The panels need
       "Allow the device to perform Home Assistant actions" on (already on for the zone buttons). Check, in

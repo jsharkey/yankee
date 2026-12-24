@@ -10,12 +10,15 @@ halt = Package("cdale_halt.yaml")
 H = "input_boolean.cdale_halt_controls"
 T = "input_boolean.cdale_halt_temperatures"
 X = "input_boolean.cdale_halt_experiments"
+F = "input_boolean.cdale_halt_follow_me_tweaks"
 ib = halt.doc["input_boolean"]
-c.eq(sorted(ib), ["cdale_halt_controls", "cdale_halt_experiments", "cdale_halt_temperatures"], "three switches")
+c.eq(sorted(ib), ["cdale_halt_controls", "cdale_halt_experiments", "cdale_halt_follow_me_tweaks", "cdale_halt_temperatures"],
+     "four switches")
 for k, v in ib.items():
     c.true("initial" not in v, k + ": no initial, so HA restores it (never reset)")
-c.eq([ib[k]["name"] for k in ("cdale_halt_controls", "cdale_halt_temperatures", "cdale_halt_experiments")],
-     ["Halt automated controls", "Halt automated temperatures", "Halt automated experiments"], "names")
+c.eq([ib[k]["name"] for k in ("cdale_halt_controls", "cdale_halt_temperatures", "cdale_halt_follow_me_tweaks",
+                                "cdale_halt_experiments")],
+     ["Halt automated controls", "Halt automated temperatures", "Halt Follow Me tweaks", "Halt automated experiments"], "names")
 
 # Nothing but a person changes them: no package writes to a halt switch.
 for f in glob.glob(os.path.join(PKG_DIR, "*.yaml")):
@@ -44,9 +47,9 @@ for f in ("alerts.yaml", "hvac_watchdog.yaml", "hvac_probes.yaml"):
 
 # the log
 lg = halt.automation("cdale_halt_log")
-c.eq(lg["triggers"][0]["entity_id"], [H, T, X], "logs all three")
+c.eq(lg["triggers"][0]["entity_id"], [H, T, F, X], "logs all four")
 d = lg["actions"][1]["data"]
-for eid, to, act in ((H, "on", "halt"), (H, "off", "release"), (T, "on", "halt")):
+for eid, to, act in ((H, "on", "halt"), (H, "off", "release"), (T, "on", "halt"), (F, "on", "halt")):
     st = {"state": to, "name": "x", "context": {"user_id": "u"}}
     v = {"trigger": {"entity_id": eid, "from_state": {"state": "off" if to == "on" else "on"}, "to_state": st}}
     w = World()

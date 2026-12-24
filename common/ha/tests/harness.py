@@ -218,6 +218,9 @@ class _StateObj:
         self.name = self.attributes.get("friendly_name", self.object_id)
 
 
+_COMPILED = {}  # template source -> compiled code, shared by every World
+
+
 class World:
     """States, attributes and a clock. `s` maps entity_id -> state string, `a` maps
     (entity_id, attribute) -> value, `changed` maps entity_id -> last_changed datetime, `reported`
@@ -339,7 +342,10 @@ class World:
         """Render to a string, like HA does before parsing."""
         if not isinstance(template, str):
             return str(template)
-        return self.env(this, variables).from_string(template).render().strip()
+        env = self.env(this, variables)
+        if template not in _COMPILED:  # compiling is nearly all the cost, and it only depends on the source
+            _COMPILED[template] = env.compile(template)
+        return env.template_class.from_code(env, _COMPILED[template], env.make_globals(None)).render().strip()
 
     def value(self, template, this=None, variables=None):
         """Render and parse like HA's native types: numbers, bools, lists, dicts, None."""

@@ -94,7 +94,7 @@ blk, ent = B["hvac_tunables"]
 tun = World().value(ent["attributes"]["tunables"], variables={"k": blk["action"][0]["variables"]["k"]})
 c.eq(tun["ladder_up_margin_w"], 700, "tunables dict")
 c.eq(tun["switch_gap_min"], 120, "tunables gap")
-c.eq(len(tun), 31, "tunables count")
+c.eq(len(tun), 33, "tunables count")
 c.eq(tun["ladder_rungs"][4], [3, 1], "rung table is data")
 
 # ---------------------------------------------------------------- on-grid occupied
@@ -451,21 +451,21 @@ def lifts(a):
     return {z: v["lift"] for z, v in a["zones"].items()}
 
 
+TWEAKS = "input_boolean.cdale_halt_follow_me_tweaks"
+
+
 def stalled(area="bedrooms", on=True, temp=65.0, **kw):
     sim = Sim(temp=temp, **kw)
-    if on:
-        sim.w.set(f"input_boolean.hvac_demand_lift_{area}", "on")
+    if not on:
+        sim.w.set(TWEAKS, "on")
     sim.tick(area, "start")
     return sim
 
 
 UP, DN = "upstairs_bedrooms", "downstairs_bedrooms"
 _, a = stalled(on=False).run("bedrooms", 200, 5)
-c.eq(lifts(a), {DN: None, UP: None}, "switch off (or never set): no lift")
+c.eq(lifts(a), {DN: None, UP: None}, "tweaks halted: no lift")
 c.eq(a["lift"], {}, "nothing tracked")
-sim = stalled(area="family")  # the other area's switch
-_, a = sim.run("bedrooms", 60)
-c.eq(lifts(a), {DN: None, UP: None}, "each area has its own switch")
 
 sim = stalled()  # 65 against 68
 _, a = sim.run("bedrooms", 29)
@@ -477,7 +477,7 @@ _, a = sim.run("bedrooms", 29)
 c.eq(lifts(a)[UP], 1, "the wait restarts after a step")
 _, a = sim.run("bedrooms", 1)
 c.eq(lifts(a)[UP], 2, "another 30 min: +2")
-_, a = sim.run("bedrooms", 300)
+_, a = sim.run("bedrooms", 300, 5)
 c.eq(lifts(a)[UP], 4, "never past 4")
 c.true("can't reach its setpoint" in a["why"], "full lift and still stalled: said so")
 
@@ -490,7 +490,7 @@ c.eq(lifts(a)[UP], 3, "10 min between downs")
 _, a = sim.run("bedrooms", 1)
 c.eq(lifts(a)[UP], 2, "next down")
 sim.w.set(ROOMS[UP], "67.2")
-_, a = sim.run("bedrooms", 120)
+_, a = sim.run("bedrooms", 120, 10)
 c.eq(lifts(a)[UP], 2, "between 0.5 and 1 short: held")
 sim.w.set(ROOMS[UP], "69.0")
 _, a = sim.run("bedrooms", 1)
@@ -498,9 +498,9 @@ c.eq(lifts(a)[UP], None, "1 over: none at once")
 
 # A room that's warming isn't stalled
 sim = stalled(temp=58.0)
-for i in range(120):
-    sim.rooms(BED, 58.0 + i * 1.5 / 60)
-    _, a = sim.run("bedrooms", 1)
+for i in range(24):
+    sim.rooms(BED, 58.0 + i * 5 * 1.5 / 60)
+    _, a = sim.run("bedrooms", 5, 5)
 c.eq(lifts(a)[UP], None, "gaining 1.5 F/h: no lift")
 
 # Defrost holds it and restarts the wait
@@ -518,12 +518,12 @@ c.eq(lifts(a)[UP], 1, "then steps")
 # Everything that ends it, at once
 for what, ent_id, val in (("off-grid", "binary_sensor.offgrid_active", "on"),
                           ("grid unknown", "binary_sensor.offgrid_active", "unknown"),
-                          ("switched off", "input_boolean.hvac_demand_lift_bedrooms", "off"),
+                          ("tweaks halted", TWEAKS, "on"),
                           ("halted", "input_boolean.cdale_halt_controls", "on"),
                           ("zone off", f"input_boolean.hvac_power_{UP}", "off"),
                           ("probe lost", ROOMS[UP], "unavailable")):
     sim = stalled(window=True)
-    _, a = sim.run("bedrooms", 30)
+    _, a = sim.run("bedrooms", 30, 10)
     c.eq(lifts(a)[UP], 1, f"{what}: lifted before")
     sim.w.set(ent_id, val)
     _, a = sim.tick("bedrooms", "input")
@@ -531,7 +531,7 @@ for what, ent_id, val in (("off-grid", "binary_sensor.offgrid_active", "on"),
     c.true(UP not in a["lift"], f"{what}: forgotten")
 sim = stalled(window=True, offgrid=True)
 sim.w.set("sensor.offgrid_spare_power", "8000")
-_, a = sim.run("bedrooms", 120)
+_, a = sim.run("bedrooms", 120, 5)
 c.eq(lifts(a), {DN: None, UP: None}, "never off-grid, only the ladder's caps")
 sim = stalled()
 sim.run("bedrooms", 30)
@@ -547,11 +547,54 @@ _, a = sim.run("bedrooms", 200, 5)
 c.eq((a["mode"], lifts(a)[UP]), ("cool", None), "cooling: no lift")
 sim = Sim(temp=60.0)
 for z in ("a_frame", "basement"):
-    sim.w.set(f"input_boolean.hvac_demand_lift_{z}", "on")
     sim.tick(z, "start")
     _, a = sim.run(z, 60, 5)
     c.eq(lifts(a)[z], None, f"{z}: never lifts")
 
+
+# Follow Me tweaks halted off-grid: no caps, so whole heads only, each needing a full head's room
+sim = Sim(offgrid=True, window=True, temp=65.0)
+sim.w.set("sensor.offgrid_spare_power", str(8000 / 0.7))
+sim.tick("family", "start")
+_, a = sim.run("family", 60)
+c.true(a["rung"] >= 3 and any(z["cap"] is not None for z in a["zones"].values()), "climbing with caps first")
+sim.w.set(TWEAKS, "on")
+_, a = sim.tick("family", "input")
+c.eq((a["rung"], {z["hvac_mode"] for z in a["zones"].values()}), (0, {"off"}), "halting restarts at rung 0")
+seen = set()
+for _ in range(90):
+    _, a = sim.run("family", 1)
+    seen.add((a["rung"],) + tuple((a["zones"][z]["hvac_mode"], a["zones"][z]["cap"]) for z in ("downstairs_kitchen", "upstairs_loft")))
+c.eq(sorted(seen), [(0, ("off", None), ("off", None)), (1, ("heat", None), ("off", None)), (2, ("heat", None), ("heat", None))],
+     "whole heads, never a cap")
+c.true("caps halted" in a["why"], "why says so")
+sim.w.set(TWEAKS, "off")
+_, a = sim.tick("family", "input")
+c.eq(a["rung"], 0, "releasing restarts at rung 0 too")
+# Halted while the grid state is unknown: the restart waits for it, it isn't skipped
+sim.w.set("sensor.offgrid_spare_power", str(8000 / 0.7))
+_, a = sim.run("family", 60)
+c.true(a["rung"] >= 3, "climbed with caps again")
+sim.w.set("binary_sensor.offgrid_active", "unknown")
+sim.w.set(TWEAKS, "on")
+sim.run("family", 2)
+sim.w.set("binary_sensor.offgrid_active", "on")
+_, a = sim.tick("family", "input")
+c.eq(a["rung"], 0, "grid known again: restarts at rung 0")
+sim = Sim(offgrid=True, window=True, temp=65.0)
+sim.w.set(TWEAKS, "on")
+sim.w.set("sensor.offgrid_spare_power", str(1500 / 0.7))
+sim.tick("family", "start")
+_, a = sim.run("family", 90)
+c.eq(a["rung"], 0, "1.5 kW spare isn't enough for an uncapped head")
+sim.w.set("sensor.offgrid_spare_power", str(2500 / 0.7))
+sim.w.set("input_boolean.hvac_power_upstairs_loft", "off")
+_, a = sim.run("family", 60)
+c.eq((a["rung"], a["zones"]["downstairs_kitchen"]["hvac_mode"], a["zones"]["downstairs_kitchen"]["cap"]), (1, "heat", None),
+     "one head switched on: on at full")
+sim.w.set(LIVING, "3000")
+_, a = sim.run("family", 6)
+c.eq(a["rung"], 0, "over the allowance: off again")
 
 # Closed loop: a room whose head tapers 3 C below setpoint, at 20 F and at 45 F outside
 def plant(on, out, start, hours=24):
@@ -675,8 +718,10 @@ def lift_state(z):
 
 for z in want:
     c.eq(lift_state(z), 2 if z == "down_kitchen" else None, f"lift sensor {z}")
-cw.set("input_boolean.cdale_halt_controls", "on")
-c.eq(lift_state("down_kitchen"), None, "halted: no lift")
+for h in ("input_boolean.cdale_halt_controls", TWEAKS):
+    cw.set(h, "on")
+    c.eq(lift_state("down_kitchen"), None, f"{h}: no lift")
+    cw.set(h, "off")
 
 # No time_pattern triggers in any automation (context parent_id rule)
 for aut in pkg.doc["automation"]:

@@ -67,9 +67,13 @@
 #   floor     : allowance < LADDER_FLOOR_W (600) -> rung 0 (via rung 1 if the gap hasn't passed).
 #   defrost   : while binary_sensor.heat_pump_<living|bedrooms>_defrost is on, over-budget is ignored.
 #   window    : opens at rung 0 and climbs; closes -> rung 0, off.
+#   caps halted: with input_boolean.cdale_halt_follow_me_tweaks on (cdale_halt.yaml) no head is capped,
+#               so the ladder only switches whole heads: LADDER_RUNGS_UNCAPPED, and a step up needs a
+#               full head's worth of room (LADDER_UP_MARGIN_UNCAPPED_W, 2000). Turning the halt on or
+#               off restarts the ladder at rung 0.
 #   After any move the under/over timers restart. Timers are kept as ISO times in attributes.
 #
-# DEMAND LIFT (on-grid HEAT, occupied or vacant; the house areas only; off until switched on)
+# DEMAND LIFT (on-grid HEAT, occupied or vacant; the house areas only)
 #   Measured in heating, a head's request tapers off while its room is still about 3-5 °C below the
 #   setpoint, so on a cold day the house stalls short of it with the outdoor units at half power. The
 #   lift is the cap's opposite: the IR node reports the room `lift` °C colder than it is
@@ -80,7 +84,7 @@
 #               defrost holds everything and restarts it.
 #   down one  : within LIFT_DONE_F (0.5) of the setpoint, every LIFT_DOWN_MIN (10).
 #   to none   : LIFT_OVER_F (1) above the setpoint, off-grid, COOL, no room reading, zone off,
-#               input_boolean.hvac_demand_lift_<area> off, or controls halted (cdale_halt.yaml).
+#               or Follow Me tweaks or controls halted (cdale_halt.yaml).
 #   At LIFT_MAX_C and still stalled, the heat pumps can't hold the setpoint (`why` says so).
 #
 # HOW IT'S BUILT
@@ -96,7 +100,7 @@
 #     state: heat / cool / off (off when no zone runs, e.g. rung 0)
 #     attributes: mode (remembered heat/cool or None), since (ISO, last switch or start),
 #       pending ({to, since} while the opposite trigger is held), rung, last_move, under_since,
-#       over_since, ladder_active, draw (W), allowance (W), mean (°F; on-grid occupied: room - T),
+#       over_since, ladder_active, caps_halted, draw (W), allowance (W), mean (°F; on-grid occupied: room - T),
 #       row (og_occ / og_vac / off_occ / off_vac / aux_off / hold), zones
 #       ({zone: {hvac_mode, setpoint, cap, lift, rule}}), lift ({zone: {n, ref, ref_at, moved}}: the
 #       lift, the room (°F) and time the current wait started from, and the last step), rule, why.
@@ -145,9 +149,11 @@ template:
             switch_gap_min: 120             # ... and this long since the last switch
             # head levels per rung, [first head, second head]: 0 off, 1-4 capped, 5 uncapped
             ladder_rungs: [[0, 0], [1, 0], [2, 0], [3, 0], [3, 1], [3, 2], [4, 2], [4, 3], [4, 4], [5, 4], [5, 5]]
+            ladder_rungs_uncapped: [[0, 0], [5, 0], [5, 5]]   # while Follow Me tweaks are halted
             ladder_heat_caps_c: [3, 2, 1, 0]   # levels 1-4 in HEAT: Follow Me >= Ts + cap (°C)
             ladder_cool_caps_c: [0, 1, 2, 3]   # levels 1-4 in COOL: Follow Me <= Ts + cap (°C)
             ladder_up_margin_w: 700         # up: this far under the allowance ...
+            ladder_up_margin_uncapped_w: 2000   # the same while Follow Me tweaks are halted: one full head
             ladder_up_hold_min: 10          # ... for this long
             ladder_gap_min: 10              # min time between a ladder's moves (and before rung 0)
             ladder_down_margin_w: 300       # down: this far over ...
@@ -205,8 +211,7 @@ template:
           - input_boolean.hvac_power_downstairs_bedrooms
           - input_boolean.hvac_power_a_frame
           - input_boolean.hvac_power_basement
-          - input_boolean.hvac_demand_lift_family
-          - input_boolean.hvac_demand_lift_bedrooms
+          - input_boolean.cdale_halt_follow_me_tweaks
           - input_boolean.cdale_halt_controls
     action:
       - variables:
@@ -240,6 +245,7 @@ template:
             {%- set p_under = none if fresh else state_attr(me, 'under_since') -%}
             {%- set p_over = none if fresh else state_attr(me, 'over_since') -%}
             {%- set p_ladder = false if fresh else (state_attr(me, 'ladder_active') == true) -%}
+            {%- set p_uncapped = false if fresh else (state_attr(me, 'caps_halted') == true) -%}
             {%- set p_zones = {} if fresh else (state_attr(me, 'zones') or {}) -%}
             {%- set p_zones = p_zones if p_zones is mapping else {} -%}
             {%- set p_lift = {} if fresh else (state_attr(me, 'lift') or {}) -%}
@@ -249,6 +255,7 @@ template:
             {%- set offgrid = is_state('binary_sensor.offgrid_active', 'on') -%}
             {%- set occ = is_state('input_boolean.house_awake', 'on') -%}
             {%- set window = is_state('binary_sensor.offgrid_solar_window', 'on') -%}
+            {%- set tweaks_halted = is_state('input_boolean.cdale_halt_follow_me_tweaks', 'on') -%}
             {%- set shed = is_state('binary_sensor.offgrid_load_shed_aux_heat_pumps', 'on') -%}
             {%- set ns = namespace(n=0, sd=0, sr=0, on=[], t={}, r={}) -%}
             {%- for z in cfg.zones -%}
@@ -379,8 +386,12 @@ template:
               {%- set L.active = true -%}
               {%- set heads = ns.on | length -%}
               {%- set caps = K.ladder_heat_caps_c if m.mode == 'heat' else K.ladder_cool_caps_c -%}
-              {%- set nmax = 0 if heads == 0 else (caps | length + 1) if heads == 1 else (K.ladder_rungs | length - 1) -%}
-              {%- if p_ladder -%}
+              {%- set rungs = K.ladder_rungs_uncapped if tweaks_halted else K.ladder_rungs -%}
+              {%- set up_margin = K.ladder_up_margin_uncapped_w if tweaks_halted else K.ladder_up_margin_w -%}
+              {%- set nmax = 0 if heads == 0 else 1 if (heads == 1 and tweaks_halted) else (caps | length + 1) if heads == 1 else (rungs | length - 1) -%}
+              {%- if p_ladder and p_uncapped != tweaks_halted -%}
+                {%- set L.last_move = now_iso -%}
+              {%- elif p_ladder -%}
                 {%- set L.rung = [p_rung, nmax] | min -%}
                 {%- set L.last_move = p_last_move -%}
                 {%- set L.under = p_under -%}
@@ -401,7 +412,7 @@ template:
               {%- set L.allow = allow -%}
               {%- set defrost = is_state(cfg.defrost, 'on') -%}
               {%- set margin = (allow - draw) if draw is not none else none -%}
-              {%- set L.under = (L.under or now_iso) if (margin is not none and margin >= K.ladder_up_margin_w) else none -%}
+              {%- set L.under = (L.under or now_iso) if (margin is not none and margin >= up_margin) else none -%}
               {%- set L.over = (L.over or now_iso) if (margin is not none and not defrost and -margin >= K.ladder_down_margin_w) else none -%}
               {%- set gap_ok = L.last_move is none or (now_ts - as_timestamp(L.last_move, 0)) >= K.ladder_gap_min * 60 -%}
               {%- set my_slot = ((now_ts // (K.ladder_slot_min * 60)) | int) % 2 == cfg.slot -%}
@@ -422,7 +433,7 @@ template:
                        and gap_ok and my_slot and allow >= K.ladder_floor_w -%}
                 {%- set L.rung = r0 + 1 -%}
                 {%- set L.move = 'ladder_up' -%}
-                {%- set L.why = 'under by ' ~ K.ladder_up_margin_w ~ '+ W for ' ~ K.ladder_up_hold_min ~ ' min' -%}
+                {%- set L.why = 'under by ' ~ up_margin ~ '+ W for ' ~ K.ladder_up_hold_min ~ ' min' -%}
               {%- endif -%}
               {%- if L.move -%}
                 {%- set rule = L.move -%}
@@ -434,7 +445,8 @@ template:
               {%- set h = namespace(i=0) -%}
               {%- for z in cfg.zones -%}
                 {%- if z.zone in ns.on -%}
-                  {%- set lvl = L.rung if heads == 1 else K.ladder_rungs[L.rung][h.i] if h.i < 2 else 0 -%}
+                  {%- set lvl = (L.rung * (caps | length + 1) if tweaks_halted else L.rung) if heads == 1
+                       else rungs[L.rung][h.i] if h.i < 2 else 0 -%}
                   {%- set h.i = h.i + 1 -%}
                   {%- if lvl == 0 -%}
                     {%- set L.zones = dict(L.zones, **{z.zone: {'hvac_mode': 'off', 'setpoint': none, 'cap': none, 'rule': rule}}) -%}
@@ -447,7 +459,7 @@ template:
               {%- set m.why = m.why ~ 'ladder rung ' ~ r0 ~ (' -> ' ~ L.rung if L.rung != r0 else '') ~ '/' ~ nmax
                    ~ ': draw ' ~ ('n/a' if draw is none else draw | round(0)) ~ ' W, allowance ' ~ allow | round(0)
                    ~ ' W ((1 - ' ~ share ~ ') x spare ' ~ spare | round(0) ~ ' - other unit ' ~ pw.other | round(0) ~ ')'
-                   ~ (', defrost' if defrost else '') ~ ('; ' ~ L.why if L.why else '') -%}
+                   ~ (', caps halted' if tweaks_halted else '') ~ (', defrost' if defrost else '') ~ ('; ' ~ L.why if L.why else '') -%}
             {%- endif -%}
             {#- every other zone (switched off, or the area not running) is off -#}
             {%- if row != 'hold' -%}
@@ -461,7 +473,7 @@ template:
             {#- ---------- demand lift: on-grid HEAT, a room stalled short of its setpoint ---------- -#}
             {%- set F = namespace(lift={}, zones={}, why='') -%}
             {%- set lift_on = cfg.ladder and row in ['og_occ', 'og_vac'] and m.mode == 'heat'
-                 and is_state('input_boolean.hvac_demand_lift_' ~ cfg.area, 'on')
+                 and not tweaks_halted
                  and not is_state('input_boolean.cdale_halt_controls', 'on') -%}
             {%- set lift_defrost = cfg.defrost is not none and is_state(cfg.defrost, 'on') -%}
             {%- for zone, zd in L.zones.items() -%}
@@ -512,7 +524,7 @@ template:
                  'state': (m.mode if running else 'off'),
                  'mode': m.mode, 'since': m.since, 'pending': m.pending,
                  'rung': L.rung, 'last_move': L.last_move, 'under_since': L.under, 'over_since': L.over,
-                 'ladder_active': L.active,
+                 'ladder_active': L.active, 'caps_halted': p_uncapped if row == 'hold' else tweaks_halted,
                  'draw': (L.draw | round(0)) if L.draw is not none else none,
                  'allowance': (L.allow | round(0)) if L.allow is not none else none,
                  'mean': (x | round(2)) if x is not none else ((mean_r | round(2)) if mean_r is not none else none),
@@ -533,6 +545,7 @@ template:
           under_since: "{{ d.under_since }}"
           over_since: "{{ d.over_since }}"
           ladder_active: "{{ d.ladder_active }}"
+          caps_halted: "{{ d.caps_halted }}"
           draw: "{{ d.draw }}"
           allowance: "{{ d.allowance }}"
           mean: "{{ d.mean }}"
@@ -669,7 +682,8 @@ template:
           {%- set zs = state_attr('sensor.hvac_' ~ m[0] ~ '_desired', 'zones') -%}
           {%- set z = zs[m[1]] if (zs is mapping and m[1] in zs) else none -%}
           {%- set lift = z.lift if (z is mapping and z.hvac_mode == 'heat') else none -%}
-          {{ lift if (lift is number and not is_state('input_boolean.cdale_halt_controls', 'on')) else none }}
+          {{ lift if (lift is number and not is_state('input_boolean.cdale_halt_controls', 'on')
+                       and not is_state('input_boolean.cdale_halt_follow_me_tweaks', 'on')) else none }}
       - name: "hvac_lift_down_kitchen"
         unique_id: hvac_lift_down_kitchen
         icon: mdi:thermometer-chevron-up

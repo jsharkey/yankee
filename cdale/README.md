@@ -29,7 +29,7 @@ that asks for an Andon colour, while the house is awake; any panel or phone answ
 | `hvac_watchdog.yaml` | alerts when a unit's real mode (UART, or XYE for the bedrooms) disagrees with what HA sent (IR) |
 | `alerts.yaml` | Pushover alerts for states that need a person (below) |
 | `cdale_log.yaml` | the decision log, the 10-minute snapshot, boot/reload records, the startup pass |
-| `cdale_halt.yaml` | the manual halt switches: controls, temperatures, experiments (below) |
+| `cdale_halt.yaml` | the manual halt switches: controls, temperatures, Follow Me tweaks, experiments (below) |
 
 Every controller follows one pattern. **A trigger-based template sensor decides**, with the decision and
 its reasons in attributes (`rule`, `why`). **A dumb automation applies it**, only when the desired
@@ -91,8 +91,8 @@ the outdoor units at half power. The lift works like a furnace's second stage (W
 - **Down:** within 0.5 °F of the setpoint, 1 °C less every 10 min; none at once if it's 1 °F over.
 - **Never** off-grid (only the ladder's demand caps apply there), in COOL, without a room reading, or while
   automated controls are halted. If HA is lost it ends with Follow Me, after 10 min.
-- **Off until switched on,** per outdoor unit: `input_boolean.hvac_demand_lift_family` and
-  `input_boolean.hvac_demand_lift_bedrooms`. `sensor.hvac_lift_<zone>` is the lift each IR node reads.
+- **On by default;** `input_boolean.cdale_halt_follow_me_tweaks` stops it (and the off-grid caps).
+  `sensor.hvac_lift_<zone>` is the lift each IR node reads.
 - At full lift and still stalled, the heat pumps can't hold the setpoint; `why` says so.
 
 **The CYD panels:**
@@ -253,6 +253,11 @@ HA only; the ESPHome nodes don't know about them.
   alert fires. Modes and setpoints are still sent. A setpoint outside the unit's 17-30 °C range (the
   55 °F vacant setpoint) then holds about 63 °F (17 °C), and the off-grid demand caps do nothing (they
   act through Follow Me). Released: Follow Me resumes.
+- **Halt Follow Me tweaks** (`input_boolean.cdale_halt_follow_me_tweaks`): Follow Me keeps going, but always
+  carries the real room temperature. Stops the on-grid demand lift and the off-grid demand caps. Without
+  caps a running head may draw full power, so the off-grid ladder restarts at rung 0 and only switches
+  whole heads, each needing 2 kW of room. The offset for a setpoint outside the unit's range (the 55 °F
+  vacant setpoint) stays. Released: both start over.
 - **Halt automated experiments** (`input_boolean.cdale_halt_experiments`): for experiment
   automations, which must not start, and must stop, while it's on.
 

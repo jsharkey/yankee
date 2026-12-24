@@ -78,14 +78,6 @@ input_boolean:
     name: "HVAC power basement"
     initial: true
     icon: mdi:power
-  # The demand lift (hvac_control.yaml), per outdoor unit. No `initial`: off until a person turns it
-  # on, and then it stays on across restarts.
-  hvac_demand_lift_family:
-    name: "HVAC demand lift, kitchen and loft"
-    icon: mdi:thermometer-chevron-up
-  hvac_demand_lift_bedrooms:
-    name: "HVAC demand lift, bedrooms"
-    icon: mdi:thermometer-chevron-up
 
 script:
   hvac_targets_reset:

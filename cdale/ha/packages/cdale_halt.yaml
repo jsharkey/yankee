@@ -34,6 +34,17 @@
 #   63 °F). The off-grid demand caps also act only through Follow Me, so they do nothing while this is
 #   on. Released: the feeds carry the room temperature again and Follow Me resumes.
 #
+# input_boolean.cdale_halt_follow_me_tweaks  "Halt Follow Me tweaks"
+#   The IR nodes keep sending Follow Me, but the real room temperature: no nudging it to steer how hard
+#   the heat pumps run. Stops both tweaks (hvac_control.yaml):
+#     - the on-grid demand lift (a stalled room reported colder): gone at once;
+#     - the off-grid demand caps (a room reported warmer): gone too, and since every running head may
+#       then draw full power, the ladder restarts at rung 0 and only switches whole heads on and off,
+#       with more spare solar needed for each.
+#   Not a tweak in this sense, and left alone: the node's own offset for a setpoint outside the unit's
+#   17-30 °C range, which the 55 °F vacant setpoint needs.
+#   Released: both start over (no lift, rung 0).
+#
 # input_boolean.cdale_halt_experiments  "Halt automated experiments"
 #   Contract for any experiment automation: it must not start, and must stop (and restore what it
 #   changed, unless controls are halted) while this is on: condition
@@ -46,6 +57,9 @@ input_boolean:
   cdale_halt_temperatures:
     name: "Halt automated temperatures"
     icon: mdi:thermometer-off
+  cdale_halt_follow_me_tweaks:
+    name: "Halt Follow Me tweaks"
+    icon: mdi:thermometer-lines
   cdale_halt_experiments:
     name: "Halt automated experiments"
     icon: mdi:flask-off
@@ -60,6 +74,7 @@ automation:
         entity_id:
           - input_boolean.cdale_halt_controls
           - input_boolean.cdale_halt_temperatures
+          - input_boolean.cdale_halt_follow_me_tweaks
           - input_boolean.cdale_halt_experiments
         from: ["on", "off"]
         to: ["on", "off"]
@@ -79,6 +94,7 @@ automation:
             '; controls left as they are' if what == 'controls' and trigger.to_state.state == 'on' else
             '; re-running the startup pass' if what == 'controls' else
             '; IR nodes stop Follow Me, units on their own thermistors' if what == 'temperatures' and trigger.to_state.state == 'on' else
+            '; no demand lift or caps, Follow Me carries the real room temperature' if what == 'follow_me_tweaks' and trigger.to_state.state == 'on' else
             '' }}
           extra:
             source: "{{ source }}"
