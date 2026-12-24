@@ -18,7 +18,7 @@
 #   controller  hvac | water_heater | window | spare | targets | watchdog | human | halt | startup | boot | snapshot
 #   rule        short stable slug (offgrid_window_heat, peak_block, probe_release, cloud_ride, load_shed,
 #               ladder_up, reassert, boot, reload, snapshot, ...; see cdale/README.md)
-#   action      what was done (set_mode, set_setpoint, set_cap, turn_on, turn_off, open, close, reset, alert, ...)
+#   action      what was done (set_mode, set_setpoint, set_cap, set_lift, turn_on, turn_off, open, close, reset, alert, ...)
 #   area, zone  where (either may be absent)
 #   from, to    the old and new value, as strings (absent when not a change)
 #   why         a readable sentence with the numbers

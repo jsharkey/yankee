@@ -146,6 +146,17 @@ units or sign), or give the right one.
       `follow_me_hysteresis` (0.25 °C, ~0.45 °F) past the halfway point, so noise near x.5 °C no longer
       flips it every 10 s (which could flip the head's capacity band with it). A new setpoint still
       applies at once. Check: the node's `Follow Me NC` debug lines should change only on real moves.
+- [ ] **Demand lift** (`hvac_control.yaml`; off until switched on). Reload the packages and reflash the IR
+      nodes (`cdale/esphome/midea/midea-ir-*.yaml`). Then, on a cold day with the house stalled short of its
+      setpoint:
+      1. **First, if the outdoor board is safely reachable** (mains voltage inside: touch nothing but the
+         SW1 button), read its display. SW1 presses: 8 and 9 the two heads' capacity demand codes, 13 the
+         total, 14 and 15 the frequency before and after limits, 22 and 23 the room temperatures it has,
+         42 what's limiting it. Low codes mean the lift should help; a limit on 42 means it may not.
+      2. Turn on `input_boolean.hvac_demand_lift_bedrooms`. After 30 min `sensor.hvac_lift_up_beds` goes to 1,
+         the node logs `Demand lift 1C`, and the unit's watts should rise.
+      3. If that works, try the kitchen and loft (`input_boolean.hvac_demand_lift_family`). That unit is the
+         less certain one: its taper didn't fit the bedrooms' pattern.
 - [ ] **Panel notifications:** copy `common/ha/packages/panel_notify.yaml` into HA's packages folder and flash
       the CYD panels. The panels need
       "Allow the device to perform Home Assistant actions" on (already on for the zone buttons). Check, in

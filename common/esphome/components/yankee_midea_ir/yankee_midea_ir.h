@@ -38,6 +38,15 @@
 // an unavailable HA sensor gives): no cap. Only HEAT and COOL are capped, and
 // only while Follow Me is being sent.
 //
+// Also different: a demand lift (set_demand_lift), the cap's opposite, for a
+// room that has stalled short of its setpoint. Measured in heating, a head's
+// request tapers off while the room is still a few degrees below the setpoint.
+// A lift of n reports the room n degrees C colder than it is, which moves the
+// head about n bands up. HEAT only, 0 to DEMAND_LIFT_MAX_C; NaN (the default,
+// and what an unavailable HA sensor gives): none. The cap is applied after the
+// lift, so with both set the cap wins. Like the cap it only shapes Follow Me,
+// so it's silent, and it ends when Follow Me does.
+//
 // Also different: optional vane selects (vertical_vane_supported /
 // horizontal_vane_supported), for units whose remote sends standalone Coolix
 // vane commands (B9 F5 xx). These move only the vanes, without resending
@@ -58,6 +67,9 @@ const uint8_t MIDEA_TEMPC_MIN = 17;  // Celsius
 const uint8_t MIDEA_TEMPC_MAX = 30;  // Celsius
 const uint8_t MIDEA_TEMPF_MIN = 62;  // Fahrenheit
 const uint8_t MIDEA_TEMPF_MAX = 86;  // Fahrenheit
+
+// Largest demand lift accepted, whatever Home Assistant asks for.
+const float DEMAND_LIFT_MAX_C = 5.0f;
 
 // Default setpoint range offered to Home Assistant; `visual:` can override it.
 const float YANKEE_TEMPC_MIN = 7.0f;   // ~45F
@@ -116,6 +128,9 @@ class YankeeMideaIR final : public climate_ir::ClimateIR {
   /// Demand cap (C, relative to the setpoint the unit is sent); NaN for none.
   void set_demand_cap(float cap_c);
   float demand_cap() const { return this->demand_cap_; }
+  /// Demand lift (whole C the room is reported colder by, in HEAT); NaN for none.
+  void set_demand_lift(float lift_c);
+  float demand_lift() const { return this->demand_lift_; }
 
   void set_vertical_vane(VaneSelect *vane) {
     this->vertical_vane_ = vane;
@@ -174,12 +189,13 @@ class YankeeMideaIR final : public climate_ir::ClimateIR {
   uint32_t last_healthy_ms_{0};   // last time the sensor had a value with HA connected
   bool riding_through_{false};    // for logging
   float demand_cap_{NAN};         // C above (HEAT) / below (COOL) the setpoint; NaN: none
+  float demand_lift_{0.0f};       // C taken off the reported room in HEAT; 0: none
   bool sent_follow_me_{false};
   bool follow_me_active_{false};  // for logging when Follow Me starts/stops
   uint32_t last_follow_me_ms_{0};
   int last_follow_me_temp_{-1};
   // Rounding hysteresis state: the last rounded room + offset (before the
-  // demand cap) and the target it was rounded for. Cleared when Follow Me stops.
+  // demand lift and cap) and the target it was rounded for. Cleared when Follow Me stops.
   bool have_rounded_{false};
   long last_rounded_{0};
   float rounded_for_target_{NAN};

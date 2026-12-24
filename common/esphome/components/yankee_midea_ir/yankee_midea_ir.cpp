@@ -340,6 +340,15 @@ void YankeeMideaIR::set_demand_cap(float cap_c) {
   this->request_follow_me_();
 }
 
+void YankeeMideaIR::set_demand_lift(float lift_c) {
+  const float lift = std::isnan(lift_c) ? 0.0f : roundf(esphome::clamp(lift_c, 0.0f, DEMAND_LIFT_MAX_C));
+  if (lift == this->demand_lift_)
+    return;
+  ESP_LOGI(TAG, "Demand lift %.0fC", lift);
+  this->demand_lift_ = lift;
+  this->request_follow_me_();
+}
+
 void YankeeMideaIR::send_follow_me_() {
   if (!this->follow_me_ready_()) {
     if (this->follow_me_active_) {
@@ -368,7 +377,11 @@ void YankeeMideaIR::send_follow_me_() {
   this->have_rounded_ = true;
   this->last_rounded_ = t;
   this->rounded_for_target_ = this->target_temperature;
-  // Demand cap: report the room no colder (HEAT) / no warmer (COOL) than the
+  // Demand lift: report the room colder than it is, so the head asks for more.
+  const bool lifted = this->demand_lift_ > 0.0f && this->mode == climate::CLIMATE_MODE_HEAT;
+  if (lifted)
+    t -= lroundf(this->demand_lift_);
+  // Demand cap (after the lift, so it wins): report the room no colder (HEAT) / no warmer (COOL) than the
   // setpoint the unit holds plus the cap, so the head's capacity request
   // stays in that band or below.
   const float cap = this->demand_cap_;
@@ -386,8 +399,8 @@ void YankeeMideaIR::send_follow_me_() {
   this->sent_follow_me_ = true;
   this->last_follow_me_ms_ = millis();
   if (!this->follow_me_active_ || temp != this->last_follow_me_temp_) {
-    ESP_LOGD(TAG, "Follow Me %dC (room %.1fC %+.1fC offset%s; target %.1fC, unit told %.1fC)", temp, room, offset,
-             capped ? ", demand cap" : "", this->target_temperature, this->transmitted_target());
+    ESP_LOGD(TAG, "Follow Me %dC (room %.1fC %+.1fC offset%s%s; target %.1fC, unit told %.1fC)", temp, room, offset,
+             lifted ? ", demand lift" : "", capped ? ", demand cap" : "", this->target_temperature, this->transmitted_target());
   } else {
     ESP_LOGV(TAG, "Follow Me %dC (keepalive)", temp);
   }

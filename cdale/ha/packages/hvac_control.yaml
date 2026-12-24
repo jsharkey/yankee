@@ -69,6 +69,20 @@
 #   window    : opens at rung 0 and climbs; closes -> rung 0, off.
 #   After any move the under/over timers restart. Timers are kept as ISO times in attributes.
 #
+# DEMAND LIFT (on-grid HEAT, occupied or vacant; the house areas only; off until switched on)
+#   Measured in heating, a head's request tapers off while its room is still about 3-5 °C below the
+#   setpoint, so on a cold day the house stalls short of it with the outdoor units at half power. The
+#   lift is the cap's opposite: the IR node reports the room `lift` °C colder than it is
+#   (sensor.hvac_lift_<zone>, yankee_midea_ir.h), one capacity band per °C, and says nothing new to the
+#   unit otherwise (no beep, same setpoint). Like a furnace's second stage (W2), it's on a timeout:
+#   up one    : the room >= LIFT_START_F (1) below its setpoint and it hasn't gained LIFT_GAIN_F (0.5)
+#               in LIFT_WAIT_MIN (30), up to LIFT_MAX_C (4). A step or a gain restarts the wait, and a
+#               defrost holds everything and restarts it.
+#   down one  : within LIFT_DONE_F (0.5) of the setpoint, every LIFT_DOWN_MIN (10).
+#   to none   : LIFT_OVER_F (1) above the setpoint, off-grid, COOL, no room reading, zone off,
+#               input_boolean.hvac_demand_lift_<area> off, or controls halted (cdale_halt.yaml).
+#   At LIFT_MAX_C and still stalled, the heat pumps can't hold the setpoint (`why` says so).
+#
 # HOW IT'S BUILT
 #   - sensor.hvac_tunables holds every number above as one dict attribute, `tunables` (the boot
 #     record logs it; the apply script reads two of them). The YAML anchor &tunables is the one place to edit them; each desired sensor gets
@@ -84,7 +98,8 @@
 #       pending ({to, since} while the opposite trigger is held), rung, last_move, under_since,
 #       over_since, ladder_active, draw (W), allowance (W), mean (°F; on-grid occupied: room - T),
 #       row (og_occ / og_vac / off_occ / off_vac / aux_off / hold), zones
-#       ({zone: {hvac_mode, setpoint, rule}}), rule, why.
+#       ({zone: {hvac_mode, setpoint, cap, lift, rule}}), lift ({zone: {n, ref, ref_at, moved}}: the
+#       lift, the room (°F) and time the current wait started from, and the last step), rule, why.
 #     rule slugs: ongrid_occupied_heat/_cool, vacant_heat, offgrid_window_heat/_cool,
 #       offgrid_vacant_heat, offgrid_window_closed, starting_mode, ladder_up/_down/_floor,
 #       load_shed, aux_off, zone_off (per zone), inputs_missing (grid or occupancy unknown: the
@@ -141,6 +156,14 @@ template:
             ladder_floor_w: 600             # allowance below this: rung 0
             ladder_slot_min: 5              # decision slots, alternating between the two ladders
             default_hot_water_share_pct: 30 # if the share slider is unreadable
+            # demand lift: on-grid HEAT, a room stalled short of its setpoint
+            lift_max_c: 4                   # most the room is reported colder by (°C)
+            lift_start_f: 1.0               # stalled: at least this far below the setpoint ...
+            lift_gain_f: 0.5                # ... without gaining this much ...
+            lift_wait_min: 30               # ... in this long: one more °C
+            lift_done_f: 0.5                # this close to the setpoint: one °C less ...
+            lift_down_min: 10               # ... every this long
+            lift_over_f: 1.0                # this far above the setpoint: none at once
             setpoint_tolerance_f: 1.0       # apply: a setpoint this close counts as equal
             reassert_delay_s: 20            # apply: wait after a node reconnects
     sensor:
@@ -182,6 +205,9 @@ template:
           - input_boolean.hvac_power_downstairs_bedrooms
           - input_boolean.hvac_power_a_frame
           - input_boolean.hvac_power_basement
+          - input_boolean.hvac_demand_lift_family
+          - input_boolean.hvac_demand_lift_bedrooms
+          - input_boolean.cdale_halt_controls
     action:
       - variables:
           k: *tunables
@@ -216,13 +242,15 @@ template:
             {%- set p_ladder = false if fresh else (state_attr(me, 'ladder_active') == true) -%}
             {%- set p_zones = {} if fresh else (state_attr(me, 'zones') or {}) -%}
             {%- set p_zones = p_zones if p_zones is mapping else {} -%}
+            {%- set p_lift = {} if fresh else (state_attr(me, 'lift') or {}) -%}
+            {%- set p_lift = p_lift if p_lift is mapping else {} -%}
             {#- ---------- inputs ---------- -#}
             {%- set ok = has_value('binary_sensor.offgrid_active') and has_value('input_boolean.house_awake') -%}
             {%- set offgrid = is_state('binary_sensor.offgrid_active', 'on') -%}
             {%- set occ = is_state('input_boolean.house_awake', 'on') -%}
             {%- set window = is_state('binary_sensor.offgrid_solar_window', 'on') -%}
             {%- set shed = is_state('binary_sensor.offgrid_load_shed_aux_heat_pumps', 'on') -%}
-            {%- set ns = namespace(n=0, sd=0, sr=0, on=[], t={}) -%}
+            {%- set ns = namespace(n=0, sd=0, sr=0, on=[], t={}, r={}) -%}
             {%- for z in cfg.zones -%}
               {%- set T = states('input_number.hvac_target_' ~ z.zone) | float(K.default_target_f) -%}
               {%- set ns.t = dict(ns.t, **{z.zone: T}) -%}
@@ -234,6 +262,7 @@ template:
                   {%- set ns.n = ns.n + 1 -%}
                   {%- set ns.sd = ns.sd + r - T -%}
                   {%- set ns.sr = ns.sr + r -%}
+                  {%- set ns.r = dict(ns.r, **{z.zone: r}) -%}
                 {%- endif -%}
               {%- endif -%}
             {%- endfor -%}
@@ -429,6 +458,55 @@ template:
                 {%- endif -%}
               {%- endfor -%}
             {%- endif -%}
+            {#- ---------- demand lift: on-grid HEAT, a room stalled short of its setpoint ---------- -#}
+            {%- set F = namespace(lift={}, zones={}, why='') -%}
+            {%- set lift_on = cfg.ladder and row in ['og_occ', 'og_vac'] and m.mode == 'heat'
+                 and is_state('input_boolean.hvac_demand_lift_' ~ cfg.area, 'on')
+                 and not is_state('input_boolean.cdale_halt_controls', 'on') -%}
+            {%- set lift_defrost = cfg.defrost is not none and is_state(cfg.defrost, 'on') -%}
+            {%- for zone, zd in L.zones.items() -%}
+              {%- set q = namespace(n=0, ref=none, ref_at=none, moved=none) -%}
+              {%- if lift_on and zd.hvac_mode == 'heat' and zone in ns.r -%}
+                {%- set room = ns.r[zone] -%}
+                {%- set short = zd.setpoint - room -%}
+                {%- if zone in p_lift -%}
+                  {%- set q.n = [p_lift[zone].n | int(0), K.lift_max_c] | min -%}
+                  {%- set q.ref = p_lift[zone].ref -%}
+                  {%- set q.ref_at = p_lift[zone].ref_at -%}
+                  {%- set q.moved = p_lift[zone].moved -%}
+                {%- endif -%}
+                {%- if short <= -K.lift_over_f -%}
+                  {%- set q.n = 0 -%}
+                  {%- set q.ref = none -%}
+                {%- elif short <= K.lift_done_f -%}
+                  {%- set q.ref = none -%}
+                  {%- if q.n > 0 and not lift_defrost
+                        and (q.moved is none or now_ts - as_timestamp(q.moved, 0) >= K.lift_down_min * 60) -%}
+                    {%- set q.n = q.n - 1 -%}
+                    {%- set q.moved = now_iso -%}
+                  {%- endif -%}
+                {%- elif short < K.lift_start_f -%}
+                  {%- set q.ref = none -%}
+                {%- elif q.ref is none or lift_defrost or room >= q.ref + K.lift_gain_f -%}
+                  {%- set q.ref = room | round(2) -%}
+                  {%- set q.ref_at = now_iso -%}
+                {%- elif now_ts - as_timestamp(q.ref_at, now_ts) >= K.lift_wait_min * 60 -%}
+                  {%- if q.n < K.lift_max_c -%}
+                    {%- set q.n = q.n + 1 -%}
+                    {%- set q.moved = now_iso -%}
+                    {%- set q.ref = room | round(2) -%}
+                    {%- set q.ref_at = now_iso -%}
+                  {%- else -%}
+                    {%- set F.why = F.why ~ '; ' ~ zone ~ " can't reach its setpoint: " ~ '%.1f' % short ~ ' °F short at full lift' -%}
+                  {%- endif -%}
+                {%- endif -%}
+                {%- set F.lift = dict(F.lift, **{zone: {'n': q.n, 'ref': q.ref, 'ref_at': q.ref_at if q.ref is not none else none, 'moved': q.moved}}) -%}
+                {%- if q.n > 0 -%}
+                  {%- set F.why = F.why ~ '; ' ~ zone ~ ' lift ' ~ q.n ~ ' °C (' ~ '%.1f' % short ~ ' °F short)' -%}
+                {%- endif -%}
+              {%- endif -%}
+              {%- set F.zones = dict(F.zones, **{zone: dict(zd, **{'lift': q.n if q.n > 0 else none})}) -%}
+            {%- endfor -%}
             {%- set running = L.zones.values() | selectattr('hvac_mode', 'ne', 'off') | list | length > 0 -%}
             {%- set out = {
                  'state': (m.mode if running else 'off'),
@@ -438,8 +516,8 @@ template:
                  'draw': (L.draw | round(0)) if L.draw is not none else none,
                  'allowance': (L.allow | round(0)) if L.allow is not none else none,
                  'mean': (x | round(2)) if x is not none else ((mean_r | round(2)) if mean_r is not none else none),
-                 'row': row, 'zones': L.zones, 'rule': rule,
-                 'why': cfg.area ~ ': ' ~ m.why } -%}
+                 'row': row, 'zones': F.zones, 'lift': F.lift, 'rule': rule,
+                 'why': cfg.area ~ ': ' ~ m.why ~ F.why } -%}
             {{ out }}
     sensor:
       - name: "hvac_family_desired"
@@ -460,6 +538,7 @@ template:
           mean: "{{ d.mean }}"
           row: "{{ d.row }}"
           zones: "{{ d.zones }}"
+          lift: "{{ d.lift }}"
           rule: "{{ d.rule }}"
           why: "{{ d.why }}"
 
@@ -575,6 +654,43 @@ template:
         icon: mdi:speedometer-medium
         state: *cap_state
 
+  # ---------------------------------------------------------------- demand lifts, for the IR nodes
+  # sensor.hvac_lift_<zone>: how many whole °C colder the node reports a stalled room (above). Unknown when
+  # there's none. The A-frame and basement never lift; theirs only keep the nodes' config the same.
+  - sensor:
+      - name: "hvac_lift_up_loft"
+        unique_id: hvac_lift_up_loft
+        icon: mdi:thermometer-chevron-up
+        state: &lift_state >-
+          {%- set M = {'up_loft': ['family', 'upstairs_loft'], 'down_kitchen': ['family', 'downstairs_kitchen'],
+                        'up_beds': ['bedrooms', 'upstairs_bedrooms'], 'down_beds': ['bedrooms', 'downstairs_bedrooms'],
+                        'aframe': ['a_frame', 'a_frame'], 'bsmt': ['basement', 'basement']} -%}
+          {%- set m = M[this.entity_id | replace('sensor.hvac_lift_', '')] -%}
+          {%- set zs = state_attr('sensor.hvac_' ~ m[0] ~ '_desired', 'zones') -%}
+          {%- set z = zs[m[1]] if (zs is mapping and m[1] in zs) else none -%}
+          {%- set lift = z.lift if (z is mapping and z.hvac_mode == 'heat') else none -%}
+          {{ lift if (lift is number and not is_state('input_boolean.cdale_halt_controls', 'on')) else none }}
+      - name: "hvac_lift_down_kitchen"
+        unique_id: hvac_lift_down_kitchen
+        icon: mdi:thermometer-chevron-up
+        state: *lift_state
+      - name: "hvac_lift_up_beds"
+        unique_id: hvac_lift_up_beds
+        icon: mdi:thermometer-chevron-up
+        state: *lift_state
+      - name: "hvac_lift_down_beds"
+        unique_id: hvac_lift_down_beds
+        icon: mdi:thermometer-chevron-up
+        state: *lift_state
+      - name: "hvac_lift_aframe"
+        unique_id: hvac_lift_aframe
+        icon: mdi:thermometer-chevron-up
+        state: *lift_state
+      - name: "hvac_lift_bsmt"
+        unique_id: hvac_lift_bsmt
+        icon: mdi:thermometer-chevron-up
+        state: *lift_state
+
 script:
   hvac_apply_zone:
     alias: "HVAC: apply one zone's desired mode and setpoint"
@@ -586,6 +702,7 @@ script:
       zone: {description: "upstairs_loft, ...", required: true}
       reason: {description: "change (desired state changed), reassert (node reconnected), startup / grid_known (cdale_log.yaml's startup sweep), or resume (the sweep after a halt: sent even if it looks the same)", required: true}
       prev_cap: {description: "the zone's cap before this change (logged when only the cap moved)", required: false}
+      prev_lift: {description: "the zone's demand lift before this change (likewise)", required: false}
     variables:
       sensor_id: "{{ 'sensor.hvac_' ~ area ~ '_desired' }}"
       ent: "{{ 'climate.' ~ zone ~ '_heat_pump_ir' }}"
@@ -599,6 +716,8 @@ script:
       want_sp: "{{ des.setpoint if des is mapping else none }}"
       want_cap: "{{ des.cap if (des is mapping and des.cap is number) else none }}"
       old_cap: "{{ prev_cap if prev_cap is number else none }}"
+      want_lift: "{{ des.lift if (des is mapping and des.lift is number) else 0 }}"
+      old_lift: "{{ prev_lift if prev_lift is number else 0 }}"
       cur_mode: "{{ states(ent) }}"
       cur_sp: "{{ state_attr(ent, 'temperature') }}"
       # after a halt (resume) everything is re-sent: a person may have used the remote meanwhile
@@ -607,15 +726,18 @@ script:
         {{ want_mode not in [none, 'off'] and is_number(want_sp)
            and (reason == 'resume' or not is_number(cur_sp) or (cur_sp | float - want_sp | float) | abs >= tol | float) }}
       cap_differs: "{{ reason == 'change' and want_cap != old_cap }}"
+      lift_differs: "{{ reason == 'change' and want_lift != old_lift }}"
       rule: >-
-        {{ 'reassert' if reason == 'reassert' else (des.rule if des is mapping and des.rule else state_attr(sensor_id, 'rule')) }}
+        {{ 'reassert' if reason == 'reassert'
+           else ('lift_up' if want_lift > old_lift else 'lift_down') if lift_differs and not (mode_differs or sp_differs or cap_differs)
+           else (des.rule if des is mapping and des.rule else state_attr(sensor_id, 'rule')) }}
     sequence:
       # Halt automated controls (cdale_halt.yaml): send nothing.
       - condition: template
         value_template: "{{ not is_state('input_boolean.cdale_halt_controls', 'on') }}"
       - condition: template
-        value_template: "{{ des is mapping and has_value(ent) and (mode_differs or sp_differs or cap_differs) }}"
-      # A cap alone needs nothing sent from here: sensor.hvac_cap_<zone> carries it to the node.
+        value_template: "{{ des is mapping and has_value(ent) and (mode_differs or sp_differs or cap_differs or lift_differs) }}"
+      # A cap or lift alone needs nothing sent from here: sensor.hvac_cap_/hvac_lift_<zone> carry them to the node.
       - if:
           - condition: template
             value_template: "{{ mode_differs or sp_differs }}"
@@ -641,16 +763,17 @@ script:
         data:
           controller: hvac
           rule: "{{ rule }}"
-          action: "{{ 'resume' if reason == 'resume' else 'set_mode' if mode_differs else 'set_setpoint' if sp_differs else 'set_cap' }}"
+          action: "{{ 'resume' if reason == 'resume' else 'set_mode' if mode_differs else 'set_setpoint' if sp_differs else 'set_cap' if cap_differs else 'set_lift' }}"
           area: "{{ area }}"
           zone: "{{ zone }}"
-          from: "{{ cur_mode }}{{ (' ' ~ cur_sp) if is_number(cur_sp) else '' }}{{ (' cap ' ~ old_cap) if cap_differs and old_cap is number else '' }}"
-          to: "{{ want_mode }}{{ (' ' ~ want_sp) if is_number(want_sp) else '' }}{{ (' cap ' ~ want_cap) if want_cap is number else '' }}"
+          from: "{{ cur_mode }}{{ (' ' ~ cur_sp) if is_number(cur_sp) else '' }}{{ (' cap ' ~ old_cap) if cap_differs and old_cap is number else '' }}{{ (' lift ' ~ old_lift) if lift_differs else '' }}"
+          to: "{{ want_mode }}{{ (' ' ~ want_sp) if is_number(want_sp) else '' }}{{ (' cap ' ~ want_cap) if want_cap is number else '' }}{{ (' lift ' ~ want_lift) if lift_differs or want_lift > 0 else '' }}"
           why: >-
             {{ ('node reconnected in ' ~ cur_mode ~ '; re-applying. ' if reason == 'reassert' else '') ~ (state_attr(sensor_id, 'why') or '') }}
           extra:
             setpoint: "{{ want_sp }}"
             cap: "{{ want_cap }}"
+            lift: "{{ want_lift }}"
             rung: "{{ state_attr(sensor_id, 'rung') }}"
             draw: "{{ state_attr(sensor_id, 'draw') }}"
             allowance: "{{ state_attr(sensor_id, 'allowance') }}"
@@ -691,6 +814,10 @@ automation:
                   {%- set pz = trigger.from_state.attributes.zones if (trigger.from_state and trigger.from_state.attributes.zones is mapping) else {} -%}
                   {%- set p = pz[repeat.item] if repeat.item in pz else none -%}
                   {{ p.cap if (p is mapping and p.cap is number) else none }}
+                prev_lift: >-
+                  {%- set pz = trigger.from_state.attributes.zones if (trigger.from_state and trigger.from_state.attributes.zones is mapping) else {} -%}
+                  {%- set p = pz[repeat.item] if repeat.item in pz else none -%}
+                  {{ p.lift if (p is mapping and p.lift is number) else none }}
 
   - id: hvac_reassert
     alias: "HVAC: re-apply a zone when its IR node reconnects"

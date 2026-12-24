@@ -19,8 +19,9 @@
 # every probe for the zone, sensor.hvac_temp_<zone> goes unavailable (NaN here) and
 # Follow Me stops after the ride-through. When HA comes back it re-applies every area's desired state.
 # Off-grid, HA may also cap the head's demand (sensor.hvac_cap_<zone>, see the
-# demand cap in yankee_midea_ir.h); the cap only shapes Follow Me, so it goes
-# when Follow Me does.
+# demand cap in yankee_midea_ir.h); on-grid it may lift the demand of a room
+# that has stalled (sensor.hvac_lift_<zone>, the demand lift). Both only shape
+# Follow Me, so they go when Follow Me does.
 
 substitutions:
   vertical_vane_supported: "false"
@@ -205,3 +206,12 @@ sensor:
     internal: true
     on_value:
       - lambda: id(midea_climate).set_demand_cap(x);
+  - platform: homeassistant
+    id: demand_lift_from_ha
+    # On-grid demand lift (hvac_control.yaml): whole degrees C the room is
+    # reported colder by while heating, so a stalled head asks the outdoor
+    # unit for more. Unavailable (NaN, the usual state) means no lift.
+    entity_id: sensor.hvac_lift_${ zone | replace('-', '_') }
+    internal: true
+    on_value:
+      - lambda: id(midea_climate).set_demand_lift(x);

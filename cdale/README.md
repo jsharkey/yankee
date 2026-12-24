@@ -82,6 +82,19 @@ outdoors than indoors, else COOL.
   remembered. A propane boiler at 40 °F (by hand, no HA control) is the freeze backstop for every room but the
   A-frame, which isn't on it.
 
+**Demand lift (on-grid heating, kitchen/loft and bedrooms).** Midea's manual calls what a head asks for its
+*capacity demand*: a code for its band of room minus setpoint, times its size. Measured in the cold, that
+demand tapers off while the room is still about 3-5 °C below the setpoint, so the house stalls short with
+the outdoor units at half power. The lift works like a furnace's second stage (W2):
+- **Up:** a room at least 1 °F below its setpoint that hasn't gained 0.5 °F in 30 min is reported 1 °C colder
+  than it is (Follow Me, so no beep and the same setpoint), up to 4 °C. A defrost restarts the wait.
+- **Down:** within 0.5 °F of the setpoint, 1 °C less every 10 min; none at once if it's 1 °F over.
+- **Never** off-grid (only the ladder's demand caps apply there), in COOL, without a room reading, or while
+  automated controls are halted. If HA is lost it ends with Follow Me, after 10 min.
+- **Off until switched on,** per outdoor unit: `input_boolean.hvac_demand_lift_family` and
+  `input_boolean.hvac_demand_lift_bedrooms`. `sensor.hvac_lift_<zone>` is the lift each IR node reads.
+- At full lift and still stalled, the heat pumps can't hold the setpoint; `why` says so.
+
 **The CYD panels:**
 - **On-grid:** warmer and cooler change the zone's T. A long press turns the zone's switch off; tapping
   the power icon turns it back on. The panel shows the zone's T (e.g. 70 °F), not the unit's setpoint (e.g. heat 68).
@@ -288,7 +301,7 @@ File integration). It's never purged, and it's included in backups.
 **Rule slugs:**
 - **heat pumps:** `ongrid_occupied_heat`, `ongrid_occupied_cool`, `vacant_heat`, `offgrid_window_heat`,
   `offgrid_window_cool`, `offgrid_vacant_heat`, `offgrid_window_closed`, `starting_mode`, `zone_off`,
-  `aux_off`, `load_shed`, `inputs_missing`, `ladder_up`, `ladder_down`, `ladder_floor`, `reassert`;
+  `aux_off`, `load_shed`, `inputs_missing`, `ladder_up`, `ladder_down`, `ladder_floor`, `lift_up`, `lift_down`, `reassert`;
 - **targets:** `reset_occupied`, `reset_startup`, `reset_resume`, `grid_return`;
 - **water heater:** `vacant`, `load_shed`, `grid_unknown`, `offgrid_no_window`, `offgrid_share`,
   `peak_block`, `probe_release`, `estimate_release`, `no_data_release`, `ongrid_normal`, `off_peak`;
