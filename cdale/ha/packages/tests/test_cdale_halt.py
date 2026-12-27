@@ -18,7 +18,7 @@ for k, v in ib.items():
     c.true("initial" not in v, k + ": no initial, so HA restores it (never reset)")
 c.eq([ib[k]["name"] for k in ("cdale_halt_controls", "cdale_halt_temperatures", "cdale_halt_follow_me_tweaks",
                                 "cdale_halt_experiments")],
-     ["Halt automated controls", "Halt automated temperatures", "Halt Follow Me tweaks", "Halt automated experiments"], "names")
+     ["Halt automated controls", "Halt automated temperatures entirely", "Halt automated temperature tweaks", "Halt automated experiments"], "names")
 
 # Nothing but a person changes them: no package writes to a halt switch.
 for f in glob.glob(os.path.join(PKG_DIR, "*.yaml")):

@@ -134,7 +134,7 @@ units or sign), or give the right one.
       where they're quick to reach (HA only; nothing to flash). Check once: turn on Halt automated
       controls, change a zone target or occupancy, and confirm nothing is sent (no beep, no `hvac`
       records); turn it off and confirm a `resume` pass re-sends every zone (one beep each) and the water
-      heater. Turn on Halt automated temperatures: `sensor.hvac_temp_<zone>` reads unknown, and after the
+      heater. Turn on Halt automated temperatures entirely: `sensor.hvac_temp_<zone>` reads unknown, and after the
       10-min ride-through each IR node logs `Follow Me stopped`; off again: Follow Me resumes. Alerts
       keep coming throughout, and no "Room probe lost" fires.
 - [ ] **Follow Me feed renamed:** the IR nodes now read `sensor.hvac_temp_<zone>` (hvac_probes.yaml),
