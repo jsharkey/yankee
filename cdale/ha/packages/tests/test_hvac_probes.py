@@ -25,7 +25,7 @@ c.eq(ir_zones, sorted(ZONES), "one sensor per IR node zone")
 c.true("filter_out: nan" not in open(os.path.join(MIDEA, "midea-ir.yaml")).read(),
        "the IR node lets NaN through (Follow Me stops)")
 
-HALT = "input_boolean.cdale_halt_temperatures"
+HALT = "input_boolean.cdale_halt_temperatures_entirely"
 blocks = {}
 for z in ZONES:
     b = pkg.block_of(f"temp_{z}")

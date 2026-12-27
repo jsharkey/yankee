@@ -91,7 +91,7 @@ the outdoor units at half power. The lift works like a furnace's second stage (W
 - **Down:** within 0.5 °F of the setpoint, 1 °C less every 10 min; none at once if it's 1 °F over.
 - **Never** off-grid (only the ladder's demand caps apply there), in COOL, without a room reading, or while
   automated controls are halted. If HA is lost it ends with Follow Me, after 10 min.
-- **On by default;** `input_boolean.cdale_halt_follow_me_tweaks` stops it (and the off-grid caps).
+- **On by default;** `input_boolean.cdale_halt_temperature_tweaks` stops it (and the off-grid caps).
   `sensor.hvac_lift_<zone>` is the lift each IR node reads.
 - At full lift and still stalled, the heat pumps can't hold the setpoint; `why` says so.
 
@@ -246,14 +246,14 @@ HA only; the ESPHome nodes don't know about them.
   re-assert over it while halted. **Released:** treated like an HA restart: the startup pass runs again
   (`resume`), the decisions start fresh, targets and zone switches are reset, and every zone and the
   water heater are re-sent their state, even where it looks unchanged.
-- **Halt automated temperatures entirely** (`input_boolean.cdale_halt_temperatures`): the Follow Me feeds the
+- **Halt automated temperatures entirely** (`input_boolean.cdale_halt_temperatures_entirely`): the Follow Me feeds the
   IR nodes read (`sensor.hvac_temp_<zone>`) go `unknown`, as if HA had no room temperature: each node rides
   through 10 min, then stops Follow Me and the unit runs on its own thermistor. HA keeps the real room
   temperatures in `sensor.temp_<zone>`, so the controllers and alerts carry on, and no probe-lost
   alert fires. Modes and setpoints are still sent. A setpoint outside the unit's 17-30 °C range (the
   55 °F vacant setpoint) then holds about 63 °F (17 °C), and the off-grid demand caps do nothing (they
   act through Follow Me). Released: Follow Me resumes.
-- **Halt automated temperature tweaks** (`input_boolean.cdale_halt_follow_me_tweaks`): Follow Me keeps going, but always
+- **Halt automated temperature tweaks** (`input_boolean.cdale_halt_temperature_tweaks`): Follow Me keeps going, but always
   carries the real room temperature. Stops the on-grid demand lift and the off-grid demand caps. Without
   caps a running head may draw full power, so the off-grid ladder restarts at rung 0 and only switches
   whole heads, each needing 2 kW of room. The offset for a setpoint outside the unit's range (the 55 °F
@@ -317,7 +317,7 @@ File integration). It's never purged, and it's included in backups.
   `alert_grid_change` (actions `alert`, `repeat`, `alert_more`, `cleared`, `grid_lost`, `grid_back`);
 - **room probes:** `probe_dropped`, `probe_restored`, `probe_all_lost`, `probe_back`;
 - **people:** `human_target`, `human_power`, `human_occupancy`, `human_share`, `human_climate`;
-- **halts:** `halt_controls`, `halt_temperatures`, `halt_experiments` (actions `halt`, `release`);
+- **halts:** `halt_controls`, `halt_temperatures_entirely`, `halt_experiments` (actions `halt`, `release`);
 - **bookkeeping:** `boot`, `reload`, `startup`, `resume` (the pass after a halt; its sends are logged with action `resume`), `startup_halted`, `startup_grid_unknown`, `startup_grid_known`, `snapshot`.
 
 **To summarise a season:**

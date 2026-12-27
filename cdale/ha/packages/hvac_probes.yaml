@@ -7,7 +7,7 @@
 #                            decision log's snapshot) and dashboards.
 #   sensor.hvac_temp_<zone>  the IR node's Follow Me feed (midea-ir.yaml reads sensor.hvac_temp_${zone},
 #                            with - as _): the same value, but `unknown` while
-#                            input_boolean.cdale_halt_temperatures is on (cdale_halt.yaml), the one place
+#                            input_boolean.cdale_halt_temperatures_entirely is on (cdale_halt.yaml), the one place
 #                            the halt applies. The node then sees no room temperature, rides through
 #                            10 min and stops Follow Me, exactly as when every probe is lost.
 #                            Attribute `halted`.
@@ -67,7 +67,7 @@ template:
         event: start
       # the Follow Me feed goes unknown at once when the temperature halt turns on (cdale_halt.yaml)
       - trigger: state
-        entity_id: input_boolean.cdale_halt_temperatures
+        entity_id: input_boolean.cdale_halt_temperatures_entirely
       - trigger: state
         entity_id: &src_up_loft
           - sensor.placeholder_up_loft_temperature             # PLACEHOLDER
@@ -153,9 +153,9 @@ template:
         unit_of_measurement: "°F"
         state_class: measurement
         availability: *avail
-        state: &feed_state "{{ none if is_state('input_boolean.cdale_halt_temperatures', 'on') else probe.f }}"
+        state: &feed_state "{{ none if is_state('input_boolean.cdale_halt_temperatures_entirely', 'on') else probe.f }}"
         attributes: &feed_attrs
-          halted: "{{ is_state('input_boolean.cdale_halt_temperatures', 'on') }}"
+          halted: "{{ is_state('input_boolean.cdale_halt_temperatures_entirely', 'on') }}"
 
   - triggers:
       - trigger: time_pattern
@@ -164,7 +164,7 @@ template:
         event: start
       # the Follow Me feed goes unknown at once when the temperature halt turns on (cdale_halt.yaml)
       - trigger: state
-        entity_id: input_boolean.cdale_halt_temperatures
+        entity_id: input_boolean.cdale_halt_temperatures_entirely
       - trigger: state
         entity_id: &src_down_kitchen
           - sensor.placeholder_down_kitchen_temperature        # PLACEHOLDER
@@ -198,7 +198,7 @@ template:
         event: start
       # the Follow Me feed goes unknown at once when the temperature halt turns on (cdale_halt.yaml)
       - trigger: state
-        entity_id: input_boolean.cdale_halt_temperatures
+        entity_id: input_boolean.cdale_halt_temperatures_entirely
       - trigger: state
         entity_id: &src_up_beds
           - sensor.placeholder_up_beds_temperature             # PLACEHOLDER
@@ -232,7 +232,7 @@ template:
         event: start
       # the Follow Me feed goes unknown at once when the temperature halt turns on (cdale_halt.yaml)
       - trigger: state
-        entity_id: input_boolean.cdale_halt_temperatures
+        entity_id: input_boolean.cdale_halt_temperatures_entirely
       - trigger: state
         entity_id: &src_down_beds
           - sensor.placeholder_down_beds_temperature           # PLACEHOLDER
@@ -266,7 +266,7 @@ template:
         event: start
       # the Follow Me feed goes unknown at once when the temperature halt turns on (cdale_halt.yaml)
       - trigger: state
-        entity_id: input_boolean.cdale_halt_temperatures
+        entity_id: input_boolean.cdale_halt_temperatures_entirely
       - trigger: state
         entity_id: &src_aframe
           - sensor.placeholder_aframe_temperature              # PLACEHOLDER
@@ -300,7 +300,7 @@ template:
         event: start
       # the Follow Me feed goes unknown at once when the temperature halt turns on (cdale_halt.yaml)
       - trigger: state
-        entity_id: input_boolean.cdale_halt_temperatures
+        entity_id: input_boolean.cdale_halt_temperatures_entirely
       - trigger: state
         entity_id: &src_bsmt
           - sensor.placeholder_bsmt_temperature                # PLACEHOLDER

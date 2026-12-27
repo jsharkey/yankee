@@ -8,15 +8,15 @@ PKG_DIR = os.path.dirname(HERE)
 c = Checker("cdale_halt")
 halt = Package("cdale_halt.yaml")
 H = "input_boolean.cdale_halt_controls"
-T = "input_boolean.cdale_halt_temperatures"
+T = "input_boolean.cdale_halt_temperatures_entirely"
 X = "input_boolean.cdale_halt_experiments"
-F = "input_boolean.cdale_halt_follow_me_tweaks"
+F = "input_boolean.cdale_halt_temperature_tweaks"
 ib = halt.doc["input_boolean"]
-c.eq(sorted(ib), ["cdale_halt_controls", "cdale_halt_experiments", "cdale_halt_follow_me_tweaks", "cdale_halt_temperatures"],
+c.eq(sorted(ib), ["cdale_halt_controls", "cdale_halt_experiments", "cdale_halt_temperature_tweaks", "cdale_halt_temperatures_entirely"],
      "four switches")
 for k, v in ib.items():
     c.true("initial" not in v, k + ": no initial, so HA restores it (never reset)")
-c.eq([ib[k]["name"] for k in ("cdale_halt_controls", "cdale_halt_temperatures", "cdale_halt_follow_me_tweaks",
+c.eq([ib[k]["name"] for k in ("cdale_halt_controls", "cdale_halt_temperatures_entirely", "cdale_halt_temperature_tweaks",
                                 "cdale_halt_experiments")],
      ["Halt automated controls", "Halt automated temperatures entirely", "Halt automated temperature tweaks", "Halt automated experiments"], "names")
 
@@ -34,7 +34,7 @@ for f in nodes:
     c.true("cdale_halt" not in open(f).read(), os.path.relpath(f, ESPHOME) + ": no ESPHome node reads the halts")
 # The temperature halt is the IR feed going unknown; the room sensors HA reads are never halted.
 probes = open(os.path.join(PKG_DIR, "hvac_probes.yaml")).read()
-c.eq(probes.count("cdale_halt_temperatures', 'on') else probe.f"), 1, "the feed state (shared anchor)")
+c.eq(probes.count("cdale_halt_temperatures_entirely', 'on') else probe.f"), 1, "the feed state (shared anchor)")
 for f in ("hvac_control.yaml", "alerts.yaml", "water_heater_model.yaml", "cdale_log.yaml"):
     txt = open(os.path.join(PKG_DIR, f)).read()
     c.true("sensor.hvac_temp_up_loft" not in txt and "sensor.hvac_temp_bsmt" not in txt and "'sensor.hvac_temp_' ~" not in txt,
@@ -57,6 +57,8 @@ for eid, to, act in ((H, "on", "halt"), (H, "off", "release"), (T, "on", "halt")
     c.eq((w.render(d["rule"], variables=v), w.render(d["action"], variables=v)),
          ("halt_" + eid.split("cdale_halt_")[1], act), f"log {eid} {to}")
     c.eq(v["source"], "ui", "source ui")
+    if to == "on":
+        c.true({H: "controls left", T: "stop Follow Me", F: "no demand lift"}[eid] in w.render(d["why"], variables=v), f"why {eid}")
 
 # ---------------------------------------------------------------- HVAC apply
 hc = Package("hvac_control.yaml")

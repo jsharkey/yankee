@@ -451,7 +451,7 @@ def lifts(a):
     return {z: v["lift"] for z, v in a["zones"].items()}
 
 
-TWEAKS = "input_boolean.cdale_halt_follow_me_tweaks"
+TWEAKS = "input_boolean.cdale_halt_temperature_tweaks"
 
 
 def stalled(area="bedrooms", on=True, temp=65.0, **kw):

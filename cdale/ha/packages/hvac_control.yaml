@@ -67,7 +67,7 @@
 #   floor     : allowance < LADDER_FLOOR_W (600) -> rung 0 (via rung 1 if the gap hasn't passed).
 #   defrost   : while binary_sensor.heat_pump_<living|bedrooms>_defrost is on, over-budget is ignored.
 #   window    : opens at rung 0 and climbs; closes -> rung 0, off.
-#   caps halted: with input_boolean.cdale_halt_follow_me_tweaks on (cdale_halt.yaml) no head is capped,
+#   caps halted: with input_boolean.cdale_halt_temperature_tweaks on (cdale_halt.yaml) no head is capped,
 #               so the ladder only switches whole heads: LADDER_RUNGS_UNCAPPED, and a step up needs a
 #               full head's worth of room (LADDER_UP_MARGIN_UNCAPPED_W, 2000). Turning the halt on or
 #               off restarts the ladder at rung 0.
@@ -211,7 +211,7 @@ template:
           - input_boolean.hvac_power_downstairs_bedrooms
           - input_boolean.hvac_power_a_frame
           - input_boolean.hvac_power_basement
-          - input_boolean.cdale_halt_follow_me_tweaks
+          - input_boolean.cdale_halt_temperature_tweaks
           - input_boolean.cdale_halt_controls
     action:
       - variables:
@@ -255,7 +255,7 @@ template:
             {%- set offgrid = is_state('binary_sensor.offgrid_active', 'on') -%}
             {%- set occ = is_state('input_boolean.house_awake', 'on') -%}
             {%- set window = is_state('binary_sensor.offgrid_solar_window', 'on') -%}
-            {%- set tweaks_halted = is_state('input_boolean.cdale_halt_follow_me_tweaks', 'on') -%}
+            {%- set tweaks_halted = is_state('input_boolean.cdale_halt_temperature_tweaks', 'on') -%}
             {%- set shed = is_state('binary_sensor.offgrid_load_shed_aux_heat_pumps', 'on') -%}
             {%- set ns = namespace(n=0, sd=0, sr=0, on=[], t={}, r={}) -%}
             {%- for z in cfg.zones -%}
@@ -683,7 +683,7 @@ template:
           {%- set z = zs[m[1]] if (zs is mapping and m[1] in zs) else none -%}
           {%- set lift = z.lift if (z is mapping and z.hvac_mode == 'heat') else none -%}
           {{ lift if (lift is number and not is_state('input_boolean.cdale_halt_controls', 'on')
-                       and not is_state('input_boolean.cdale_halt_follow_me_tweaks', 'on')) else none }}
+                       and not is_state('input_boolean.cdale_halt_temperature_tweaks', 'on')) else none }}
       - name: "hvac_lift_down_kitchen"
         unique_id: hvac_lift_down_kitchen
         icon: mdi:thermometer-chevron-up
