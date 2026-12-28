@@ -12,8 +12,8 @@ from harness import Package, World, Checker, This, native, truthy  # noqa: E402
 c = Checker("alerts")
 pkg = Package("alerts.yaml")
 TXT = open(pkg.path).read()
-NAMES = ["boiler_firing", "house_cold", "battery_low", "battery_heating", "well_running", "node_offline",
-         "grid_unknown", "grid_disagree", "water_leak"]
+NAMES = ["boiler_firing", "house_cold", "battery_low", "battery_heating", "water_leak", "node_offline",
+         "grid_unknown", "grid_disagree"]
 ROOMS = {"sensor.temp_up_loft": "upstairs loft", "sensor.temp_down_kitchen": "kitchen",
          "sensor.temp_up_beds": "upstairs bedrooms", "sensor.temp_down_beds": "downstairs bedrooms",
          "sensor.temp_aframe": "A-frame", "sensor.temp_bsmt": "basement"}
@@ -75,7 +75,6 @@ def minutes(hms):
 DELAYS = {("boiler_firing", "delay_on"): "BOILER_FIRING_MIN", ("boiler_firing", "delay_off"): "BOILER_CLEAR_MIN",
           ("house_cold", "delay_on"): "COLD_MIN", ("house_cold", "delay_off"): "COLD_CLEAR_MIN",
           ("battery_low", "delay_on"): "SOC_LOW_MIN", ("battery_low", "delay_off"): "SOC_CLEAR_MIN",
-          ("well_running", "delay_on"): "WELL_MIN", ("well_running", "delay_off"): "WELL_CLEAR_MIN",
           ("water_leak", "delay_on"): "LEAK_MIN",
           ("node_offline", "delay_off"): "NODE_CLEAR_MIN",
           ("grid_unknown", "delay_on"): "GRID_UNKNOWN_MIN", ("grid_unknown", "delay_off"): "GRID_UNKNOWN_CLEAR_MIN",
@@ -192,16 +191,6 @@ c.eq(state(bh_world(), "battery_heating", this("battery_heating", "on"), {"id": 
 at = attrs(bh_world(hp=(0.3, 0.25, 0, 0.1), el=0, unit="kW"), "battery_heating", trigger={"id": "hp"})
 c.eq((at["hp_w"], at["element_w"], at["cause"], at["soc"]), (650, 0, "hp", 60.0), "battery_heating attributes")
 
-# ---------------------------------------------------------------- well_running
-for v, unit, valve, want in (("800", None, "closed", True), ("800", None, "open", False), ("800", None, "opening", False),
-                             ("150", None, "closed", False), ("0.8", "kW", "closed", True), ("0.15", "kW", "closed", False),
-                             ("800", None, "unavailable", True)):
-    w = World({WELL: v, VALVE: valve}, attrs={(WELL, "unit_of_measurement"): unit} if unit else {})
-    c.eq(state(w, "well_running"), want, f"well {v}{unit or ''} valve {valve}")
-c.eq(avail(World({WELL: "unavailable"}), "well_running"), False, "well unavailable")
-c.eq(attrs(World({WELL: "0.75", VALVE: "closed"}, attrs={(WELL, "unit_of_measurement"): "kW"}), "well_running"),
-     {"well_w": 750, "valve": "closed"}, "well attributes")
-
 # ---------------------------------------------------------------- water_leak
 BUSY = "binary_sensor.well_pump_busy"
 busy = pkg.entity("well_pump_busy")
@@ -254,6 +243,7 @@ c.eq(leak_on_after(LEAK[:22] + [11] + LEAK[22:]), None, "one 11-min rest starts 
 c.eq(leak_on_after([8] * 9), None, "busy use, 80 min without a 10-min rest")
 c.eq(leak_on_after([4, 3, 19, 6, 28, 9, 12, 5, 36] * 6), None, "a busy day, with longer rests")
 c.eq(leak_on_after([9] * 30), 180, "a slower leak, every 10 min")
+c.eq(leak_on_after([], run_s=4 * 3600), 180, "a pump that never stops")
 c.eq(leak_on_after([30] * 30), None, "pump every half hour")
 
 # ---------------------------------------------------------------- node_offline
@@ -298,7 +288,6 @@ EX = {
                    "coldest_f": 36.0},
     "battery_low": {"soc": 22.0, "offgrid": "on"},
     "battery_heating": {"hp_w": 900, "element_w": 0, "cause": "hp", "soc": 55.0},
-    "well_running": {"well_w": 800, "valve": "closed"},
     "water_leak": {"since": "2026-12-15T08:54:00+00:00", "well_w": 0, "valve": "closed"},
     "node_offline": {"names": ["A-frame heat pump", "water heater switch"]},
     "grid_unknown": {"missing": ["the 18kPV inverter", "the Emporia grid CTs"]},
@@ -307,7 +296,7 @@ EX = {
 WANT = {"boiler_firing": ["135 W", "kitchen 40.2 °F", "off-grid, solar window closed"],
         "house_cold": ["kitchen 37.5 °F, A-frame 36.0 °F.", "propane"],
         "battery_low": ["22.0 %", "15 %"], "battery_heating": ["heat pumps draw 900 W", "SOC 55.0 %"],
-        "well_running": ["800 W", "valve closed"], "water_leak": ["for 3.1 h without", "valve closed", "toilet"],
+        "water_leak": ["for 3.1 h without", "valve closed", "toilet"],
         "node_offline": ["A-frame heat pump, water heater switch"],
         "grid_unknown": ["the 18kPV inverter or the Emporia grid CTs", "water heater is off"],
         "grid_disagree": ["0.0 Hz, EPS 2400.0 W", "1.2 W on the mains", "fuse or breaker"]}
@@ -352,9 +341,9 @@ for start in (t0, t0.replace(minute=0, second=0), t0.replace(minute=9, second=59
     tick = start.replace(minute=start.minute - start.minute % 10, second=0) + dt.timedelta(minutes=10)
     while tick < start + dt.timedelta(hours=9):
         for jitter in (dt.timedelta(milliseconds=3),):   # time_pattern fires just after the mark
-            w = World({"binary_sensor.alert_house_cold": "on", "binary_sensor.alert_well_running": "off"},
+            w = World({"binary_sensor.alert_house_cold": "on", "binary_sensor.alert_water_leak": "off"},
                       now=tick + jitter, changed={"binary_sensor.alert_house_cold": start,
-                                                  "binary_sensor.alert_well_running": start})
+                                                  "binary_sensor.alert_water_leak": start})
             if w.value(DUE, variables={"trigger": {"id": "repeat"}}):
                 hits.append((tick - start).total_seconds() / 3600)
         tick += dt.timedelta(minutes=10)
@@ -396,9 +385,9 @@ c.true("element draws 5300 W" in msg, msg)
 
 # cleared
 cl = pkg.automation("alerts_cleared")["actions"][0]["data"]
-tr = {"entity_id": "binary_sensor.alert_well_running",
+tr = {"entity_id": "binary_sensor.alert_water_leak",
       "from_state": This("on", last_changed=now - dt.timedelta(minutes=42)), "to_state": This("off", last_changed=now)}
-c.eq(World().render(cl["rule"], variables={"trigger": tr}), "alert_well_running", "cleared rule")
+c.eq(World().render(cl["rule"], variables={"trigger": tr}), "alert_water_leak", "cleared rule")
 c.eq(cl["action"], "cleared", "cleared action")
 c.true("ended after 42 min" in World().render(cl["why"], variables={"trigger": tr}), "cleared why")
 

@@ -275,8 +275,7 @@ in `sensor.alert_tunables`.
 | `house_cold` | a boiler-heated room (all but the A-frame) below 38 °F for 15 min: colder than the boiler should allow (boiler or propane failed?) |
 | `battery_low` | off-grid with the battery under 25% for 2 min (clears at 30%) |
 | `battery_heating` | off-grid, outside the solar window, the heat pumps over 500 W for 10 min or the element over 1 kW for 2 min |
-| `well_running` | the well pump running 20 min with the sprinkler valve not open (leak or burst pipe?) |
-| `water_leak` | the well pump cycling for 3 h without ever resting 10 min, with the sprinkler valve not open: a steady draw such as a running toilet. Set to avoid false alarms, so a leak under ~1 gal/min isn't seen; a 3 h hose or hot-tub fill does alert |
+| `water_leak` | the well pump running or cycling for 3 h without ever resting 10 min, with the sprinkler valve not open: a steady draw such as a running toilet, or a burst pipe. Set to avoid false alarms, so a leak under ~1 gal/min isn't seen; a 3 h hose or hot-tub fill does alert |
 | `node_offline` | an IR node, the water heater, the inverter link or the Emporia monitor unavailable for 30 min |
 | `grid_unknown` | neither the inverter nor the Emporia grid CTs report for 10 min: nothing can tell on-grid from off-grid |
 | `grid_disagree` | the inverter says off-grid but the Emporia grid CTs still see current (over 0.3 W) for 15 min: the 18kPV's grid fuse or breaker has likely tripped (15 min outlasts the inverter's ~5 min reconnect wait after a real outage) |
@@ -314,7 +313,7 @@ File integration). It's never purged, and it's included in backups.
 - **window and spare solar:** `window_open`, `window_close`, `raise`, `hold`, `lower`, `cloud_ride` (the spare-solar phases are raise / hold / lower);
 - **watchdog:** `ir_uart_mismatch`, `ir_uart_agree`, `ir_xye_mismatch`, `ir_xye_agree`;
 - **alerts:** `alert_boiler_firing`, `alert_house_cold`, `alert_battery_low`, `alert_battery_heating`,
-  `alert_well_running`, `alert_node_offline`, `alert_grid_unknown`, `alert_grid_disagree`, `alert_water_leak`,
+  `alert_water_leak`, `alert_node_offline`, `alert_grid_unknown`, `alert_grid_disagree`,
   `alert_grid_change` (actions `alert`, `repeat`, `alert_more`, `cleared`, `grid_lost`, `grid_back`);
 - **room probes:** `probe_dropped`, `probe_restored`, `probe_all_lost`, `probe_back`;
 - **people:** `human_target`, `human_power`, `human_occupancy`, `human_share`, `human_climate`;

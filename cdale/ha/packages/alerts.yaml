@@ -32,13 +32,10 @@
 #                    off when neither holds for BATTERY_HEATING_CLEAR_MIN. Limitation: a template trigger
 #                    doesn't fire for a condition already true when HA starts; the sensor keeps its state
 #                    across a restart and is re-checked then. Attributes: hp_w, element_w, cause.
-#   well_running     the well pump draws > WELL_W continuously for WELL_MIN while the sprinkler main valve
-#                    isn't open (or opening): a leak, a burst pipe or a tap left running. The pressure tank
-#                    makes normal use cycle the pump. Attributes: well_w, valve.
 #   water_leak       the well pump keeps cycling without ever resting LEAK_REST_MIN, for LEAK_MIN, with the
 #                    sprinkler main valve not open: a steady draw (a running toilet, a hose left on) that
-#                    empties the pressure tank again and again. well_running can't see this: each run is
-#                    only ~1 min. Built from binary_sensor.well_pump_busy (the pump ran, sprinklers aside,
+#                    empties the pressure tank again and again, ~1 min per run. A pump that never stops (a
+#                    burst pipe) counts too, also after LEAK_MIN. Built from binary_sensor.well_pump_busy (the pump ran, sprinklers aside,
 #                    in the last LEAK_REST_MIN). Tuned to avoid false alarms: a real toilet leak (~2 gal/min)
 #                    ran the pump every 3-7 min for 4 h, never resting over 6 min, while in two busy
 #                    holiday weeks normal use never went longer than 76 min without a 10-min rest. Filling a
@@ -70,8 +67,8 @@
 #
 # Entities
 #   binary_sensor.alert_boiler_firing, binary_sensor.alert_house_cold, binary_sensor.alert_battery_low,
-#   binary_sensor.alert_battery_heating, binary_sensor.alert_well_running, binary_sensor.alert_node_offline,
-#   binary_sensor.alert_grid_unknown, binary_sensor.alert_grid_disagree, binary_sensor.alert_water_leak
+#   binary_sensor.alert_battery_heating, binary_sensor.alert_water_leak, binary_sensor.alert_node_offline,
+#   binary_sensor.alert_grid_unknown, binary_sensor.alert_grid_disagree
 #   binary_sensor.well_pump_busy   the input to water_leak (not an alert)
 #   sensor.alert_tunables   state = the number of alerts on; attribute `tunables` (every tunable below)
 #
@@ -82,7 +79,7 @@
 #   SOC_LOW_PCT 25 %, SOC_CLEAR_PCT 30 %, SOC_LOW_MIN 2, SOC_CLEAR_MIN 10
 #   HP_BATTERY_W 500 W, HP_BATTERY_MIN 10, ELEMENT_BATTERY_W 1000 W, ELEMENT_BATTERY_MIN 2,
 #   BATTERY_HEATING_CLEAR_MIN 5
-#   WELL_W 200 W, WELL_MIN 20, WELL_CLEAR_MIN 5, LEAK_REST_MIN 10, LEAK_MIN 180
+#   WELL_W 200 W, LEAK_REST_MIN 10, LEAK_MIN 180
 #   NODE_OFFLINE_MIN 30, NODE_CLEAR_MIN 2, NODES
 #   GRID_UNKNOWN_MIN 10, GRID_UNKNOWN_CLEAR_MIN 2, GRID_DISAGREE_MIN 15, GRID_DISAGREE_CLEAR_MIN 5,
 #   EMPORIA_GRID_MIN_W 0.3 W (as the gate's fallback in offgrid_core.yaml)
@@ -102,9 +99,8 @@ template:
         state: >-
           {{ expand(['binary_sensor.alert_boiler_firing', 'binary_sensor.alert_house_cold',
                      'binary_sensor.alert_battery_low', 'binary_sensor.alert_battery_heating',
-                     'binary_sensor.alert_well_running', 'binary_sensor.alert_node_offline',
-                     'binary_sensor.alert_grid_unknown', 'binary_sensor.alert_grid_disagree',
-                     'binary_sensor.alert_water_leak'])
+                     'binary_sensor.alert_water_leak', 'binary_sensor.alert_node_offline',
+                     'binary_sensor.alert_grid_unknown', 'binary_sensor.alert_grid_disagree'])
              | selectattr('state', 'eq', 'on') | list | count }}
         attributes:
           tunables: >-
@@ -115,7 +111,7 @@ template:
                 'SOC_LOW_PCT': 25, 'SOC_CLEAR_PCT': 30, 'SOC_LOW_MIN': 2, 'SOC_CLEAR_MIN': 10,
                 'HP_BATTERY_W': 500, 'HP_BATTERY_MIN': 10, 'ELEMENT_BATTERY_W': 1000,
                 'ELEMENT_BATTERY_MIN': 2, 'BATTERY_HEATING_CLEAR_MIN': 5,
-                'WELL_W': 200, 'WELL_MIN': 20, 'WELL_CLEAR_MIN': 5, 'LEAK_REST_MIN': 10, 'LEAK_MIN': 180,
+                'WELL_W': 200, 'LEAK_REST_MIN': 10, 'LEAK_MIN': 180,
                 'NODE_OFFLINE_MIN': 30, 'NODE_CLEAR_MIN': 2,
                 'GRID_UNKNOWN_MIN': 10, 'GRID_UNKNOWN_CLEAR_MIN': 2, 'GRID_DISAGREE_MIN': 15,
                 'GRID_DISAGREE_CLEAR_MIN': 5, 'EMPORIA_GRID_MIN_W': 0.3,
@@ -235,24 +231,6 @@ template:
         attributes:
           soc: "{{ states('sensor.18kpv_battery_soc') | float(none) }}"
           offgrid: "{{ states('binary_sensor.offgrid_active') }}"
-
-      # ------------------------------------------------------------ well_running
-      - name: "Alert Well Running"
-        unique_id: alert_well_running
-        icon: mdi:water-pump
-        delay_on: "00:20:00"     # WELL_MIN
-        delay_off: "00:05:00"    # WELL_CLEAR_MIN
-        availability: "{{ is_number(states('sensor.emporia_monitor_well_power')) }}"   # PLACEHOLDER
-        state: >-
-          {%- set WELL_W = 200 -%}
-          {%- set e = 'sensor.emporia_monitor_well_power' -%}
-          {%- set w = states(e) | float(0) * (1000 if state_attr(e, 'unit_of_measurement') == 'kW' else 1) -%}
-          {{ w > WELL_W and states('valve.sprinkler_main_valve') not in ['open', 'opening'] }}
-        attributes:
-          well_w: >-
-            {%- set e = 'sensor.emporia_monitor_well_power' -%}
-            {{ (states(e) | float(0) * (1000 if state_attr(e, 'unit_of_measurement') == 'kW' else 1)) | round(0) }}
-          valve: "{{ states('valve.sprinkler_main_valve') }}"   # PLACEHOLDER
 
       # ------------------------------------------------------------ water_leak
       # the pump ran in the last LEAK_REST_MIN (time with the sprinkler valve open doesn't count)
@@ -481,11 +459,10 @@ automation:
           - binary_sensor.alert_house_cold
           - binary_sensor.alert_battery_low
           - binary_sensor.alert_battery_heating
-          - binary_sensor.alert_well_running
+          - binary_sensor.alert_water_leak
           - binary_sensor.alert_node_offline
           - binary_sensor.alert_grid_unknown
           - binary_sensor.alert_grid_disagree
-          - binary_sensor.alert_water_leak
         # from off, unknown (true at start) or unavailable (a sensor came back with the condition holding)
         not_from: "on"
         to: "on"
@@ -507,9 +484,8 @@ automation:
               {%- set n = namespace(d=[]) -%}
               {%- for s in expand(['binary_sensor.alert_boiler_firing', 'binary_sensor.alert_house_cold',
                                    'binary_sensor.alert_battery_low', 'binary_sensor.alert_battery_heating',
-                                   'binary_sensor.alert_well_running', 'binary_sensor.alert_node_offline',
-                                   'binary_sensor.alert_grid_unknown', 'binary_sensor.alert_grid_disagree',
-                                   'binary_sensor.alert_water_leak'])
+                                   'binary_sensor.alert_water_leak', 'binary_sensor.alert_node_offline',
+                                   'binary_sensor.alert_grid_unknown', 'binary_sensor.alert_grid_disagree'])
                     if s.state == 'on' -%}
                 {%- set age = t - as_timestamp(s.last_changed) -%}
                 {%- if age >= p and age % p < 600 -%}{%- set n.d = n.d + [s.entity_id] -%}{%- endif -%}
@@ -528,7 +504,7 @@ automation:
                 title: >-
                   {{ {'boiler_firing': 'Boiler is firing', 'house_cold': 'House is cold',
                       'battery_low': 'Battery low (off-grid)', 'battery_heating': 'Heating from the battery',
-                      'well_running': 'Well pump running', 'water_leak': 'Possible water leak', 'node_offline': 'Node offline',
+                      'water_leak': 'Possible water leak', 'node_offline': 'Node offline',
                       'grid_unknown': 'Grid state unknown', 'grid_disagree': 'Inverter off-grid, grid present'}.get(name, name) }}
                 message: >-
                   {%- set e = alert -%}
@@ -553,12 +529,9 @@ automation:
                     {{ 'the heat pumps draw ' ~ state_attr(e, 'hp_w') ~ ' W' if state_attr(e, 'cause') == 'hp'
                        else 'the water-heater element draws ' ~ state_attr(e, 'element_w') ~ ' W' }}
                     from the battery (SOC {{ state_attr(e, 'soc') }} %). The controllers should have stopped it.
-                  {%- elif name == 'well_running' -%}
-                    The well pump has run at {{ state_attr(e, 'well_w') }} W for 20 min without a break, with the
-                    sprinkler valve {{ state_attr(e, 'valve') }}: a leak, a burst pipe or a tap left running?
                   {%- elif name == 'water_leak' -%}
                     {%- set t = as_timestamp(state_attr(e, 'since'), none) -%}
-                    The well pump has kept cycling for {{ ((as_timestamp(now()) - t) / 3600) | round(1) ~ ' h' if t is not none
+                    The well pump has kept running or cycling for {{ ((as_timestamp(now()) - t) / 3600) | round(1) ~ ' h' if t is not none
                     else 'over 3 h' }} without a 10 min rest, with the sprinkler valve {{ state_attr(e, 'valve') }}:
                     something is steadily using water. Check for a running toilet, a hose or a tap left on.
                   {%- elif name == 'node_offline' -%}
@@ -578,7 +551,7 @@ automation:
                   {%- set e = alert -%}
                   {%- set KEYS = {'boiler_firing': ['boiler_w', 'coldest_f'], 'house_cold': ['coldest_f'],
                                   'battery_low': ['soc'], 'battery_heating': ['hp_w', 'element_w', 'soc'],
-                                  'well_running': ['well_w'], 'water_leak': ['since'], 'node_offline': [], 'grid_unknown': [],
+                                  'water_leak': ['since'], 'node_offline': [], 'grid_unknown': [],
                                   'grid_disagree': ['grid_hz', 'eps_w', 'emporia_w']} -%}
                   {%- set n = namespace(d={}) -%}
                   {%- for k in KEYS.get(name, []) -%}{%- set n.d = dict(n.d, **{k: state_attr(e, k)}) -%}{%- endfor -%}
