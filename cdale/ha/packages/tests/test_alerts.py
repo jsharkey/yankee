@@ -13,7 +13,7 @@ c = Checker("alerts")
 pkg = Package("alerts.yaml")
 TXT = open(pkg.path).read()
 NAMES = ["boiler_firing", "house_cold", "battery_low", "battery_heating", "well_running", "node_offline",
-         "grid_unknown", "grid_disagree"]
+         "grid_unknown", "grid_disagree", "water_leak"]
 ROOMS = {"sensor.temp_up_loft": "upstairs loft", "sensor.temp_down_kitchen": "kitchen",
          "sensor.temp_up_beds": "upstairs bedrooms", "sensor.temp_down_beds": "downstairs bedrooms",
          "sensor.temp_aframe": "A-frame", "sensor.temp_bsmt": "basement"}
@@ -76,6 +76,7 @@ DELAYS = {("boiler_firing", "delay_on"): "BOILER_FIRING_MIN", ("boiler_firing", 
           ("house_cold", "delay_on"): "COLD_MIN", ("house_cold", "delay_off"): "COLD_CLEAR_MIN",
           ("battery_low", "delay_on"): "SOC_LOW_MIN", ("battery_low", "delay_off"): "SOC_CLEAR_MIN",
           ("well_running", "delay_on"): "WELL_MIN", ("well_running", "delay_off"): "WELL_CLEAR_MIN",
+          ("water_leak", "delay_on"): "LEAK_MIN",
           ("node_offline", "delay_off"): "NODE_CLEAR_MIN",
           ("grid_unknown", "delay_on"): "GRID_UNKNOWN_MIN", ("grid_unknown", "delay_off"): "GRID_UNKNOWN_CLEAR_MIN",
           ("grid_disagree", "delay_on"): "GRID_DISAGREE_MIN", ("grid_disagree", "delay_off"): "GRID_DISAGREE_CLEAR_MIN"}
@@ -201,6 +202,60 @@ c.eq(avail(World({WELL: "unavailable"}), "well_running"), False, "well unavailab
 c.eq(attrs(World({WELL: "0.75", VALVE: "closed"}, attrs={(WELL, "unit_of_measurement"): "kW"}), "well_running"),
      {"well_w": 750, "valve": "closed"}, "well attributes")
 
+# ---------------------------------------------------------------- water_leak
+BUSY = "binary_sensor.well_pump_busy"
+busy = pkg.entity("well_pump_busy")
+c.eq(minutes(busy["delay_off"]), tun["LEAK_REST_MIN"], "well_pump_busy delay_off")
+c.true("delay_on" not in busy and "delay_off" not in ent("water_leak"), "no other delays")
+c.eq(ent("water_leak")["device_class"], "problem", "a problem sensor")
+for v, unit, valve, want in (("2500", None, "closed", True), ("0", None, "closed", False), ("2500", None, "open", False),
+                             ("2500", None, "opening", False), ("2.5", "kW", "closed", True), ("2500", None, "unavailable", True)):
+    w = World({WELL: v, VALVE: valve}, attrs={(WELL, "unit_of_measurement"): unit} if unit else {})
+    c.eq(truthy(w.render(busy["state"])), want, f"busy {v}{unit or ''} valve {valve}")
+for v, want in (("0", True), ("unavailable", False)):
+    w = World({WELL: v})
+    c.eq((native(w.render(busy["availability"])), avail(w, "water_leak")), (want, want), f"availability {v}")
+for st, want in (("on", True), ("off", False), ("unavailable", False), ("unknown", False)):
+    c.eq(state(World({WELL: "0", BUSY: st}), "water_leak"), want, f"leak with busy {st}")
+t0 = dt.datetime(2026, 12, 15, 9, 0, tzinfo=dt.timezone.utc)
+w = World({WELL: "0", BUSY: "on", VALVE: "closed"}, changed={BUSY: t0})
+c.eq(attrs(w, "water_leak"), {"since": t0.isoformat(), "well_w": 0, "valve": "closed"}, "leak attributes")
+w.s[BUSY] = "off"
+c.eq(attrs(w, "water_leak")["since"], None, "no since when not busy")
+
+
+def leak_on_after(rests, run_s=60, valve="closed"):
+    """Replay pump runs of run_s seconds, separated by `rests` (min), through the two templates and their
+    delays, in 5-s steps. Returns the minutes until alert_water_leak turns on, or None."""
+    rest_s, leak_s = minutes(busy["delay_off"]) * 60, minutes(ent("water_leak")["delay_on"]) * 60
+    power = []
+    for r in list(rests) + [60]:
+        power += [2500] * (run_s // 5) + [0] * round(r * 12)
+    raw = {p: truthy(World({WELL: str(p), VALVE: valve}).render(busy["state"])) for p in (0, 2500)}
+    since = last = None
+    for i, p in enumerate(power):
+        t = i * 5
+        if raw[p]:
+            last, since = t, t if since is None else since
+        elif since is not None and t - last >= rest_s:
+            since = None
+        if since is not None and t - since >= leak_s:
+            return t / 60
+    return None
+
+
+# a real toilet leak: the pump's rests (min) between its ~1 min runs
+LEAK = [5.4, 1.8, 1.9, 2.6, 4.4, 3.2, 3.9, 3.3, 2.9, 4.4, 5.3, 2.5, 5.8, 6.0, 5.9, 5.7, 4.7, 5.3, 3.6, 5.1, 4.8, 4.3,
+        5.8, 2.9, 5.0, 5.9, 6.0, 5.9, 4.6, 4.6, 6.0, 6.0, 6.0, 4.7, 2.5, 4.3, 6.0, 3.1, 2.5, 2.5, 5.6, 6.0, 3.6, 2.2]
+c.eq(leak_on_after(LEAK), 180, "the leak alerts at 3 h")
+c.eq(leak_on_after(LEAK, valve="open"), None, "not while the sprinklers run")
+c.eq(leak_on_after(LEAK[:20]), None, "a leak fixed after ~1.5 h: no alert")
+c.eq(leak_on_after(LEAK[:22] + [11] + LEAK[22:]), None, "one 11-min rest starts the count again")
+c.eq(leak_on_after([8] * 9), None, "busy use, 80 min without a 10-min rest")
+c.eq(leak_on_after([4, 3, 19, 6, 28, 9, 12, 5, 36] * 6), None, "a busy day, with longer rests")
+c.eq(leak_on_after([9] * 30), 180, "a slower leak, every 10 min")
+c.eq(leak_on_after([30] * 30), None, "pump every half hour")
+
 # ---------------------------------------------------------------- node_offline
 now = dt.datetime(2026, 12, 15, 12, 0, tzinfo=dt.timezone.utc)
 NODES = ["climate.upstairs_loft_heat_pump_ir", "climate.downstairs_kitchen_heat_pump_ir",
@@ -244,6 +299,7 @@ EX = {
     "battery_low": {"soc": 22.0, "offgrid": "on"},
     "battery_heating": {"hp_w": 900, "element_w": 0, "cause": "hp", "soc": 55.0},
     "well_running": {"well_w": 800, "valve": "closed"},
+    "water_leak": {"since": "2026-12-15T08:54:00+00:00", "well_w": 0, "valve": "closed"},
     "node_offline": {"names": ["A-frame heat pump", "water heater switch"]},
     "grid_unknown": {"missing": ["the 18kPV inverter", "the Emporia grid CTs"]},
     "grid_disagree": {"grid_hz": 0.0, "eps_w": 2400.0, "emporia_w": 1.2},
@@ -251,7 +307,8 @@ EX = {
 WANT = {"boiler_firing": ["135 W", "kitchen 40.2 °F", "off-grid, solar window closed"],
         "house_cold": ["kitchen 37.5 °F, A-frame 36.0 °F.", "propane"],
         "battery_low": ["22.0 %", "15 %"], "battery_heating": ["heat pumps draw 900 W", "SOC 55.0 %"],
-        "well_running": ["800 W", "valve closed"], "node_offline": ["A-frame heat pump, water heater switch"],
+        "well_running": ["800 W", "valve closed"], "water_leak": ["for 3.1 h without", "valve closed", "toilet"],
+        "node_offline": ["A-frame heat pump, water heater switch"],
         "grid_unknown": ["the 18kPV inverter or the Emporia grid CTs", "water heater is off"],
         "grid_disagree": ["0.0 Hz, EPS 2400.0 W", "1.2 W on the mains", "fuse or breaker"]}
 for n, at in EX.items():
