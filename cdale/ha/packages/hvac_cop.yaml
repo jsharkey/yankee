@@ -3,8 +3,10 @@
 #   T = outdoor dry bulb (°F), clamped to 5..47 (the range covered by the data)
 #   P = system input power (kW)
 #
-#   COP   = 2.1237 + 0.06473*T - 0.09031*P - 0.01159*T*P      (±0.07 COP vs NEEP)
-#   Btu/h = P * (8037.8 + 190.92*T - 527.47*P - 30.852*T*P)   (±290 Btu/h vs NEEP)
+#   COP   = 2.1237 + 0.06473*T - 0.09031*P - 0.01159*T*P      (within 0.12 COP of NEEP)
+#   Btu/h = P * (8037.8 + 190.92*T - 527.47*P - 30.852*T*P)   (within 440 Btu/h of NEEP)
+# NEEP has no points between minimum (~0.5-0.65 kW) and rated (2.2-4.1 kW) output. Straight-line
+# interpolation there gives a lower COP than the fit (about 0.3 lower at 1 kW, 25 °F).
 #
 # Below 0.3 kW the unit is treated as off: COP reports unknown, Btu/h reports 0.
 # (After each stop the outdoor unit idles at ~180 W with the compressor off; the
@@ -17,8 +19,10 @@
 #   P = system input power (kW)
 #
 #   Btu/h = -851.522 + 6869.83*P + 142.87*T*P - 31.9245*T*P^2
-#           + 1.10515*T^2 - 0.636658*T^2*P                       (±150 Btu/h vs NEEP)
-#   COP   = Btu/h / (P * 3412.14)                                (±0.07 COP vs NEEP)
+#           + 1.10515*T^2 - 0.636658*T^2*P                       (within 300 Btu/h of NEEP)
+#   COP   = Btu/h / (P * 3412.14)                                (within 0.13 COP of NEEP)
+# NEEP maximum input: 1.59 kW at 47 °F, 1.89 at 17, 1.98 at 5, 1.70 at -22. Above that the fit extrapolates.
+# A lower COP than the ACIQ at the same power and temperature is expected: that is how NEEP rates it.
 #
 # Unlike the other units, this one's COP drops at very low load in cold weather
 # (fixed overhead dominates), which is why output is modelled first and COP derived.
