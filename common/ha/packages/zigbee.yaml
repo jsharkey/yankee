@@ -21,6 +21,8 @@
 #   stale_devices        power devices whose power and voltage have gone quiet
 #   power_devices        how many power-reporting devices are being watched
 #   switched_off_devices power devices skipped because their switch is off
+#   offline_names        the devices to alert about, one name each: unavailable for OFFLINE_HOLD_MIN (10)
+#                        or gone quiet, until neither is true
 #
 # Critical outlet detector (binary_sensor.critical_outlet_off)
 #
@@ -35,6 +37,17 @@
 # A device's own switch is the one that is its main entity (named after the
 # device); if a device has a single switch, that one is used. Other switches,
 # such as a child lock or LED setting, are ignored.
+#
+# Notifications (panel_notify.yaml, which must be installed too), by script.house_notify without an Andon
+# colour, so to the phones and Pushover, not the CYD panels:
+#   zigbee_offline         one message listing every device in offline_names, sent again (replacing it) only
+#                          when another device joins
+#   critical_outlet_off    once an outlet has been off for 1 min, listing them all; again if another goes off
+# Neither is repeated. Each is recalled from the phones once everything on its list is fine again. An HA
+# restart doesn't send zigbee_offline again, except for a device that had only gone quiet: its silence is
+# counted afresh. A critical outlet still off after a restart is sent again.
+#
+# Both sensors carry `own_alert: true`, which keeps problem.yaml from alerting about them too.
 
 template:
   - triggers:
@@ -51,7 +64,7 @@ template:
            | selectattr('state', 'in', ['unavailable', 'unknown'])
            | map(attribute='name') | list }}
       power: >
-        {% set ns = namespace(seen=[], stale=[], off=[]) %}
+        {% set ns = namespace(seen=[], stale=[], stale_names=[], off=[]) %}
         {% for s in expand(zha)
                     | selectattr('domain', 'eq', 'sensor')
                     | selectattr('attributes.device_class', 'defined')
@@ -77,11 +90,27 @@ template:
               {% set age = (now() - readings[0].last_reported).total_seconds() %}
               {% if age > max_age | float %}
                 {% set ns.stale = ns.stale + [name ~ ' (no power/voltage data ' ~ (age / 60) | round(0) | int ~ ' min)'] %}
+                {% set ns.stale_names = ns.stale_names + [name] %}
               {% endif %}
             {% endif %}
           {% endif %}
         {% endfor %}
-        {{ {'stale': ns.stale, 'count': ns.seen | count, 'off': ns.off} }}
+        {{ {'stale': ns.stale, 'stale_names': ns.stale_names, 'count': ns.seen | count, 'off': ns.off} }}
+      # Already listed: kept while anything is wrong with it (or ZHA isn't loaded yet). New: after the hold.
+      offline_names: >
+        {% set OFFLINE_HOLD_MIN = 10 %}
+        {% set old = state_attr('binary_sensor.zigbee_device_offline', 'offline_names') or [] %}
+        {% set ns = namespace(names=power.stale_names) %}
+        {% for s in expand(zha)
+                    | selectattr('domain', 'in', ['sensor', 'binary_sensor', 'light', 'switch'])
+                    | selectattr('state', 'in', ['unavailable', 'unknown']) %}
+          {% set dev = device_id(s.entity_id) %}
+          {% set name = (device_attr(dev, 'name_by_user') or device_attr(dev, 'name')) if dev else s.name %}
+          {% if name in old or (now() - s.last_changed).total_seconds() >= OFFLINE_HOLD_MIN * 60 %}
+            {% set ns.names = ns.names + [name] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.names | unique | sort if zha else old }}
     binary_sensor:
       - name: "Zigbee Device Offline"
         unique_id: zigbee_device_offline
@@ -94,6 +123,8 @@ template:
           stale_devices: "{{ power.stale }}"
           power_devices: "{{ power.count }}"
           switched_off_devices: "{{ power.off }}"
+          offline_names: "{{ offline_names }}"
+          own_alert: "{{ true }}"
 
   - binary_sensor:
       - name: "Critical Outlet Off"
@@ -126,3 +157,94 @@ template:
             {% endfor %}
             {{ ns.off }}
           critical_devices: "{{ label_devices('Critical') | count }}"
+          own_alert: "{{ true }}"
+
+automation:
+  # Coming from unavailable (HA starting, a template reload) is only the list being restored.
+  - id: zigbee_offline_notify
+    alias: "Zigbee: devices offline"
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.zigbee_device_offline
+        attribute: offline_names
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.from_state is not none and trigger.to_state is not none
+             and trigger.from_state.state != 'unavailable' and trigger.to_state.state in ['on', 'off'] }}
+    actions:
+      - variables:
+          old: "{{ trigger.from_state.attributes.get('offline_names') or [] }}"
+          new: "{{ trigger.to_state.attributes.get('offline_names') or [] }}"
+          added: "{{ new | reject('in', old) | list }}"
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ added | count > 0 }}"
+            sequence:
+              - action: script.house_notify
+                data:
+                  title: "{{ new | count }} Zigbee {{ 'device' if new | count == 1 else 'devices' }} offline"
+                  message: "Not responding: {{ new | join(', ') }}."
+                  data:
+                    tag: zigbee_offline
+          - conditions:
+              - condition: template
+                value_template: "{{ old | count > 0 and new | count == 0 }}"
+            sequence:
+              - action: script.house_notify
+                data:
+                  message: clear_notification
+                  data:
+                    tag: zigbee_offline
+
+  - id: critical_outlet_notify
+    alias: "Zigbee: critical outlet off"
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: state
+        id: "off"
+        entity_id: binary_sensor.critical_outlet_off
+        to: "on"
+        for: "00:01:00"
+      # another outlet, while one is already off
+      - trigger: state
+        id: more
+        entity_id: binary_sensor.critical_outlet_off
+        attribute: off_outlets
+        for: "00:01:00"
+      - trigger: state
+        id: clear
+        entity_id: binary_sensor.critical_outlet_off
+        from: "on"
+        to: "off"
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.id != 'more'
+             or (trigger.from_state is not none and trigger.to_state is not none
+                 and trigger.from_state.state == 'on' and trigger.to_state.state == 'on'
+                 and (trigger.to_state.attributes.get('off_outlets') or [])
+                     | reject('in', trigger.from_state.attributes.get('off_outlets') or []) | list | count > 0) }}
+    actions:
+      - if:
+          - condition: template
+            value_template: "{{ trigger.id == 'clear' }}"
+        then:
+          - action: script.house_notify
+            data:
+              message: clear_notification
+              data:
+                tag: critical_outlet_off
+        else:
+          - action: script.house_notify
+            data:
+              title: "Critical outlet off"
+              message: >-
+                Switched off: {{ (state_attr('binary_sensor.critical_outlet_off', 'off_outlets') or [])
+                | join(', ') }}.
+              data:
+                tag: critical_outlet_off

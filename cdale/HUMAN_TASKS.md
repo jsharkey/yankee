@@ -169,6 +169,15 @@ units or sign), or give the right one.
       Tools → Events, listening to `mobile_app_notification_action`, shows `T_YES` with `panel: <zone>`
       when Yes is tapped on a panel. While a message shows the backlight stays at 100%; with the house
       asleep it waits and shows once the house is woken. `sensor.panel_notifications` is the queue.
+- [ ] **Problem, smoke and Zigbee alerts:** copy `problem.yaml`, `smoke.yaml` and `zigbee.yaml` from
+      `common/ha/packages/` into HA's packages folder, next to `panel_notify.yaml`, and with them the updated
+      `alerts.yaml` (it marks the water leak as having its own alert).
+      1. Delete any automation made in the HA UI that alerts on `binary_sensor.zigbee_device_offline` or
+         `binary_sensor.critical_outlet_off`: `zigbee.yaml` now sends those itself.
+      2. In Developer Tools → States, filter on `device_class: problem`, and label any sensor that shouldn't
+         alert "No notify" (e.g. the BBQ thermometers).
+      3. Press a smoke detector's test button (if its entity goes on for a test) and check each phone sounds
+         even when silenced; iOS asks once to allow critical alerts.
 - [ ] After deploying, test-fire each alert (e.g. set a state in Developer Tools → States) and check
       the Pushover arrives and the log gets an `alert` record. Alerts now repeat every 2 h while on
       (`repeat` records); the grid lost / back messages don't.

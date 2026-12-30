@@ -210,7 +210,7 @@ w = World({WELL: "2500", BUSY: "on", VALVE: "closed"}, changed={BUSY: t0}, now=t
 for tid, on, since in (("cycling", True, t0.isoformat()), ("nonstop", True, (t0 + dt.timedelta(hours=2.5)).isoformat()),
                        ("clear", False, None)):
     c.eq(state(w, "water_leak", trigger={"id": tid}), on, f"leak on {tid}")
-    c.eq(attrs(w, "water_leak", trigger={"id": tid}), {"cause": tid, "since": since, "well_w": 2500, "valve": "closed"},
+    c.eq(attrs(w, "water_leak", trigger={"id": tid}), {"cause": tid, "since": since, "well_w": 2500, "valve": "closed", "own_alert": True},
          f"leak attributes {tid}")
 
 

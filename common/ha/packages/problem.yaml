@@ -1,0 +1,97 @@
+# Problem alerts (binary_sensor.problem_detected)
+#
+# Watches every binary_sensor with device_class problem, whatever integration it comes from (new ones are
+# picked up by themselves), and sends one script.house_notify (panel_notify.yaml, which must be installed
+# too) per sensor in trouble. No Andon colour, so it goes to the phones and Pushover, not the CYD panels.
+# It isn't repeated, and it's recalled from the phones when that sensor's problem goes away.
+#
+# A sensor counts once it has been on for HOLD_MIN (5), and until it reads off or no longer exists.
+# Unavailable or unknown doesn't end a problem: the trouble may be why it went quiet. The list survives an
+# HA restart, so problems already reported aren't sent again.
+#
+# Left out:
+#   - a sensor with the attribute `own_alert: true`: its package sends its own alert (zigbee.yaml, cdale's
+#     alert_water_leak);
+#   - an entity, or every entity of a device, with the label "No notify" (e.g. a BBQ thermometer's probe
+#     alarms).
+#
+# Checked once a minute (and at startup). Attributes:
+#   problems     the names of the sensors in trouble
+#   entities     their entity IDs, in the same order
+
+template:
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+      - trigger: homeassistant
+        event: start
+    variables:
+      entities: >-
+        {%- set HOLD_MIN = 5 -%}
+        {%- set old = state_attr('binary_sensor.problem_detected', 'entities') or [] -%}
+        {%- set skip = label_entities('No notify')
+                       + (label_devices('No notify') | map('device_entities') | sum(start=[])) -%}
+        {%- set ns = namespace(ids=[]) -%}
+        {%- for s in states.binary_sensor
+              if s.entity_id not in skip and s.attributes.get('own_alert') is not true -%}
+          {%- if s.entity_id in old -%}
+            {%- set bad = s.state != 'off' -%}
+          {%- else -%}
+            {%- set bad = s.attributes.get('device_class') == 'problem' and s.state == 'on'
+                          and (now() - s.last_changed).total_seconds() >= HOLD_MIN * 60 -%}
+          {%- endif -%}
+          {%- if bad -%}{%- set ns.ids = ns.ids + [s.entity_id] -%}{%- endif -%}
+        {%- endfor -%}
+        {{ ns.ids | sort }}
+    binary_sensor:
+      - name: "Problem Detected"
+        unique_id: problem_detected
+        icon: mdi:alert-circle-outline
+        device_class: problem
+        state: "{{ entities | count > 0 }}"
+        attributes:
+          problems: "{{ expand(entities) | sort(attribute='entity_id') | map(attribute='name') | list }}"
+          entities: "{{ entities }}"
+          own_alert: "{{ true }}"      # not a problem of its own
+
+automation:
+  # Any change of the list: a message for each sensor added, a recall for each one gone. Coming from
+  # unavailable (HA starting, a template reload) is only the list being restored.
+  - id: problem_notify
+    alias: "Problem: notify, and recall when it's over"
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.problem_detected
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.from_state is not none and trigger.to_state is not none
+             and trigger.from_state.state != 'unavailable' and trigger.to_state.state in ['on', 'off'] }}
+    actions:
+      - variables:
+          old: "{{ trigger.from_state.attributes.get('entities') or [] }}"
+          new: "{{ trigger.to_state.attributes.get('entities') or [] }}"
+          added: "{{ new | reject('in', old) | list }}"
+          gone: "{{ old | reject('in', new) | list }}"
+      - repeat:
+          for_each: "{{ gone }}"
+          sequence:
+            - action: script.house_notify
+              data:
+                message: clear_notification
+                data:
+                  tag: "{{ repeat.item | replace('binary_sensor.', 'problem_') }}"
+      - repeat:
+          for_each: "{{ added }}"
+          sequence:
+            - action: script.house_notify
+              data:
+                title: "Problem: {{ state_attr(repeat.item, 'friendly_name') or repeat.item }}"
+                message: >-
+                  {%- set s = expand(repeat.item) | first | default(none) -%}
+                  {{ state_attr(repeat.item, 'friendly_name') or repeat.item }} has reported a problem
+                  {{- ' since ' ~ (s.last_changed | as_timestamp | timestamp_custom('%-I:%M %p')) if s else '' }}.
+                data:
+                  tag: "{{ repeat.item | replace('binary_sensor.', 'problem_') }}"

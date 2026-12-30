@@ -224,9 +224,15 @@ _COMPILED = {}  # template source -> compiled code, shared by every World
 class World:
     """States, attributes and a clock. `s` maps entity_id -> state string, `a` maps
     (entity_id, attribute) -> value, `changed` maps entity_id -> last_changed datetime, `reported`
-    entity_id -> last_reported (defaults to last_changed)."""
+    entity_id -> last_reported (defaults to last_changed). The registries, for the templates that use
+    them: `devices` maps device_id -> {"name", "entities"}, `labels` label -> [entity and device IDs],
+    `integrations` integration -> [entity IDs]."""
 
-    def __init__(self, states=None, attrs=None, now=None, changed=None, reported=None):
+    def __init__(self, states=None, attrs=None, now=None, changed=None, reported=None, devices=None,
+                 labels=None, integrations=None):
+        self.devices = dict(devices or {})
+        self.labels = dict(labels or {})
+        self.integrations = dict(integrations or {})
         self.s = dict(states or {})
         self.a = dict(attrs or {})
         self.changed = dict(changed or {})
@@ -250,10 +256,25 @@ class World:
         w = self
         e = jinja2.Environment(extensions=["jinja2.ext.loopcontrols", "jinja2.ext.do"])
 
-        def states(eid=None, rounded=False, with_unit=False):
-            if eid is None:
-                return _States(w)
-            return w.s.get(eid, "unknown")
+        states = _States(w)
+
+        def device_entities(dev):
+            return list(w.devices.get(dev, {}).get("entities", []))
+
+        def device_id(eid):
+            return next((d for d in w.devices if eid in device_entities(d)), None)
+
+        def device_attr(dev, k):
+            return w.devices.get(dev, {}).get(k)
+
+        def label_entities(label):
+            return [x for x in w.labels.get(label, []) if x not in w.devices]
+
+        def label_devices(label):
+            return [x for x in w.labels.get(label, []) if x in w.devices]
+
+        def integration_entities(name):
+            return list(w.integrations.get(name, []))
 
         def is_state(eid, v):
             st = w.s.get(eid, "unknown")
@@ -317,6 +338,9 @@ class World:
             sin=math.sin, cos=math.cos, tan=math.tan, asin=math.asin, acos=math.acos, atan=math.atan,
             atan2=math.atan2, sqrt=math.sqrt, log=lambda v, b=math.e: math.log(v, b),
             pi=math.pi, e=math.e, tau=math.tau, inf=math.inf,
+            device_entities=device_entities, device_id=device_id, device_attr=device_attr,
+            label_entities=label_entities, label_devices=label_devices,
+            integration_entities=integration_entities,
             is_number=_num, this=this if this is not None else This(), range=range,
         )
         g.update(variables or {})
@@ -328,6 +352,7 @@ class World:
             timestamp_custom=timestamp_custom, has_value=has_value, is_number=_num,
             sin=math.sin, cos=math.cos, tan=math.tan, sqrt=math.sqrt, abs=abs,
             log=lambda v, b=math.e: math.log(v, b), states=states, state_attr=state_attr,
+            device_entities=device_entities, device_id=device_id, device_attr=device_attr,
             multiply=lambda v, k: float(v) * k, median=lambda v: sorted(v)[len(v) // 2] if len(v) % 2
             else (sorted(v)[len(v) // 2 - 1] + sorted(v)[len(v) // 2]) / 2,
             average=lambda v: sum(v) / len(v),
@@ -357,10 +382,13 @@ class World:
 
 
 class _States:
-    """`states.sensor.x` access."""
+    """`states('sensor.x')`, `states.sensor.x`, and iterating over `states.sensor`."""
 
     def __init__(self, w):
         self._w = w
+
+    def __call__(self, eid=None, rounded=False, with_unit=False):
+        return self if eid is None else self._w.s.get(eid, "unknown")
 
     def __getattr__(self, domain):
         w = self._w
@@ -368,6 +396,9 @@ class _States:
         class D:
             def __getattr__(self, obj):
                 return _StateObj(w, f"{domain}.{obj}")
+
+            def __iter__(self):
+                return iter([_StateObj(w, e) for e in list(w.s) if e.startswith(domain + ".")])
         return D()
 
 

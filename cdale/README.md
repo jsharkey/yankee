@@ -12,7 +12,9 @@ The owner's deployment checklist is [`HUMAN_TASKS.md`](HUMAN_TASKS.md).
 
 Shared with the other houses, from [`../common/ha/packages/`](../common/ha/packages/): `panel_notify.yaml` (`script.house_notify`:
 the phones and Pushover, where configured; the CYD panels' message queue and the Andon lights for a message
-that asks for an Andon colour, while the house is awake; any panel or phone answers for everyone).
+that asks for an Andon colour, while the house is awake; any panel or phone answers for everyone); and the alerts that use it: `problem.yaml` (any
+`device_class: problem` sensor), `smoke.yaml` (any `device_class: smoke` sensor, urgent, Andon red) and `zigbee.yaml`
+(devices offline, critical outlets off). A sensor with its own alert sets `own_alert: true` so `problem.yaml` skips it.
 
 ## Packages (`ha/packages/`)
 

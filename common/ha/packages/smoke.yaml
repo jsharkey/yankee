@@ -1,0 +1,121 @@
+# Smoke alerts (binary_sensor.smoke_detected)
+#
+# Watches every binary_sensor with device_class smoke, whatever integration it comes from (new ones are
+# picked up by themselves). As soon as one goes on, one urgent script.house_notify (panel_notify.yaml,
+# which must be installed too) names every detector in alarm:
+#   - phones: Android at alarm volume (channel alarm_stream), iOS as a critical alert, both even when
+#     silenced, if the phone allows the app to
+#   - Pushover (where configured): priority 1
+#   - the CYD panels and the Andon lights, flashing red (then every 30 min while it waits): only while the
+#     house is awake, as every house_notify
+# It's sent again when another detector joins. When all of them are clear it's recalled, and a normal
+# message says so.
+#
+# A detector counts from the moment it's on until it reads off or no longer exists: one that goes
+# unavailable in the middle of an alarm still counts. After an HA restart, a detector still on is sent again.
+#
+# To leave one out, label the smoke entity itself "No notify". The label on its device is ignored here, so
+# silencing a detector's other entities can't silence its smoke alarm.
+#
+# Only smoke: carbon monoxide, gas and heat are other device classes.
+#
+# Attributes:
+#   detectors    the names of the detectors in alarm
+#   entities     their entity IDs, in the same order
+
+template:
+  - binary_sensor:
+      # No triggers, so it updates as soon as a detector changes. It reads its own `entities` to remember
+      # which were in alarm. Not device_class smoke, or it would watch itself.
+      - name: "Smoke Detected"
+        unique_id: smoke_detected
+        icon: mdi:smoke-detector-variant-alert
+        device_class: safety
+        state: >-
+          {%- set old = state_attr('binary_sensor.smoke_detected', 'entities') or [] -%}
+          {%- set ns = namespace(ids=[]) -%}
+          {%- for s in states.binary_sensor if s.entity_id not in label_entities('No notify') -%}
+            {%- if (s.attributes.get('device_class') == 'smoke' and s.state == 'on')
+                   or (s.entity_id in old and s.state != 'off') -%}
+              {%- set ns.ids = ns.ids + [s.entity_id] -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.ids | count > 0 }}
+        attributes:
+          detectors: >-
+            {%- set old = state_attr('binary_sensor.smoke_detected', 'entities') or [] -%}
+            {%- set ns = namespace(names=[]) -%}
+            {%- for s in states.binary_sensor | sort(attribute='entity_id')
+                  if s.entity_id not in label_entities('No notify') -%}
+              {%- if (s.attributes.get('device_class') == 'smoke' and s.state == 'on')
+                     or (s.entity_id in old and s.state != 'off') -%}
+                {%- set ns.names = ns.names + [s.name] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.names }}
+          entities: >-
+            {%- set old = state_attr('binary_sensor.smoke_detected', 'entities') or [] -%}
+            {%- set ns = namespace(ids=[]) -%}
+            {%- for s in states.binary_sensor | sort(attribute='entity_id')
+                  if s.entity_id not in label_entities('No notify') -%}
+              {%- if (s.attributes.get('device_class') == 'smoke' and s.state == 'on')
+                     or (s.entity_id in old and s.state != 'off') -%}
+                {%- set ns.ids = ns.ids + [s.entity_id] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.ids }}
+
+automation:
+  - id: smoke_notify
+    alias: "Smoke: notify, and say when it's clear"
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.smoke_detected
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.to_state is not none and trigger.to_state.state in ['on', 'off'] }}"
+    actions:
+      - variables:
+          old: "{{ (trigger.from_state.attributes.get('entities') or []) if trigger.from_state else [] }}"
+          new: "{{ trigger.to_state.attributes.get('entities') or [] }}"
+          names: "{{ trigger.to_state.attributes.get('detectors') or [] }}"
+          added: "{{ new | reject('in', old) | list }}"
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ added | count > 0 }}"
+            sequence:
+              - action: script.house_notify
+                data:
+                  title: "SMOKE DETECTED"
+                  message: "Smoke alarm: {{ names | join(', ') }}."
+                  andon: red
+                  data:
+                    tag: smoke
+                    priority: high
+                    ttl: 0
+                    channel: alarm_stream
+                    push:
+                      interruption-level: critical
+                      sound:
+                        name: default
+                        critical: 1
+                        volume: 1.0
+          - conditions:
+              - condition: template
+                value_template: "{{ old | count > 0 and new | count == 0 }}"
+            sequence:
+              - action: script.house_notify
+                data:
+                  message: clear_notification
+                  data:
+                    tag: smoke
+              # its own tag: the phones are sent to without waiting, so the recall could arrive second
+              - action: script.house_notify
+                data:
+                  title: "Smoke cleared"
+                  message: "No smoke detector is in alarm any more."
+                  data:
+                    tag: smoke_cleared

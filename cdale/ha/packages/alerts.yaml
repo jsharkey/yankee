@@ -472,6 +472,7 @@ template:
             {%- set e = 'sensor.emporia_monitor_well_power' -%}
             {{ (states(e) | float(0) * (1000 if state_attr(e, 'unit_of_measurement') == 'kW' else 1)) | round(0) }}
           valve: "{{ states('valve.sprinkler_main_valve') }}"   # PLACEHOLDER
+          own_alert: "{{ true }}"      # alerted here, so common's problem.yaml leaves it alone
 
 automation:
   - id: alerts_notify
